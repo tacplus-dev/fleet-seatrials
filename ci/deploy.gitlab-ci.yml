@@ -218,6 +218,11 @@ default:
 tools:
   stage: tools
   needs: []
+  # It builds the CI tools from source and used 3.3 GB on 2026-11-28 (pipeline 3126874420), on the runner's default
+  # request of 1Gi: the kubelet evicted it on a node short of memory. Its pod asks for what it uses, so it is
+  # placed where that fits (the runner allows up to 4Gi).
+  variables:
+    KUBERNETES_MEMORY_REQUEST: "4Gi"
   script:
     - cd src && source ci/lib.sh && ci_github && ci/tools.sh
   artifacts:
