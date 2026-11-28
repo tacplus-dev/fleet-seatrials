@@ -9,7 +9,8 @@
 # the TenantNamespaces, waits for deploymentproxy to report them Ready, and
 # applies the render, tenant namespaces' objects included (#76;
 # decisions/deploymentproxy-2026-11-02.md). The deploy account's Role is in the
-# platform namespace alone, so it applies nothing in a tenant namespace itself.
+# platform namespace alone, so it applies nothing in a tenant namespace itself;
+# it only lists their pods at the end, beside the platform's.
 #
 # It applies only the render deploy/diff.sh showed: RENDER_DIGEST, the digest
 # diff recorded (#34). It renders again first, and refuses when the render's
@@ -103,3 +104,10 @@ while :; do
   sleep "$interval"
 done
 kubectl get pods -n "$ns"
+# The tenant namespaces' pods too (#85): each tenant's Stratum, doppelganger and tenantecho, people's Stratum. Only a
+# list, and a refusal is shown, not failed: the deploy account reads there once deploymentproxy binds it
+# (tacplus-dev/deploymentproxy#39), and the test stage's tenants/pods-ready is the check.
+for tenant_ns in $(deploy/namespaces.sh | tail -n +2); do
+  echo "pods in $tenant_ns:"
+  kubectl get pods -n "$tenant_ns" 2>&1 | sed 's/^/  /' || true
+done

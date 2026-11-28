@@ -382,12 +382,11 @@ the looper then marks it `promoted` or `declined` here with the date.
   Proposal: `apply` installs the operator's own chart in `tac-seatrials`, and the operator, under its own
   account, applies the release. Open: the operator image (tacplus-dev/operator#6) and what the render digest
   covers then.
-- **Read the tenant namespaces' pods in the post-deploy checks** (2026-11-23, #4): `seatrials-deploy` has its
-  Role in `tac-seatrials` only, and deploymentproxy binds only the operator's account in `tac-seatrials-<tid>`,
-  so `deploy/checks.sh pods` reads the platform namespace alone: a tenant's app service that never comes up
-  (tenantecho, doppelganger, coop's pigeons) is not caught there. Proposal: deploymentproxy (or the cluster
-  pipeline) also binds the deployment's deploy account read-only (`pods`, `get, list`) in each tenant namespace
-  it makes, and `checks.sh pods` reads every namespace `deploy/namespaces.sh` lists.
+- **Read the tenant namespaces' pods in the post-deploy checks** (2026-11-23, #4; taken up by #85, 2026-11-28):
+  `deploy/checks.sh tenant-pods` (e2e `tenants/pods-ready`) and `apply`'s pod table read every tenant namespace
+  `deploy/namespaces.sh` lists, but `seatrials-deploy` has its Role in `tac-seatrials` only and deploymentproxy
+  binds only the operator's account in `tac-seatrials-<tid>`, so they wait on the read-only grant there
+  (`pods`, `pods/log`, `events`: tacplus-dev/deploymentproxy#39, its config from tacplus-dev/cluster#70).
 - **Replace the unmaintained crates `rustls-pemfile` and `chrono` in the Rust pins** (2026-11-23, #13): #13 moved
   every `lang:` pin that has a fixed release (OSV, 2026-11-23). Two Rust pins are left. They have no fix because
   their crates are unmaintained: `rustls-pemfile` 2.2.0 (RUSTSEC-2025-0134; `rustls-pki-types` parses PEM itself,

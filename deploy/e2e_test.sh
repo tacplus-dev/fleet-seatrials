@@ -130,7 +130,7 @@ out=$("$here/e2e.sh" --list 2>&1); status=$?
 if [ "$status" != 0 ]; then echo "FAIL deploy/e2e.yaml is not well formed: $out"; failures=$((failures + 1))
 else
   echo "ok   deploy/e2e.yaml is well formed"
-  for want in platform/pods-ready platform/gateway-cert platform/kernel-jwks platform/routing-policy \
+  for want in platform/pods-ready tenants/pods-ready platform/gateway-cert platform/kernel-jwks platform/routing-policy \
     signin/providers-listed signin/google-session signin/microsoft-session signin/oidc-session \
     tenants/create tenants/routing-by-route-field tenants/cross-tenant-user-refused tenants/cross-tenant-service-refused \
     rpcs/through-gateway rpcs/s2s \

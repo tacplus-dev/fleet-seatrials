@@ -587,8 +587,13 @@ certificate and no account key is carried over.
   `services/coop.yaml` names no pigeons namespace: beside a deployment `generate` refuses one
   (`deploy/pigeons-namespaces_test.sh` checks the render and the refusal, #83).
 - **RBAC.** Above: `seatrials-deploy` has its Role in `tac-seatrials` only. So `deploy/checks.sh pods` reads
-  the platform namespace's pods, not every namespace's; the tenant namespaces' pods are read by nobody in the
-  pipeline yet (PROPOSALS.md).
+  the platform namespace's pods, not every namespace's. `deploy/checks.sh tenant-pods` (the e2e item
+  `tenants/pods-ready`, #85) reads each tenant namespace's, people's and restore's, names each namespace's pods
+  and, for one not Ready, says why as `pods` does (its containers' states, its last warning events, its log's
+  end); `apply` lists them after the platform's. Both need deploymentproxy to bind the deploy account read-only
+  (pods, their logs, events) in the tenant namespaces (tacplus-dev/deploymentproxy#39, tacplus-dev/cluster#70):
+  until then `apply` shows the refusal and the item waits, its ready check `kubectl auth can-i list pods` in
+  each tenant namespace.
 - **The certificate.** The move orders nothing: the certificate is the pipeline's (#35), a version of
   `tls-seatrials` the deploy installs, whatever the namespace. The duplicate-certificate budget that was nearly
   spent is the old letsencrypt's, for the set `seatrials.tacplus.dev`, which nothing orders any more. The `cert`
@@ -728,7 +733,7 @@ items, and `deploy/e2e_test.sh` tests the runner.
 
 | Capability | Items | Today |
 | --- | --- | --- |
-| The fleet up | `platform/pods-ready`, `gateway-cert`, `kernel-jwks`, `routing-policy` | Run (`deploy/checks.sh`) |
+| The fleet up | `platform/pods-ready`, `tenants/pods-ready`, `gateway-cert`, `kernel-jwks`, `routing-policy` | Run (`deploy/checks.sh`); `tenants/pods-ready` waits until the deploy account may list the tenant namespaces' pods (tacplus-dev/deploymentproxy#39, tacplus-dev/cluster#70) |
 | Sign-in, session and token issuance | `signin/providers-listed`; `google-session`, `microsoft-session`, `oidc-session` through the test IdP | `providers-listed` runs. The sessions run once the job has the test IdP's seeds; until then they wait on #27 |
 | Tenants: creation, routing by route field, cross-tenant calls refused (users, services) | `tenants/*` | Wait on #14 (the fleet's client), #27, tacplus-dev/tacplus#258 |
 | Each service's public RPCs, through the gateway and S2S | `rpcs/through-gateway`, `rpcs/s2s` | Wait on #14 |

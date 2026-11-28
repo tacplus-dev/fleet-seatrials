@@ -6,6 +6,8 @@
 # needs no person and prints no secret.
 #
 #   deploy/checks.sh pods          # every pod of the fleet's platform namespace Ready
+#   deploy/checks.sh tenant-pods   # every pod of each tenant namespace (people's and
+#                                  # restore's too) Ready, each namespace's named
 #   deploy/checks.sh cert          # the gateway serves a publicly trusted certificate
 #                                  # for the host, valid for CERT_MIN_DAYS (14) more days
 #   deploy/checks.sh jwks          # OIDC discovery names the host as issuer; its JWKS has keys
@@ -19,9 +21,10 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 host=${SEATRIALS_HOST:-seatrials.tacplus.dev}
-# The platform namespace operator.yaml names (deploy/namespaces.sh, #4): the one
-# the deploy account may read. Its tenant namespaces are deploymentproxy's, and
-# only the operator's account is bound there.
+# The platform namespace operator.yaml names (deploy/namespaces.sh, #4), where
+# the deploy account has its Role, and its tenant namespaces, deploymentproxy's,
+# where the deploy account reads pods, their logs and events only once
+# deploymentproxy binds it there (#85, tacplus-dev/deploymentproxy#39).
 namespace=${CHECK_NAMESPACE:-$("$here/deploy/namespaces.sh" platform)}
 min_days=${CERT_MIN_DAYS:-14}
 failed=0
@@ -31,8 +34,9 @@ good() { echo "ok   $*"; }
 # Why each pod that is not Ready is not (2026-11-26: the first deploy through the operator left ten pods not
 # Ready for an hour, and the pipeline said only their names): its conditions and containers' states from the
 # pods already read, then its last events and its log's end, as far as the deploy account may read them.
-pods_why() { # PODS-JSON
-  local name restarts log
+pods_why() { # NAMESPACE PODS-JSON
+  local namespace=$1 name restarts log
+  shift
   while read -r name restarts; do
     [ -n "$name" ] || continue
     echo "       --- $name"
@@ -62,19 +66,45 @@ pods_why() { # PODS-JSON
     | "\(.metadata.name) \([((.status.initContainerStatuses // []) + (.status.containerStatuses // []))[] | .restartCount // 0] | add // 0)"' <<<"$1")
 }
 
+# check_pods CHECK NAMESPACE [EMPTY_WHY]: every pod of NAMESPACE that has not finished is Ready, and there is one,
+# unless EMPTY_WHY says why the namespace runs nothing.
 check_pods() {
-  local json not_ready total
-  json=$(kubectl get pods -n "$namespace" -o json)
+  local check=$1 ns=$2 empty_why=${3:-} json err not_ready total
+  if ! json=$(kubectl get pods -n "$ns" -o json 2>/dev/null); then
+    # Asked again for kubectl's error alone: a warning on stderr is no part of the JSON.
+    err=$(kubectl get pods -n "$ns" -o json 2>&1 >/dev/null || true)
+    if [[ "$err" == *Forbidden* ]]; then
+      bad "$check: $ns: the deploy account may not read its pods (deploymentproxy binds it there: tacplus-dev/deploymentproxy#39):"
+    else bad "$check: $ns: its pods cannot be read:"; fi
+    head -n3 <<<"$err" | cut -c1-400 | sed 's/^/       /'; return
+  fi
   total=$(jq '[.items[] | select(.status.phase != "Succeeded")] | length' <<<"$json")
   not_ready=$(jq -r '.items[] | select(.status.phase != "Succeeded")
     | select([.status.conditions[]? | select(.type == "Ready" and .status == "True")] | length == 0)
     | "\(.metadata.namespace)/\(.metadata.name) (\(.status.phase))"' <<<"$json")
-  if [ "$total" -eq 0 ]; then bad "pods: none in $namespace"; return; fi
-  if [ -n "$not_ready" ]; then
-    bad "pods: not Ready:"; sed 's/^/       /' <<<"$not_ready"
-    pods_why "$json"; return
+  if [ "$total" -eq 0 ]; then
+    if [ -n "$empty_why" ]; then good "$check: none in $ns ($empty_why)"; else bad "$check: none in $ns"; fi
+    return
   fi
-  good "pods: all $total Ready"
+  if [ -n "$not_ready" ]; then
+    bad "$check: not Ready in $ns:"; sed 's/^/       /' <<<"$not_ready"
+    pods_why "$ns" "$json"; return
+  fi
+  good "$check: all $total Ready in $ns: $(jq -r '[.items[] | select(.status.phase != "Succeeded") | .metadata.name] | sort | join(", ")' <<<"$json")"
+}
+
+# Each tenant namespace of operator.yaml, people's and restore's (deploy/namespaces.sh): each tenant's Stratum,
+# doppelganger and tenantecho, people's Stratum. Restore's runs nothing since redo is one /system instance in the
+# platform namespace (tacplus-dev/operator#57), so it may be empty; a pod there is checked like any.
+check_tenant_pods() {
+  local ns restore
+  restore=$namespace-00000002
+  while read -r ns; do
+    [ "$ns" != "$namespace" ] || continue
+    if [ "$ns" = "$restore" ]; then
+      check_pods tenant-pods "$ns" "nothing runs there since redo moved to the platform namespace"
+    else check_pods tenant-pods "$ns"; fi
+  done < <("$here/deploy/namespaces.sh")
 }
 
 check_cert() {
@@ -156,12 +186,13 @@ check_opa() {
 }
 
 case "${1:-}" in
-  pods) check_pods ;;
+  pods) check_pods pods "$namespace" ;;
+  tenant-pods) check_tenant_pods ;;
   cert) check_cert ;;
   jwks) check_jwks ;;
   signin) check_signin ;;
   opa) [ -n "${2:-}" ] || { echo "usage: $0 opa CONFIGS_DIR" >&2; exit 2; }; check_opa "$2" ;;
-  all) check_pods; check_cert; check_jwks; check_signin; [ -z "${2:-}" ] || check_opa "$2" ;;
-  *) echo "usage: $0 pods | cert | jwks | signin | opa CONFIGS_DIR | all [CONFIGS_DIR]" >&2; exit 2 ;;
+  all) check_pods pods "$namespace"; check_tenant_pods; check_cert; check_jwks; check_signin; [ -z "${2:-}" ] || check_opa "$2" ;;
+  *) echo "usage: $0 pods | tenant-pods | cert | jwks | signin | opa CONFIGS_DIR | all [CONFIGS_DIR]" >&2; exit 2 ;;
 esac
 exit "$failed"

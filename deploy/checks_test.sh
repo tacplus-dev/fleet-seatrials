@@ -8,7 +8,9 @@
 # an empty JWKS or a foreign issuer, a provider missing or sent to the wrong
 # IdP, and a routing policy that sends a claim to the wrong tenant. The pods
 # check reads the platform namespace operator.yaml names (deploy/namespaces.sh,
-# #4), the one the deploy account may read.
+# #4), the one the deploy account may read; tenant-pods reads each tenant
+# namespace's (people's and restore's too, #85), and fails, saying so, where
+# the deploy account may not.
 #
 #   deploy/checks_test.sh
 set -uo pipefail
@@ -17,13 +19,23 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin" "$work/http"
 platform=$("$here/namespaces.sh" platform)
+alpha=$platform-741kqltx beta=$platform-ewqybj38 people=$platform-00000001 restore=$platform-00000002
 
-# kubectl answers only for the platform namespace: the deploy account's Role is
-# there alone (tacplus-dev/cluster, fleet-deploy), so -A would be forbidden.
+# kubectl answers for the platform namespace, and for a tenant namespace only
+# where STUB_TENANTS holds its pods: elsewhere the deploy account is forbidden,
+# as it is in the tenant namespaces until deploymentproxy binds it there. -A
+# would be forbidden.
 cat > "$work/bin/kubectl" <<EOF
 #!/usr/bin/env bash
 case "\$*" in
   "get pods -n $platform -o json") cat "\$STUB_PODS" ;;
+  "get pods -n $platform-"*" -o json")
+    [ -f "\$STUB_TENANTS/\$4.json" ] && exec cat "\$STUB_TENANTS/\$4.json"
+    echo "Error from server (Forbidden): pods is forbidden: User \"seatrials-deploy@tacplus-dev.iam.gserviceaccount.com\" cannot list resource \"pods\" in API group \"\" in the namespace \"\$4\"" >&2
+    exit 1 ;;
+  "get events -n $alpha --field-selector involvedObject.name=stratum-alpha-0 -o json")
+    echo '{"items":[{"type":"Warning","reason":"BackOff","message":"Back-off restarting failed container stratum","lastTimestamp":"2026-11-28T17:00:00Z"}]}' ;;
+  "logs -n $alpha stratum-alpha-0 --all-containers --previous --tail=12") echo "stratum: no seed member answers" ;;
   "get events -n $platform --field-selector involvedObject.name=gateway0-b -o json")
     echo '{"items":[{"type":"Warning","reason":"FailedMount","message":"MountVolume.SetUp failed for volume \"tls\": secret \"gateway-tls\" not found","lastTimestamp":"2026-11-26T23:00:00Z"},{"type":"Normal","reason":"Pulled","message":"pulled"}]}' ;;
   "logs -n $platform gateway0-b --all-containers --previous --tail=12")
@@ -66,6 +78,25 @@ pod() { # NAMESPACE NAME PHASE READY
     state: {waiting: {reason: "CrashLoopBackOff", message: "back-off 5m0s restarting failed container"}},
     lastState: {terminated: {reason: "Error", exitCode: 1}}}]'; } | jq -s '{items: .}' > "$work/pods-bad.json"
 echo '{"items": []}' > "$work/pods-none.json"
+
+# The tenant namespaces' pods: each tenant's Stratum, doppelganger and
+# tenantecho, people's Stratum, nothing in restore's.
+mkdir -p "$work/tenants-ok" "$work/tenants-bad" "$work/tenants-empty" "$work/tenants-forbidden"
+for t in alpha:"$alpha" beta:"$beta"; do
+  { pod "${t#*:}" "stratum-${t%%:*}-0" Running True; pod "${t#*:}" doppelganger-7d9f-x2 Running True
+    pod "${t#*:}" tenantecho-5c4b-q8 Running True; } | jq -s '{items: .}' > "$work/tenants-ok/${t#*:}.json"
+done
+pod "$people" stratum-people-0 Running True | jq -s '{items: .}' > "$work/tenants-ok/$people.json"
+echo '{"items": []}' > "$work/tenants-ok/$restore.json"
+cp "$work/tenants-ok/"* "$work/tenants-bad/"
+{ pod "$alpha" stratum-alpha-0 Running False | jq '.status.containerStatuses = [{name: "stratum", ready: false, restartCount: 4,
+    state: {waiting: {reason: "CrashLoopBackOff", message: "back-off 2m40s restarting failed container"}},
+    lastState: {terminated: {reason: "Error", exitCode: 2}}}]'
+  pod "$alpha" doppelganger-7d9f-x2 Running True; pod "$alpha" tenantecho-5c4b-q8 Running True; } |
+  jq -s '{items: .}' > "$work/tenants-bad/$alpha.json"
+cp "$work/tenants-ok/"* "$work/tenants-empty/"
+echo '{"items": []}' > "$work/tenants-empty/$beta.json"
+cp "$work/tenants-ok/$platform-"* "$work/tenants-forbidden/"; rm "$work/tenants-forbidden/$people.json"
 
 h=$work/http
 echo '{"issuer":"https://seatrials.tacplus.dev","jwks_uri":"https://seatrials.tacplus.dev/.well-known/jwks.json"}' \
@@ -128,7 +159,7 @@ run() {
   local args=() envs=()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do args+=("$1"); shift; done
   [ "${1:-}" = -- ] && { shift; envs=("$@"); }
-  out=$(env PATH="$work/bin:$PATH" STUB_PODS="$work/pods-ok.json" STUB_HTTP="$work/http" "${envs[@]}" \
+  out=$(env PATH="$work/bin:$PATH" STUB_PODS="$work/pods-ok.json" STUB_TENANTS="$work/tenants-ok" STUB_HTTP="$work/http" "${envs[@]}" \
     "$here/checks.sh" "${args[@]}" 2>&1)
   status=$?
   if { [ "$want" = pass ] && [ "$status" -ne 0 ]; } || { [ "$want" = fail ] && [ "$status" -eq 0 ]; } ||
@@ -146,6 +177,27 @@ run "pods: and its last warning event" fail 'event FailedMount: MountVolume.SetU
 run "pods: and its last log lines" fail "log| gateway: no certificate at /tls/tls.crt" pods -- STUB_PODS="$work/pods-bad.json"
 run "pods: the running log when the ended run's cannot be had" fail "log| gateway: the run that is" pods -- STUB_PODS="$work/pods-bad.json" STUB_NO_PREVIOUS=1
 run "pods: none at all" fail "none in $platform" pods -- STUB_PODS="$work/pods-none.json"
+run "pods: the Ready pods are named" pass "all 2 Ready in $platform: kernel0-a, tenantecho-1" pods
+run "pods: no tenant namespace read" pass "all 2 Ready" pods -- STUB_TENANTS="$work/tenants-forbidden"
+run "tenant-pods: a tenant's pods all Ready, named in its namespace" pass \
+  "tenant-pods: all 3 Ready in $alpha: doppelganger-7d9f-x2, stratum-alpha-0, tenantecho-5c4b-q8" tenant-pods
+run "tenant-pods: the other tenant's" pass "all 3 Ready in $beta: doppelganger-7d9f-x2, stratum-beta-0, tenantecho-5c4b-q8" tenant-pods
+run "tenant-pods: people's" pass "all 1 Ready in $people: stratum-people-0" tenant-pods
+run "tenant-pods: restore's runs nothing, and says so" pass "tenant-pods: none in $restore (nothing runs there" tenant-pods
+run "tenant-pods: the platform namespace is not among them" pass "" tenant-pods -- STUB_PODS=/nonexistent
+run "tenant-pods: one not Ready" fail "FAIL tenant-pods: not Ready in $alpha:" tenant-pods -- STUB_TENANTS="$work/tenants-bad"
+run "tenant-pods: it names the pod" fail "$alpha/stratum-alpha-0 (Running)" tenant-pods -- STUB_TENANTS="$work/tenants-bad"
+run "tenant-pods: the other namespaces still checked" fail "all 3 Ready in $beta" tenant-pods -- STUB_TENANTS="$work/tenants-bad"
+run "tenant-pods: a pod not Ready says its container's state and restarts" fail \
+  "stratum: waiting, CrashLoopBackOff: back-off 2m40s restarting failed container, 4 restarts, the last ended Error (exit 2)" \
+  tenant-pods -- STUB_TENANTS="$work/tenants-bad"
+run "tenant-pods: and its namespace's last warning event" fail "event BackOff: Back-off restarting failed container stratum" \
+  tenant-pods -- STUB_TENANTS="$work/tenants-bad"
+run "tenant-pods: and its last log lines" fail "log| stratum: no seed member answers" tenant-pods -- STUB_TENANTS="$work/tenants-bad"
+run "tenant-pods: a tenant's namespace with no pod" fail "FAIL tenant-pods: none in $beta" tenant-pods -- STUB_TENANTS="$work/tenants-empty"
+run "tenant-pods: a namespace the deploy account may not read" fail \
+  "FAIL tenant-pods: $people: the deploy account may not read its pods" tenant-pods -- STUB_TENANTS="$work/tenants-forbidden"
+run "tenant-pods: says the API server's refusal" fail 'cannot list resource "pods"' tenant-pods -- STUB_TENANTS="$work/tenants-forbidden"
 run "cert: verifies, not expiring" pass "subject=CN=seatrials.tacplus.dev" cert
 run "cert: expiring" fail "expires within 14 days" cert -- STUB_EXPIRING=1
 run "cert: does not verify" fail "does not serve a certificate that verifies" cert -- STUB_VERIFY=no
@@ -174,6 +226,7 @@ run "opa: another claim value routes nowhere" pass "email_domain=other-thescotts
 run "opa: a policy routing the wrong domain" fail "want /tenants/alpha" opa "$work/configs-wrong"
 run "opa: no policy" fail "no tenants routing policy" opa "$work/configs-none"
 run "all: one failure fails the whole" fail "FAIL pods" all "$work/configs-text" -- STUB_PODS="$work/pods-bad.json"
+run "all: the tenant namespaces' pods too" fail "FAIL tenant-pods" all "$work/configs-text" -- STUB_TENANTS="$work/tenants-bad"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failed"; exit 1

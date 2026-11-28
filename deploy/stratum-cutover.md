@@ -57,8 +57,9 @@ Don't order a certificate for this cut-over. The duplicate-certificate budget is
 
 The pipeline applies the whole render at once, as one operator release (`deploy/apply.sh`). The order below is the
 order in which each part must be Ready, checked step by step. A part that started before the one it depends on is
-restarted once that one is Ready. `checks.sh pods` reads only `tac-seatrials`, so the hub checks the tenant
-namespaces with its own access (`seatrials-deploy` can't read them: #75).
+restarted once that one is Ready. `checks.sh pods` reads only `tac-seatrials`; `checks.sh tenant-pods` (the test
+stage's `tenants/pods-ready`, #85) reads the tenant namespaces once `seatrials-deploy` may
+(tacplus-dev/deploymentproxy#39). Until then the hub checks them with its own access (#75).
 
 1. **redo.** `redo-0` is Ready in `tac-seatrials` and its log shows it serving. Its volume `data-redo-0` is bound.
 2. **Each tenant's Stratum.** In each of `tac-seatrials-741kqltx`, `tac-seatrials-ewqybj38` and

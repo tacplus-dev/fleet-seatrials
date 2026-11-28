@@ -20,6 +20,17 @@ tests:
   - name: platform/pods-ready
     what: every pod of the fleet's platform namespace is Ready
     run: deploy/checks.sh pods
+  # Each tenant's Stratum, doppelganger and tenantecho, and people's Stratum (#85). The deploy account reads the
+  # tenant namespaces once deploymentproxy binds it there; until then the item waits, saying so.
+  - name: tenants/pods-ready
+    what: every pod of each tenant namespace of the fleet (people's and restore's too) is Ready, each namespace's pods named, and why one is not
+    waits_on: [tacplus-dev/deploymentproxy#39, tacplus-dev/cluster#70]
+    ready: |
+      for ns in $(deploy/namespaces.sh | tail -n +2); do
+        kubectl auth can-i list pods -n "$ns" >/dev/null 2>&1 ||
+          { echo "the deploy account may not list the pods of $ns yet (deploymentproxy binds it there)"; exit 1; }
+      done
+    run: deploy/checks.sh tenant-pods
   - name: platform/gateway-cert
     what: the gateway serves a publicly trusted certificate for the host, valid 14 more days
     run: deploy/checks.sh cert

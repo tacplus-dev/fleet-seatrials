@@ -6,8 +6,9 @@
 # images/build.sh: it applies only the render diff showed (#34), and only
 # through the operator in cluster (#76): it installs the operator's chart in the
 # platform namespace, by the image's digest, with the config directory as the
-# chart's bundle, never runs the CLI's own apply, never reaches a tenant
-# namespace, and passes only once the operator's release is that render. And
+# chart's bundle, never runs the CLI's own apply, reaches a tenant namespace
+# only to list its pods (#85), and passes only once the operator's release is
+# that render. And
 # deploy/operator-post-render.sh: the chart's init container pinned, the
 # operator's Role in the platform namespace added. Needs bash, jq, yq, gzip
 # and GNU tar.
@@ -103,7 +104,11 @@ case "$*" in
     echo '{"level":"warn","msg":"IdentityManager: initial token exchange failed, retrying","attempt":7}'
     echo '{"level":"warn","msg":"ServiceManager init: identity not ready, retrying"}'
     echo '{"level":"warn","msg":"auto-upgrade: failed to get registry creds"}' ;;
-  "get pods -n tac-seatrials") ;;
+  "get pods -n tac-seatrials") echo "kernel0-0 1/1 Running" ;;
+  # A tenant namespace's pods, or the refusal while deploymentproxy binds the deploy account there to nothing.
+  "get pods -n tac-seatrials-"*)
+    [ -z "${STUB_TENANTS_FORBIDDEN:-}" ] || { echo "Error from server (Forbidden): pods is forbidden" >&2; exit 1; }
+    echo "stratum-$4-0 1/1 Running" ;;
   *) echo "unexpected kubectl $*" >&2; exit 3 ;;
 esac
 EOF
@@ -154,12 +159,21 @@ if applysh "applies the render diff showed, through the operator" applied "$work
   applysh "applies again" applied "$work/render.yaml" RENDER_DIGEST="$want" STUB_APPLIED="$work/render.yaml" >/dev/null &&
     check "the same config is the same bundle, so the operator's pod is not restarted for nothing" \
       "$(cmp -s "$work/bundle" "$work/bundle.1" && echo same || echo differs)" same
-  check "nothing reaches a tenant namespace" "$(grep -c 'tac-seatrials-' "$work/log")" 0
+  check "nothing but a pod list reaches a tenant namespace" \
+    "$(grep 'tac-seatrials-' "$work/log" | grep -vc '^kubectl get pods -n tac-seatrials-[0-9a-z]*$')" 0
+  check "the pod table lists the platform namespace and each tenant namespace" \
+    "$(grep '^kubectl get pods -n ' "$work/log" | cut -d' ' -f5 | xargs)" \
+    "tac-seatrials tac-seatrials-00000001 tac-seatrials-00000002 tac-seatrials-741kqltx"
+  [[ "$out" == *"pods in tac-seatrials-741kqltx:"*"stratum-tac-seatrials-741kqltx-0 1/1 Running"* ]] &&
+    ok "each tenant namespace's pods are shown under its name" || fail "the tenant pod table: [$out]"
   rendered=$(grep -n -m1 '^operator apply --dry-run$' "$work/log" | cut -d: -f1)
   installed=$(grep -n -m1 '^helm ' "$work/log" | cut -d: -f1)
   [ "${rendered:-0}" -gt 0 ] && [ "$rendered" -lt "${installed:-0}" ] && ok "the render is checked before anything is installed" ||
     fail "the render is checked at line [$rendered], the install at [$installed]"
 fi
+applysh "a tenant namespace the deploy account may not read fails no apply" applied "$work/render.yaml" \
+    RENDER_DIGEST="$want" STUB_APPLIED="$work/render.yaml" STUB_TENANTS_FORBIDDEN=1 &&
+  { [[ "$out" == *"pods in tac-seatrials-00000001:"*"Forbidden"* ]] && ok "it shows the refusal" || fail "forbidden: [$out]"; }
 applysh "refuses a render other than the one diff showed" refused "$work/other.yaml" RENDER_DIGEST="$want" &&
   { check "nothing installed" "$(grep -c '^helm ' "$work/log")" 0
     [[ "$out" == *"$want"* && "$out" == *diff* ]] && ok "the refusal says which render diff showed" || fail "refusal: [$out]"; }
