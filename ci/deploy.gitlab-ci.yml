@@ -47,8 +47,10 @@
 #   test-idp         manual, protected environment test-idp: its seeds (the first time), its
 #                    certificate, Keycloak and its realms
 #   test-idp-signin  the same apply (main's realms, the certificate renewed when due), then every
-#                    realm's discovery and claim shapes; one user per realm signs in at
-#                    tacplus.dev and gets a kernel session; the removed user is refused
+#                    realm's discovery and claim shapes; ada (google) and bo (microsoft) sign
+#                    in at tacplus.dev and get a kernel session, cy (apple) and the removed
+#                    user, whom no tenant claims, are refused one; the removed user is then
+#                    refused by the IdP
 #
 # The sign-in secrets come from protected project variables (never group
 # variables: those reach the loopers' agents), the fleet's key material from
