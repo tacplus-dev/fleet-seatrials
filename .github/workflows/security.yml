@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      IMAGE: ghcr.io/tacplus-dev/tacplus/build:20261123-ef62327@sha256:8cf5ff0891c3bd73121eb7f94df97cfb311cfe55e602b0ae7d1e2b22384a5851
+      IMAGE: ghcr.io/tacplus-dev/tacplus/build:2.6.16@sha256:a8343d291153d0faa20e83e22a765704dc7caa03d1569919e9d44a163ad88239
     steps:
       - name: Free the runner's disk
         run: |
