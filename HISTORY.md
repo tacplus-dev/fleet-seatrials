@@ -57,3 +57,4 @@ Append-only: add entries at the end, never edit or remove one (CI enforces it). 
 - 2026-11-28 looper issue Root credential by pipeline: init-secrets makes the root pair into fleet-root-cred-seatrials; a client-steps job makes the tenants; no laptop (#77)
 - 2026-11-28 looper issue services/coop.yaml: drop pigeons_namespace; the operator renders the coop's pigeons_namespaces per tenant (#83)
 - 2026-11-28 looper issue Adopt per-tenant Stratum and the redo service (#3)
+- 2026-11-28 looper issue Pinned images behind their lines: relock (build.lock: ghcr.io/tacplus-dev/tacplus/build:20261123-ef62327 → ghcr.io/tacplus-dev/tacplus/build:20261126-57a6521, and 4 more) (#84)
