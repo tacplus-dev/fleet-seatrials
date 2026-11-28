@@ -2,7 +2,7 @@
 
 The deploy plan for #3, for the hub, which deploys (looper does not). The render it applies is the one #3 committed:
 
-- tacplus v2.6.16, kernel 0.2, stratum 0.2.5 and redo 0.2.0, and the operator at 5e8e316 (`images/pins.yaml`).
+- tacplus v2.6.16, kernel 0.2, stratum 0.2.5 and redo 0.2.0, and the operator v0.3.0 (5e8e316, `images/pins.yaml`).
 - Each tenant's Stratum is in memory, `stratum-<tenant>`, in `tac-seatrials-<tid>`, with
   `topology.stratum_members: 1`. That covers alpha `741kqltx`, beta `ewqybj38` and the reserved people tenant
   `00000001`.
