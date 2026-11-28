@@ -69,7 +69,7 @@ Usernames sign in on the realm's login page. Passwords are derived (below), and 
 | --- | --- | --- |
 | google | `ada@alpha.test` | A Workspace account of alpha.test (`hd`). The same person is `ada@alpha.test` at microsoft too: **linking**. |
 | google | `una@personal.test` | A consumer account whose email is **not verified** (`email_verified: false`). |
-| google | `gone@personal.test` | The user **removed at the IdP**: `signin.sh` signs in as gone, removes the user and checks the next sign-in is refused. Then it puts the user back, with the same id. |
+| google | `gone@personal.test` | The user **removed at the IdP**: `signin.sh` signs in as gone at tacplus.dev (refused a session: no tenant claims personal.test), removes the user and checks the IdP refuses the next sign-in. Then it puts the user back, with the same id. |
 | microsoft | `ada@alpha.test` | alpha.test's directory, a verified domain (`xms_edov: true`). The same person as `ada@alpha.test` at google. |
 | microsoft | `bo@beta.test` | beta.test's directory. **The domain a tenant claims:** `/tenants/beta` claims `email_domain` beta.test from this realm ([`tenants/beta/oauth.yaml`](../deploy/bootstrap/tenants/beta/oauth.yaml)). |
 | microsoft | `nomail@beta.test` | An account with **no email**: the token has no `email`. |
@@ -113,9 +113,10 @@ A secret is base64url(HMAC-SHA256(seed, `fleet-seatrials/test-idp/<purpose>`)), 
 | --- | --- | --- |
 | [`testidp_test.sh`](testidp_test.sh) | `ci/checks.sh` (every pipeline) | Secret derivation, the render (secrets in, none in the files), the claim shapes, the login form, RS256, and that this README lists every user. |
 | [`apply_test.sh`](apply_test.sh) | `ci/checks.sh` (every pipeline) | `apply.sh`'s seeds, with stubs: generated and stored as one version of `test-idp-seeds` the first time, the Secrets derived from them, nothing stored when the job read them, one seed or a refused store failing before anything is written, no seed printed. |
+| [`signin_test.sh`](signin_test.sh) | `ci/checks.sh` (every pipeline) | `signin.sh`'s sign-ins at tacplus.dev, with a stub `testidp.py` that answers as tacplus.dev does: a session for ada and bo, cy and gone checked as refused one, gone removed and then refused by the IdP, and a failed session check failing the script. |
 | [`manifests_test.sh`](manifests_test.sh) | `ci/checks.sh` (every pipeline) | Every container of `keycloak.yaml` and `admin-job.yaml` has a read-only root and no privilege escalation, and writes only to emptyDirs; Keycloak starts `--optimized` on what `quarkus-copy` and `build` put in `lib/quarkus`, mounted read-only, and its build options are `build`'s only. |
 | [`local.sh`](local.sh) | by hand, before landing a realm or pod change (needs docker) | Runs the pinned Keycloak locally as the pod does (the init containers, then Keycloak, each with a read-only root), the realms imported as in the cluster, and runs `signin.sh`'s IdP checks. A second Keycloak, as a new pod would be, imports them again: every `sub` must be the same, and the removed user back. haproxy is not part of it. |
-| [`signin.sh`](signin.sh) | the `test-idp-signin` job, after `apply.sh` | Every realm's discovery answers, on the public port. Every user signs in (code + PKCE) with its shape. `ada@alpha.test` (google), `bo@beta.test` (microsoft) and `cy@personal.test` (apple) sign in at tacplus.dev, get a kernel session, and the session names the realm and the user's `sub`. `gone@personal.test` is refused once removed (the admin Job removes it, in the cluster), then put back. Before the first `test-idp` apply (no `TEST_IDP_SEED`), the job skips: the test IdP is not set up yet. |
+| [`signin.sh`](signin.sh) | the `test-idp-signin` job, after `apply.sh` | Every realm's discovery answers, on the public port. Every user signs in (code + PKCE) with its shape. `ada@alpha.test` (google) and `bo@beta.test` (microsoft) sign in at tacplus.dev, get a kernel session, and the session names the realm and the user's `sub`. `cy@personal.test` (apple) and `gone@personal.test`, whom no tenant claims, sign in there and are refused a session (#87). `gone@personal.test` is refused by the IdP once removed (the admin Job removes it, in the cluster), then put back. Before the first `test-idp` apply (no `TEST_IDP_SEED`), the job skips: the test IdP is not set up yet. |
 
 The sign-in is a headless browser in Python's standard library. It follows tacplus.dev's `Authorize` to the
 realm, posts the login form, captures the redirect back without loading it, and completes with
@@ -129,7 +130,7 @@ realm, posts the login form, captures the redirect back without loading it, and 
    `check_shape`. Never add a password: it is derived.
 2. Add the user to the table above. `testidp_test.sh` fails until you do.
 3. If tacplus.dev should treat the case specially (a tenant claiming its domain, say), change
-   `deploy/bootstrap/` too. Add a sign-in at tacplus.dev to `signin.sh`'s `signin_users` if the case is about
+   `deploy/bootstrap/` too. Add a sign-in at tacplus.dev to `signin.sh`'s `signin_users` (a session) or `refused_users` (none) if the case is about
    tacplus.dev's handling.
 4. Run `test-idp/local.sh`, then land: the next pipeline's `test-idp-signin` applies it and checks it.
 

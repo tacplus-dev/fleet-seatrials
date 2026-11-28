@@ -15,10 +15,14 @@
 #      the realm's claims-check client) and the ID token has the shape of the
 #      realm's provider (test-idp/README.md);
 #   3. tacplus: one user per realm signs in at https://$TACPLUS_HOST (default
-#      seatrials.tacplus.dev) through oauth, gets a kernel session, and the
-#      session names the realm as issuer and the user's sub;
-#   4. removed: gone@personal.test signs in at tacplus.dev, is removed at the
-#      IdP, and is then refused; then it is put back.
+#      seatrials.tacplus.dev) through oauth. A user a tenant claims (ada, bo)
+#      gets a kernel session, and the session names the realm as issuer and the
+#      user's sub; a personal.test user, whom no tenant claims (cy), is refused
+#      one (MintCallbackTokens' PERMISSION_DENIED, oauth#38; deploy/e2e.yaml's
+#      signin/oidc-session);
+#   4. removed: gone@personal.test signs in at tacplus.dev (refused a session,
+#      as cy is), is removed at the IdP, and is then refused by the IdP; then it
+#      is put back.
 #
 # Needs the seeds (TEST_IDP_SEED, TEST_IDP_CLIENT_SEED) and, for 4, kubectl on
 # the dev cluster as test-idp-deploy: the admin API is not on the internet, so
@@ -32,8 +36,10 @@ idp=${TEST_IDP_URL:-https://idp.test.tacplus.dev:8443}
 tacplus=${TACPLUS_HOST:-seatrials.tacplus.dev}
 admin_url=${ADMIN_URL:-}
 ns=tac-test-idp
-# One user per emulated provider for the full sign-in at tacplus.dev.
-signin_users=(google:ada@alpha.test microsoft:bo@beta.test apple:cy@personal.test)
+# One user per emulated provider for the full sign-in at tacplus.dev: the ones a
+# tenant claims get a session, the refused ones (no tenant claims them) none.
+signin_users=(google:ada@alpha.test microsoft:bo@beta.test)
+refused_users=(apple:cy@personal.test)
 removed=google:gone@personal.test
 [ $# -eq 0 ] || { echo "usage: $0 (no arguments; see the header)" >&2; exit 2; }
 : "${TEST_IDP_SEED:?TEST_IDP_SEED is not set (the secret test-idp-seeds, ci_test_idp_seeds)}"
@@ -90,10 +96,11 @@ for realm in $realms; do
   done < <(jq -r '.users[].username' "$tmp/realms/$realm.json")
 done
 
-for case in "${signin_users[@]}" "$removed"; do
+for case in "${signin_users[@]/#/tacplus:}" "${refused_users[@]/#/tacplus-refused:}" "tacplus-refused:$removed"; do
+  check=${case%%:*} case=${case#*:}
   realm=${case%%:*} user=${case#*:}
-  if [ "$tacplus" = - ]; then echo "skip tacplus $realm/$user (TACPLUS_HOST=-)"; continue; fi
-  t tacplus "$tacplus" "$idp/realms/$realm" "$tmp/realms/$realm.json" "$user"
+  if [ "$tacplus" = - ]; then echo "skip $check $realm/$user (TACPLUS_HOST=-)"; continue; fi
+  t "$check" "$tacplus" "$idp/realms/$realm" "$tmp/realms/$realm.json" "$user"
 done
 
 realm=${removed%%:*} user=${removed#*:}
