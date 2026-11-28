@@ -56,3 +56,4 @@ Append-only: add entries at the end, never edit or remove one (CI enforces it). 
 - 2026-11-28 looper issue security: a Trivy scan error on the CI image (tooling) is reported, never a failing verdict; give Trivy a 20m timeout (blocks #76) (#79)
 - 2026-11-28 looper issue Root credential by pipeline: init-secrets makes the root pair into fleet-root-cred-seatrials; a client-steps job makes the tenants; no laptop (#77)
 - 2026-11-28 looper issue services/coop.yaml: drop pigeons_namespace; the operator renders the coop's pigeons_namespaces per tenant (#83)
+- 2026-11-28 looper issue Adopt per-tenant Stratum and the redo service (#3)
