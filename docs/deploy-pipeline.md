@@ -305,7 +305,7 @@ The project's variables:
 | `TACPLUS_READER_INSTALLATION_ID` | plain | all | Its installation on tacplus-dev. Not a secret. |
 | `GCP_WIF_PROVIDER` | plain, protected | all | `projects/1038314073791/locations/global/workloadIdentityPools/gitlab-com/providers/tacplus-dev-fleet-seatrials`, tacplus-dev/cloud's provider for this project's protected `main` ([below](#gcp-workload-identity-federation-no-key-files)). |
 | `FLEET_MICROSOFT_CLIENT_SECRET` | masked | `seatrials*` | The Entra client secret **value** of `seatrials-web` (`deploy/signin-secrets.sh` refuses a Secret ID). |
-| `FLEET_APPLE_KEY_P8` | file | `seatrials*` | The Sign in with Apple key `AuthKey_D9JNT33239.p8`. |
+| `FLEET_APPLE_KEY_P8` | file | `seatrials*` | The Sign in with Apple key `AuthKey_79HZUJ4VGR.p8` (key "tacplus seatrials siwa 2", 2026-11-28). |
 | `FLEET_DEPLOY_COMMIT` | plain | optional | A full commit hash to deploy instead of main's head. |
 
 The `seatrials*` scope reaches the environment `seatrials`. The test IdP's seeds are not variables: they are

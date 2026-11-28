@@ -51,7 +51,7 @@ providers:
   # Sign in with Apple, Apple Developer team DQQPWV62P5 (2026-10-26): Services ID
   # dev.tacplus.seatrials.web on primary App ID dev.tacplus.seatrials, domain
   # seatrials.tacplus.dev, return URL the gateway's form-post callback. No client
-  # secret: oauth mints one per request from the .p8 key (key D9JNT33239), which
+  # secret: oauth mints one per request from the .p8 key (key 79HZUJ4VGR, made 2026-11-28; D9JNT33239 retired: its .p8 was lost), which
   # rides the oauth-pipeline-secrets Secret, never git.
   - enable: true
     name: Apple
@@ -64,7 +64,7 @@ providers:
       - email
     apple:
       team_id: DQQPWV62P5
-      key_id: D9JNT33239
+      key_id: 79HZUJ4VGR
       form_post_redirect_uri: https://seatrials.tacplus.dev/oauth/Auth/BrokerFormPostCallback
 
   # The test IdP (#27, test-idp/README.md): one Keycloak at idp.test.tacplus.dev
