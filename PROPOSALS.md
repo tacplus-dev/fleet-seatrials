@@ -5,11 +5,6 @@ the looper then marks it `promoted` or `declined` here with the date.
 
 ## Open
 - **<title>** (<date>, <issue/run link>): <what and why>
-- **The CI and build image on tacplus 2.6.16** (2026-11-28, #3): #3 moved the compiler to v2.6.16 (`images/pins.yaml`),
-  but `build.lock` and the build image's `BUILD_IMAGE` still pin `build:20261123-ef62327`, tacplus's 2.6 build image
-  of the v2.6.14 era. redo 0.2 and stratum 0.2.5 build on tacplus's `build:2.6.16` image themselves. Moving both pins
-  to a 2.6.16 build image by digest, with its Trivy run, keeps the fleet's toolchains the ones its services are
-  released on. The `images` job's next run is the first check of the current pairing.
 - **Pin the operator charts' `config-select` init image** (2026-11-28, #3): the kernel, redo and each
   `stratum-<tenant>` StatefulSet the operator renders have a `config-select` init container on `busybox:1.36`,
   by tag. `deploy/operator-post-render.sh` pins only the chart's `extract-config` init container
@@ -91,7 +86,7 @@ the looper then marks it `promoted` or `declined` here with the date.
   trivy and lego releases require the fixes, move their pins and drop `otel_fixes`, `otel_sdk_fixes` and
   `websocket_fix`. Why: a pseudo-version of a dependency is one more pin to watch, and a release is what upstream tests.
 - **Move the CI image to a line image whose gh and docker-buildx have the fixed x/crypto**
-  (2026-11-09, #43): the CI image is `build:20261123-ef62327` by digest (#64, tacplus's 2.6 build image rebuilt on current Debian; every `image:` of `ci/*.gitlab-ci.yml`,
+  (2026-11-09, #43): the CI image is `build:2.6.16` by digest (#3; `build:20261123-ef62327`, #64, before it; every `image:` of `ci/*.gitlab-ci.yml`,
   `.github/workflows/security.yml` and `images/tacplus-build.Dockerfile`'s `BUILD_IMAGE`; `ci/workflows_test.sh`
   checks they are one image), and `build.lock` pins that image (#42; `ci/build_lock_test.sh`). Its `gh` and
   `docker-buildx` carry x/crypto v0.58.0 (GO-2026-5932: CI tooling, reported and never failing since #72, so no

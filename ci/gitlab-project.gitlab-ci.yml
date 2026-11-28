@@ -123,7 +123,7 @@ workflow:
 
 fleet-plan:
   stage: plan
-  image: ghcr.io/tacplus-dev/tacplus/build:20261123-ef62327@sha256:8cf5ff0891c3bd73121eb7f94df97cfb311cfe55e602b0ae7d1e2b22384a5851
+  image: ghcr.io/tacplus-dev/tacplus/build:2.6.16@sha256:a8343d291153d0faa20e83e22a765704dc7caa03d1569919e9d44a163ad88239
   tags: [deploy]
   variables:
     GIT_STRATEGY: none
