@@ -86,6 +86,14 @@ else
   # No CI job token: tacplus would send it to github.com as a GitLab credential, and the registry clone fails.
   if (cd "$tmp/client" && env -u CI_JOB_TOKEN "$TACPLUS" build > "$tmp/generate.log" 2>&1); then
     ok "the client generates with $("$TACPLUS" version 2>/dev/null | head -1)"
+    # The identity manager mints each service's token through the gateway's
+    # client-reachable front, gateway.Mint ((spec.token_minter) {proxy: true}),
+    # which the gateway serves itself and hands to kernel. Without the gateway's
+    # contract it falls back to the S2S minter.Minter, whose route the gateway
+    # dials as a service "minter" that no fleet runs (#90).
+    mint_import=$(grep -o 'clientmint_pb "[^"]*"' "$tmp/client/tacplus/chassis/client_im/manager.go" 2>/dev/null)
+    [[ "$mint_import" =~ /services/gateway\"$ ]] && ok "the client mints through gateway.Mint: $mint_import" ||
+      fail "the client mints through gateway.Mint, not ${mint_import:-no minter} (client/tacplus.yaml depends on gateway's contract)"
     if (cd "$tmp/client" && go build -o seatrials ./cmd/seatrials > "$tmp/build.log" 2>&1); then
       ok "the client builds with $go_toolchain"
     else
