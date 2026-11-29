@@ -20,6 +20,13 @@ the looper then marks it `promoted` or `declined` here with the date.
   Why: the VMs drop the static `looper-model-token`. Needs Jody's approval: it goes beyond kernel#80's scope (kernel
   config only), changes the fleet's network exposure (a security-control change), and makes seatrials, the disposable
   proof fleet, the loopers' model path. The design and Jody's questions are on #89.
+- **The gateway routes `/minter.Minter/*` to a service "minter" no fleet runs** (2026-11-29, #90): tacplus's
+  `restdispatch` plan (`collectProxyAuthDisabledRoutes`, `pkg/internal/common/restdispatch/plan.go` at v2.6.16)
+  gives each self-authenticating S2S method a gateway proxy route whose service is its proto package, so the sys
+  `minter.Minter` (the vservice `minter`, hosted by kernel) is dialled as `minter` and answers `backend
+  unavailable: transport error`. #90 met it through a client with no proxy minter in its contracts, and fixed the
+  client to mint through `gateway.Mint`; the route itself should name its host (kernel) or not exist. A bug for
+  tacplus-dev/tacplus once someone checks it against tacplus's main.
 - **Pin the operator charts' `config-select` init image** (2026-11-28, #3): the kernel, redo and each
   `stratum-<tenant>` StatefulSet the operator renders have a `config-select` init container on `busybox:1.36`,
   by tag. `deploy/operator-post-render.sh` pins only the chart's `extract-config` init container
