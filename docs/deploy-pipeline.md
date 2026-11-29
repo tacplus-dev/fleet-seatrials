@@ -603,9 +603,9 @@ certificate and no account key is carried over.
   `operator.yaml`'s `spiffe_prefix` (`deploy/trust-domain_test.sh` renders the fleet and checks it). When it
   changes, every SPIFFE id changes, every outstanding token and session credential stops working and people
   sign in again; the Anthropic federation rule `llmproxy-seatrials` must name the new llmproxy subject by then.
-- **The root credential.** `operator.yaml`'s `root_cred_pairs` registers `root-feb39e0fd6b526ff`, whose private
-  key was deleted with `~/.seatrials` (hub, 2026-10-30). The first `init-secrets` on `dev` makes its successor,
-  the pipeline's, and the public pair it prints replaces that entry in a commit before `client-steps` runs
+- **The root credential.** Done 2026-11-29: the first `init-secrets` on `dev` made the pipeline's root credential
+  `root-0f50076af3cfdb03` (Secret Manager `fleet-root-cred-seatrials` version 1), and its public pair replaced
+  `root-feb39e0fd6b526ff` (whose private key was deleted with `~/.seatrials`, hub, 2026-10-30) in `operator.yaml`
   ([above](#the-root-credential-and-the-client-steps), #77).
 
 ## The runner
