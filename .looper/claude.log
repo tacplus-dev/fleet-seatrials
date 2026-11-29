@@ -1,0 +1,46 @@
+= init
+> Bash cd /var/lib/looper-cache/work/fleet-seatrials/issues/90; /usr/local/bin/repo-looper --repo fleet-seatrials --pr-text 91 | tail -60; gh pr view 91 --repo tacplus-dev/fleet-seatrials --json state,mergeable,mergeStateStatus,statusCheckRollup,headRefOid,labels; git status --short; git diff --stat
+< hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:     gh event listen --resource https://github.com/tacplus-dev/fleet-seatrials/pull/91 --event com.github.pull_request.review.submitted.v1,com.github.pull_request.state.ch...
+= thinking_tokens
+= thinking_tokens
+> Bash cd /var/lib/looper-cache/work/fleet-seatrials/issues/90; git fetch -q origin; git diff > /tmp/wt90.diff; git diff origin/main origin/looper/mr-fleet-seatrials-90 > /tmp/pr90.diff; diff /tmp/wt90.diff /tmp/pr90.diff && echo SAME; git log --oneline -1 origin/main; gh api repos/tacplus-dev/fleet-seatri...
+< 2c2 < index 0d3b0a3..d9a2194 100644 --- > index 0d3b0a3..3f20c51 100644 5,8c5,8 < @@ -5,6 +5,13 @@ the looper then marks it `promoted` or `declined` here with the date. <   <  ## Open <  - **<title>** (<date>, <issue/run link>): <what and why> --- > @@ -20,6 +20,13 @@ the looper then marks it `promo...
+= thinking_tokens
+= thinking_tokens
+= thinking_tokens
+= thinking_tokens
+= thinking_tokens
+= thinking_tokens
+= thinking_tokens
+= thinking_tokens
+= thinking_tokens
+= thinking_tokens
+= thinking_tokens
+= thinking_tokens
+= thinking_tokens
+= thinking_tokens
+= thinking_tokens
+= thinking_tokens
+> Bash cd /var/lib/looper-cache/work/fleet-seatrials/issues/90; /usr/local/bin/repo-looper --repo fleet-seatrials --issue 90 --wait-on https://gitlab.com/tacplus-dev/build/-/pipelines/3128068098 "merge request #91 (42f7795 on main a19cd5d, gates full green locally) is open and unchanged, not sent back: Sec...
+< curl: (22) The requested URL returned error: 404 [2026-11-29T04:36:45Z] https://gitlab.com/tacplus-dev/build/-/pipelines/3128068098 cannot be read now: the issue waits on it at most 6h [2026-11-29T04:36:46Z] checkpoint of #90 (waiting on https://gitlab.com/tacplus-dev/build/-/pipelines/3128068098) p...
+#90 is not done yet. Merge request #91 is still open, and the deploy that would show alpha and beta being created has not happened.
+
+- **Security checks:** run 46223490421, the one the last run waited on, finished green. Secrets scan and planning-files are also green.
+- **Not sent back:** #91 has no review, comment or close, and it can be merged. It is blocked only by the off-VM `tacplus-dev/build` status, which is pending on GitLab pipeline 3128068098. The issue only looked sent back because it lacks `looper:merge-request`, and that label does not exist in this repository; a member should create it.
+- **Checkout:** the uncommitted changes match #91's diff, except that one PROPOSALS.md entry sits in a different place. Nothing needed fixing, so nothing new was committed or landed.
+
+This run's checkpoint records a wait on that pipeline, and the run ends there. The looper could not read the pipeline (it answered 404), so it will wake the issue within 6 hours whether or not the pipeline has finished.
+
+- **If `tacplus-dev/build` comes back red:** the next run fixes it and lands again.
+- **Once #91 merges:** a deploy of main still has to run `client-steps` and show alpha and beta created, `ci-alpha`/`ci-beta` installed, and each `ping` served by its own tenant.
+= success: #90 is not done yet. Merge request #91 is still open, and the deploy that would show alpha and beta being created has not happened.
+
+- **Security checks:** run 46223490421, the one the last run waited on, finished green. Secrets scan and planning-files are also green.
+- **Not sent back:** #91 has no review, comment or close, and it can be merged. It is blocked only by the off-VM `tacplus-dev/build` status, which is pending on GitLab pipeline 3128068098. The issue only looked sent back because it lacks `looper:merge-request`, and that label does not exist in this repository; a member should create it.
+- **Checkout:** the uncommitted changes match #91's diff, except that one PROPOSALS.md entry sits in a different place. Nothing needed fixing, so nothing new was committed or landed.
+
+This run's checkpoint records a wait on that pipeline, and the run ends there. The looper could not read the pipeline (it answered 404), so it will wake the issue within 6 hours whether or not the pipeline has finished.
+
+- **If `tacplus-dev/build` comes back red:** the next run fixes it and lands again.
+- **Once #91 merges:** a deploy of main still has to run `client-steps` and show alpha and beta created, `ci-alpha`/`ci-beta` installed, and each `ping` served by its own tenant.
+= usage: {"claude-opus-5-5":{"inputTokens":8,"outputTokens":1612,"cacheReadInputTokens":106164,"cacheCreationInputTokens":18651,"webSearchRequests":0,"costUSD":0.2027128,"contextWindow":1000000,"maxOutputTokens":128000,"thinkingTokens":258,"canonicalModel":"claude-opus-5-5","provider":"firstParty","costBasis":"list"}}

@@ -5,6 +5,13 @@ the looper then marks it `promoted` or `declined` here with the date.
 
 ## Open
 - **<title>** (<date>, <issue/run link>): <what and why>
+- **The gateway routes `/minter.Minter/*` to a service "minter" no fleet runs** (2026-11-29, #90): tacplus's
+  `restdispatch` plan (`collectProxyAuthDisabledRoutes`, `pkg/internal/common/restdispatch/plan.go` at v2.6.16)
+  gives each self-authenticating S2S method a gateway proxy route whose service is its proto package, so the sys
+  `minter.Minter` (the vservice `minter`, hosted by kernel) is dialled as `minter` and answers `backend
+  unavailable: transport error`. #90 met it through a client with no proxy minter in its contracts, and fixed the
+  client to mint through `gateway.Mint`; the route itself should name its host (kernel) or not exist. A bug for
+  tacplus-dev/tacplus once someone checks it against tacplus's main.
 - **Off-cluster kernel tokens for the looper VMs** (2026-11-29, #89; tacplus-dev/kernel#80, tacplus-dev/looper#283,
   tacplus-dev/roadmap `decisions/offcluster-tokens-2026-11-28.md`). What, once kernel releases #80 (0.3):
   - Move to kernel 0.3, with its relock.
