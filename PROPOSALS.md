@@ -364,7 +364,18 @@ the looper then marks it `promoted` or `declined` here with the date.
   records, streams, redo, kernel-restart and event-trace items are `waits_on: ["#14"]` with no `run`. The client
   generates now, so each needs a run script calling the fleet through `client/` (`seatrials`), and its
   `waits_on` moved to what it still waits on (the first deploy on `dev`, #4; #27, tacplus#258, #265 where
-  named). Their runs can only be proved against a deployed fleet, so this is #17's follow-up, not #14's.
+  named). Their runs can only be proved against a deployed fleet, so this is #17's follow-up, not #14's. Design
+  on #88 (2026-11-29), the entry below.
+- **The functional suite's RPC items get their runs: the design** (2026-11-29, #88): 16 items wait on #88 with
+  no `run`, so 17 of 26 never run. Seven can run with `seatrials` now (a small `ping --tenant` and `tenant list`
+  added): tenants/create, routing and user refusal by tenantecho's `served_by`, one call per c2s service,
+  `pingpigeon` for s2s, and a kernel restart that keeps a tenant. They would be one `deploy/e2e-rpc.sh`, and
+  trace keeps waiting on tacplus#265. The other nine (records ×5, members, streams, redo, cross-tenant service
+  refusal) have no client-facing surface. Stratum's record plane and redo are s2s only, so they need test RPCs
+  on tenantecho 0.3 (recommended) or a probe service, and wait on that until it exists. Why: every deploy
+  reports them as waiting on a closed issue, and SeaBeam's green needs them. Open for Jody: whether the `test`
+  job may hold the root credential, the user path or the credential path for routing, the scope of "every
+  service's RPCs", restarting kernel in every `test`, and Phase B's surface.
 - **A person's tenant credential, installed by the pipeline** (2026-11-24, #77): the root credential is the
   pipeline's now, and `client-steps` installs only its own fresh `ci-<tenant>` pairs, so nobody can run the
   doppelganger proof (`context push`, `ask`) as a tenant user from a laptop. Proposal: committed public pairs
