@@ -469,7 +469,7 @@ the looper then marks it `promoted` or `declined` here with the date.
   kernel#80 (looper#264: kernel#80 asks the fleet only for its kernel config, while this also opens kernel's egress,
   routes the unauthenticated `MintServiceToken` to callers outside the cluster and widens llmproxy's callers, a
   security-control change). Jody's decision of 2026-11-29 sets four bounds; on ROADMAP.md (2e2ca67), not built yet.
-  What, once kernel releases #80 (0.3; the latest tag is v0.2.1, the fleet is at 0.2.0):
+  What, once kernel releases #80 (0.3; the latest tag is v0.2.2, the fleet is at 0.2.2 since #92):
   - Move to kernel 0.3, with its relock, checked on its own before anything below is switched on.
   - Pin `gce_identity_audience` in `operator.yaml` beside `fqdn`. Empty is the off switch.
   - Render one GCP delegate per looper VM from the accounts cloud's pipeline publishes, never by hand (bound 3).
