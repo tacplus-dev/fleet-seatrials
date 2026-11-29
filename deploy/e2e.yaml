@@ -11,9 +11,14 @@
 # then. A waiting item is reported as such, never left out. When an issue it
 # waits on closes, the item gets its run.
 #
-# Most items wait on #88: the suite calls the fleet's RPCs through the fleet's
-# own client (client/), which generates since #14 (closed), but those items
-# have no run here yet (#88, PROPOSALS.md). Sign-in uses the test
+# The RPC items call the fleet through its own client (client/, bin/seatrials;
+# deploy/e2e-rpc.sh, #88): as the fleet's root credential, which the test job
+# reads as client-steps does (ci_crypto root), or as a pair of the suite's own
+# in each tenant (e2e-T), which root installs. Those wait on #92 (kernel#81: no
+# tenant of the registry takes a pair that holds a grant) until their ready
+# check, the pairs installed, passes. The record, member, stream, redo and
+# cross-tenant-service items need a surface no c2s RPC of the fleet has yet:
+# they wait on tenantecho's (tacplus-dev/tenantecho#19). Sign-in uses the test
 # IdP only (#27; Jody, 2026-11-01: no real-provider test accounts).
 tests:
   # The fleet is up.
@@ -69,64 +74,78 @@ tests:
     ready: *test-idp-seeds
     run: python3 test-idp/testidp.py tacplus-refused "${SEATRIALS_HOST:-seatrials.tacplus.dev}" https://idp.test.tacplus.dev:8443/realms/apple <(yq -o=json . test-idp/realms/apple.yaml) cy@personal.test
 
-  # Tenants.
+  # Tenants. CreateTenant makes sub-tenants only: a top-level tenant comes from the tenant
+  # registry operator.yaml's tenants write (kernel#69).
   - name: tenants/create
-    what: a root user creates a tenant (TenantAdmin.CreateTenant), lists it, and deletes it
-    waits_on: ["#88"]
+    what: a root user creates a sub-tenant of a tenant (TenantAdmin.CreateTenant), lists it (ListTenants), and deletes it
+    run: deploy/e2e-rpc.sh tenants-create
+  # The suite's own pair in each tenant, e2e-T, as each tenant's caller: refused while #92 is open.
   - name: tenants/routing-by-route-field
-    what: a beta.test user's call to tenantecho is served by beta's instance (served_by), an alpha user's by alpha's
-    waits_on: ["#88", "#27"]
+    what: each tenant's caller's ping to tenantecho, routed by its tenant's tid, is served by that tenant's instance (served_by), with the caller's namespace (caller_namespace)
+    waits_on: ["#92"]
+    ready: &tenant-pairs deploy/e2e-rpc.sh pairs
+    run: deploy/e2e-rpc.sh routing
   - name: tenants/cross-tenant-user-refused
-    what: a beta user's call addressed to alpha is refused
-    waits_on: ["#88", "#27"]
+    what: a beta caller's ping addressed to alpha is refused (PermissionDenied or Unauthenticated), and alpha's to beta
+    waits_on: ["#92"]
+    ready: *tenant-pairs
+    run: deploy/e2e-rpc.sh cross-tenant
+  # A tenant service's token is no client's: tenantecho's PingPeer is the caller (tacplus-dev/tenantecho#19).
   - name: tenants/cross-tenant-service-refused
     what: a tenant's service token is refused by another tenant's service, even on ANY_TENANT
-    waits_on: ["#88", tacplus-dev/tacplus#258]
+    waits_on: [tacplus-dev/tenantecho#19]
 
   # Each service's public RPCs.
   - name: rpcs/through-gateway
-    what: every service's external RPCs answer through the gateway with a user's token
-    waits_on: ["#88"]
+    what: each client-facing service answers through the gateway (kernel's ListTenants as root, tenantecho's Ping and doppelganger's GetPanelTrackRecord as a tenant's caller)
+    waits_on: ["#92"]
+    ready: *tenant-pairs
+    run: deploy/e2e-rpc.sh through-gateway
   - name: rpcs/s2s
-    what: every service's S2S RPCs answer a workload of the fleet (tenantecho to coop, PingPigeon)
-    waits_on: ["#88"]
+    what: every service's S2S RPCs answer a workload of the fleet (tenantecho to coop, PingPigeon, in each tenant)
+    waits_on: ["#92"]
+    ready: *tenant-pairs
+    run: deploy/e2e-rpc.sh s2s
 
-  # Records.
+  # Records: Stratum's record plane is S2S only; tenantecho's test surface drives it (tacplus-dev/tenantecho#19).
   - name: records/get
     what: a written record reads back with Get
-    waits_on: ["#88"]
+    waits_on: [tacplus-dev/tenantecho#19]
   - name: records/insert-if-absent
     what: InsertIfAbsent writes once and refuses a second insert of the same key
-    waits_on: ["#88"]
+    waits_on: [tacplus-dev/tenantecho#19]
   - name: records/replace-if-unchanged
     what: ReplaceIfUnchanged applies on the current version and refuses a stale one
-    waits_on: ["#88"]
+    waits_on: [tacplus-dev/tenantecho#19]
   - name: records/apply-across-maps
     what: Apply writes across maps all or nothing
-    waits_on: ["#88"]
+    waits_on: [tacplus-dev/tenantecho#19]
   - name: records/watch-resume
     what: a Watch resumed from its last version misses no change and repeats none
-    waits_on: ["#88"]
+    waits_on: [tacplus-dev/tenantecho#19]
 
   # Members and streams.
   - name: members/two-tenants
     what: the member port serves two tenants' members, each seeing its own
-    waits_on: ["#88"]
+    waits_on: [tacplus-dev/tenantecho#19, "#92"]
   - name: streams/end-at-token-expiry
     what: a stream is ended by the server when its token expires
-    waits_on: ["#88"]
+    waits_on: [tacplus-dev/tenantecho#19]
 
-  # Durability.
+  # Durability. The redo item also needs the deploy account to delete a tenant's Stratum pods,
+  # which it may not yet (it reads there only, tacplus-dev/deploymentproxy#39; PROPOSALS.md).
   - name: redo/durability-levels
     what: each redo durability level keeps what it promises
-    waits_on: ["#88"]
-  - name: kernel/restart-keeps-data
-    what: records written before a kernel restart read back after it
-    waits_on: ["#88"]
+    waits_on: [tacplus-dev/tenantecho#19]
 
   # The event trace (tacplus#265): start a trace with the fleet CLI, log in with
   # --trace through the test IdP, and see gateway, kernel and oauth events in
   # order; another user's trace_id is ignored; nothing is retained after expiry.
   - name: trace/two-terminal
     what: a login with --trace shows gateway, kernel and oauth events in order, ignores another user's trace_id, and keeps nothing after expiry
-    waits_on: [tacplus-dev/tacplus#265, "#88", "#27"]
+    waits_on: [tacplus-dev/tacplus#265]
+
+  # Last: it deletes kernel's pods, so sign-in is down on the fleet until kernel is Ready again, which it waits for.
+  - name: kernel/restart-keeps-data
+    what: a tenant record kernel holds (a sub-tenant, made as root) is listed, with its tid, after kernel's pods are deleted and come back
+    run: deploy/e2e-rpc.sh kernel-restart
