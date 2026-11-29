@@ -5,6 +5,21 @@ the looper then marks it `promoted` or `declined` here with the date.
 
 ## Open
 - **<title>** (<date>, <issue/run link>): <what and why>
+- **Off-cluster kernel tokens for the looper VMs** (2026-11-29, #89; tacplus-dev/kernel#80, tacplus-dev/looper#283,
+  tacplus-dev/roadmap `decisions/offcluster-tokens-2026-11-28.md`). What, once kernel releases #80 (0.3):
+  - Move to kernel 0.3, with its relock.
+  - Set `gce_identity_audience`.
+  - Render one GCP delegate per looper VM (tacplus-ci, `authorized_services: [llmproxy]`) from the accounts cloud's
+    pipeline publishes, by the operator or by a step in `generate`, and never by hand.
+  - Open kernel's egress to `www.googleapis.com:443`.
+  - Expose `MintServiceToken`, `MintToken` and llmproxy to the VMs through the gateway, or over a private path from
+    tacplus-ci.
+  - Add the VMs to llmproxy's callers, which `tacplus fleet build` stamps only from fleet services today, and give
+    llmproxy an Opus alias.
+
+  Why: the VMs drop the static `looper-model-token`. Needs Jody's approval: it goes beyond kernel#80's scope (kernel
+  config only), changes the fleet's network exposure (a security-control change), and makes seatrials, the disposable
+  proof fleet, the loopers' model path. The design and Jody's questions are on #89.
 - **Pin the operator charts' `config-select` init image** (2026-11-28, #3): the kernel, redo and each
   `stratum-<tenant>` StatefulSet the operator renders have a `config-select` init container on `busybox:1.36`,
   by tag. `deploy/operator-post-render.sh` pins only the chart's `extract-config` init container
