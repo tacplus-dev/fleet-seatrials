@@ -471,17 +471,14 @@ func tenantList(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	all := &kernel_pb.ListTenantsResponse{}
-	for page := ""; ; {
-		r, err := m.Grpc().Clients().Services().TenantAdminClient().ListTenants(ctx, &kernel_pb.ListTenantsRequest{ParentNamespace: fs.Arg(0), PageToken: page})
+	// The generated auto-pager follows next_page_token to the last page.
+	for t, err := range m.Grpc().Clients().Services().TenantAdminClient().ListTenants(ctx, &kernel_pb.ListTenantsRequest{ParentNamespace: fs.Arg(0)}) {
 		if err != nil {
 			return err
 		}
-		all.Tenants = append(all.Tenants, r.GetTenants()...)
-		all.TotalCount = r.GetTotalCount()
-		if page = r.GetNextPageToken(); page == "" {
-			break
-		}
+		all.Tenants = append(all.Tenants, t)
 	}
+	all.TotalCount = int64(len(all.Tenants))
 	return printProto(all)
 }
 
