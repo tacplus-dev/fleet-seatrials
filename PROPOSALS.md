@@ -388,16 +388,27 @@ the looper then marks it `promoted` or `declined` here with the date.
   `waits_on` moved to what it still waits on (the first deploy on `dev`, #4; #27, tacplus#258, #265 where
   named). Their runs can only be proved against a deployed fleet, so this is #17's follow-up, not #14's. Design
   on #88 (2026-11-29), the entry below.
-- **The functional suite's RPC items get their runs: the design** (2026-11-29, #88): 16 items wait on #88 with
-  no `run`, so 17 of 26 never run. Seven can run with `seatrials` now (a small `ping --tenant` and `tenant list`
-  added): tenants/create, routing and user refusal by tenantecho's `served_by`, one call per c2s service,
-  `pingpigeon` for s2s, and a kernel restart that keeps a tenant. They would be one `deploy/e2e-rpc.sh`, and
-  trace keeps waiting on tacplus#265. The other nine (records ×5, members, streams, redo, cross-tenant service
-  refusal) have no client-facing surface. Stratum's record plane and redo are s2s only, so they need test RPCs
-  on tenantecho 0.3 (recommended) or a probe service, and wait on that until it exists. Why: every deploy
-  reports them as waiting on a closed issue, and SeaBeam's green needs them. Open for Jody: whether the `test`
-  job may hold the root credential, the user path or the credential path for routing, the scope of "every
-  service's RPCs", restarting kernel in every `test`, and Phase B's surface.
+- **The functional suite's RPC items get their runs: the design** (2026-11-29, #88; built, Jody's decision of
+  2026-11-29): `deploy/e2e-rpc.sh` runs seven items through `seatrials`, which gained `ping`/`pingpigeon
+  --tenant`, `tenant list`, `tenant create --no-ceiling` and `trackrecord`. The `test` job reads the root
+  credential (`ci_crypto root`) and runs in the `seatrials` resource group. `tenants/create` and
+  `kernel/restart-keeps-data` run now, as root, on a sub-tenant: CreateTenant refuses top-level tenants
+  (kernel#69). Routing, user refusal, through-gateway and s2s run as the suite's `e2e-<tenant>` pairs, and wait
+  on #92 (kernel#81) behind a `ready` check that installs them. The nine items that need the record plane or a
+  tenant service's token wait on tenantecho's test surface (tacplus-dev/tenantecho#19, filed as #88's half).
+  What is left:
+  - **Their runs, once tenantecho#19 is released**: `fleet.yaml`'s tenantecho line to 0.3, the client
+    regenerated, and one `deploy/e2e-rpc.sh` item for each of them.
+  - **The redo item needs the deploy account to delete a tenant's Stratum pods** in `tac-seatrials-<tid>`, so
+    that the redo replays. The deploy account reads there only (tacplus-dev/deploymentproxy#39). That would be
+    a deploymentproxy change, for Jody (more than read in a tenant namespace).
+  - **The user path for routing and refusal**: the items prove the credential path (a tenant's pair). The same
+    pings as a test-IdP user (ada@alpha.test, bo@beta.test) need either `testidp.py` calling
+    `tenantecho.TenantEcho/Ping` as JSON with the session, which waits on the gateway's JSON route for a
+    tenant-owned service (the 2026-11-03 entry above), or `seatrials` taking a session token.
+  - **`trace/two-terminal`** needs `eventbus.TraceSession` in the client and the CLI's trace (tacplus#265).
+  - **`tenants/pods-ready`** still names tacplus-dev/deploymentproxy#39 and tacplus-dev/cluster#70, both closed
+    now. Its `ready` check decides, but the item should name what it still waits on (#85).
 - **A person's tenant credential, installed by the pipeline** (2026-11-24, #77): the root credential is the
   pipeline's now, and `client-steps` installs only its own fresh `ci-<tenant>` pairs, so nobody can run the
   doppelganger proof (`context push`, `ask`) as a tenant user from a laptop. Proposal: committed public pairs

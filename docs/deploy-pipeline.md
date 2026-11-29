@@ -286,7 +286,7 @@ number, the suite's report and the security report (gitleaks' findings redacted)
 | --- | --- | --- | --- |
 | `crypto.yaml`: the fleet's root CA and cluster PKI | Secret Manager `fleet-crypto-seatrials` | `init-secrets`, once, as `seatrials-init-secrets` ([below](#generated-secrets-the-init-secrets-job)) | `generate`, `diff`, `apply`, `test` (`ci_crypto`), as `seatrials-deploy` |
 | `ca.pem`: the root CA's certificate | Secret Manager `fleet-ca-seatrials` | the same | the same |
-| `root.cred.json`: the fleet's root credential, its private key and public pair | Secret Manager `fleet-root-cred-seatrials` | `init-secrets`, once, as `seatrials-init-secrets` | `client-steps` (`ci_crypto root`), as `seatrials-deploy` |
+| `root.cred.json`: the fleet's root credential, its private key and public pair | Secret Manager `fleet-root-cred-seatrials` | `init-secrets`, once, as `seatrials-init-secrets` | `client-steps` and `test` (`ci_crypto root`), as `seatrials-deploy` |
 | The public certificate and its key | Secret Manager `tls-seatrials` | `cert` ([the certificate](#the-certificate)) | every job that renders (`ci_cert`) |
 | The ACME account | Secret Manager `acme-account-seatrials` | `cert` | `cert` |
 | The test IdP's seeds | Secret Manager `test-idp-seeds` | `test-idp` ([the test IdP](#the-test-idp)) | the test IdP's jobs; seatrials' own, optional |
@@ -735,16 +735,25 @@ items, and `deploy/e2e_test.sh` tests the runner.
 | --- | --- | --- |
 | The fleet up | `platform/pods-ready`, `tenants/pods-ready`, `gateway-cert`, `kernel-jwks`, `routing-policy` | Run (`deploy/checks.sh`); `tenants/pods-ready` waits until the deploy account may list the tenant namespaces' pods (tacplus-dev/deploymentproxy#39, tacplus-dev/cluster#70) |
 | Sign-in, session and token issuance | `signin/providers-listed`; `google-session`, `microsoft-session`, `oidc-session` through the test IdP | `providers-listed` runs. The sessions run once the job has the test IdP's seeds; until then they wait on #27 |
-| Tenants: creation, routing by route field, cross-tenant calls refused (users, services) | `tenants/*` | Wait on #14 (the fleet's client), #27, tacplus-dev/tacplus#258 |
-| Each service's public RPCs, through the gateway and S2S | `rpcs/through-gateway`, `rpcs/s2s` | Wait on #14 |
-| Records: Get, InsertIfAbsent, ReplaceIfUnchanged, Apply across maps, Watch resume | `records/*` | Wait on #14 |
-| The member port with two tenants' members; streams ended at token expiry | `members/two-tenants`, `streams/end-at-token-expiry` | Wait on #14 (each tenant's Stratum and redo are rendered since #3) |
-| Redo durability levels; a kernel restart without losing data | `redo/durability-levels`, `kernel/restart-keeps-data` | Wait on #14 |
-| The two-terminal event trace | `trace/two-terminal` | Waits on tacplus-dev/tacplus#265, #14, #27 |
+| Tenants: creation, routing by route field, cross-tenant calls refused (users, services) | `tenants/*` | `create` runs: root makes a sub-tenant of the first tenant, lists it and deletes it. `routing-by-route-field` and `cross-tenant-user-refused` run as the suite's own pair in each tenant (`e2e-T`) once root can install it; until then they wait on #92. `cross-tenant-service-refused` waits on tenantecho's `PingPeer` (tacplus-dev/tenantecho#19) |
+| Each service's public RPCs, through the gateway and S2S | `rpcs/through-gateway`, `rpcs/s2s` | Run as the `e2e-T` pairs; until then they wait on #92 |
+| Records: Get, InsertIfAbsent, ReplaceIfUnchanged, Apply across maps, Watch resume | `records/*` | Stratum's record plane is S2S only: wait on tenantecho's test surface (tacplus-dev/tenantecho#19) |
+| The member port with two tenants' members; streams ended at token expiry | `members/two-tenants`, `streams/end-at-token-expiry` | Wait on tacplus-dev/tenantecho#19 (and #92, for two tenants) |
+| Redo durability levels; a kernel restart without losing data | `redo/durability-levels`, `kernel/restart-keeps-data` | `kernel/restart-keeps-data` runs, last: a sub-tenant made as root, kernel's pods deleted, the sub-tenant listed with its tid once kernel is back. `redo` waits on tacplus-dev/tenantecho#19, and then on the deploy account's right to delete a tenant's Stratum pods (PROPOSALS.md) |
+| The two-terminal event trace | `trace/two-terminal` | Waits on tacplus-dev/tacplus#265 |
 
 The sign-in items use the test IdP only: there is no Entra test tenant or Google Cloud Identity account (Jody,
 2026-11-01). They need both of its seeds in the `test` job, which reads them from the secret `test-idp-seeds`
 ([the test IdP](#the-test-idp)). A test user's password is derived from it, and the job never prints one.
+
+The RPC items call the fleet through its own client, [`deploy/e2e-rpc.sh`](../deploy/e2e-rpc.sh) (#88), as the
+fleet's root credential, which the `test` job reads as `client-steps` does (`ci_crypto root`, as
+`seatrials-deploy`). Root installs the suite's own pair in each tenant, `e2e-<tenant>`, in place of the suite's
+earlier one, and `client-steps`' `ci-<tenant>` pairs are kept. The items that use those pairs wait on #92, with
+the pairs' installation as their `ready` check, so they run as soon as kernel takes them, and the report says
+why until then. The job makes and deletes sub-tenants and deletes kernel's pods, so it runs one at a time with
+`apply` (`resource_group: seatrials`). `kernel/restart-keeps-data` runs last: sign-in is down on `dev` until
+kernel is Ready again, which it waits for. A failure names the call, what it expected, and what came back.
 
 When an issue an item waits on closes, the item gets its `run`. The login-continuity check around every deploy
 (Jody, 2026-11-01) comes later, and is not needed for the SeaBeam gate: it's in PROPOSALS.md.
