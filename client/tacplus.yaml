@@ -16,8 +16,12 @@ header: |
 # compiler fetches each from the registry at the line fleet.yaml runs, its newest
 # patch tag, never a contract's main (#14). tacplus takes a name's first entry,
 # so naming the whole closure here pins the transitive ones too; a line moved in
-# fleet.yaml moves here with it (ci/client_test.sh).
+# fleet.yaml moves here with it (ci/client_test.sh). gateway: its gateway.Mint,
+# the client-reachable (spec.token_minter) {proxy: true}, is what the identity
+# manager mints each service's token through; without it the client falls back
+# to the S2S minter.Minter, which the gateway cannot reach (#90).
 depends:
+  - gateway@0.2
   - kernel@0.2
   - tenantecho@0.2
   - doppelganger@0.2
