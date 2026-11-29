@@ -4,6 +4,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -69,5 +70,37 @@ func TestHomeFromTheEnvironment(t *testing.T) {
 	}
 	if fi, err := os.Stat(d); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Fatalf("%s: %v, %v; want a directory 0700", d, fi, err)
+	}
+}
+
+// jwt is an unsigned-looking JWT with the given payload, as ParseToken reads it.
+func jwt(payload string) string {
+	enc := base64.RawURLEncoding.EncodeToString
+	return enc([]byte(`{"alg":"ES256","kid":"kernel"}`)) + "." + enc([]byte(payload)) + "." + enc([]byte("sig"))
+}
+
+// The route field defaults to the tid of the credential's own tenant, the tid
+// claim of the token login saved (kernel#32): a tenant credential's ping is
+// routed to its own tenant's instance, and is not refused for an empty route
+// (#95). --tenant names another; a token with no tid (root's) leaves it unset.
+func TestRouteTenantFromTheToken(t *testing.T) {
+	d := t.TempDir()
+	t.Setenv("SEATRIALS_HOME", d)
+	if err := os.WriteFile(filepath.Join(d, "ci-alpha.token"), []byte(jwt(`{"iss":"kernel","namespace":"/tenants/alpha","tid":"741kqltx"}`)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d, "root.token"), []byte(jwt(`{"iss":"kernel","namespace":"/"}`)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ flag, cred, want string }{
+		{"", "ci-alpha", "741kqltx"},
+		{"ewqybj38", "ci-alpha", "ewqybj38"},
+		{"", "root", ""},
+		{"741kqltx", "root", "741kqltx"},
+		{"", "nobody", ""},
+	} {
+		if got := routeTenant(c.flag, c.cred); got != c.want {
+			t.Errorf("routeTenant(%q, %q) = %q, want %q", c.flag, c.cred, got, c.want)
+		}
 	}
 }
