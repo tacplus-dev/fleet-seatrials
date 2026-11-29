@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 Jody Scott
+# SPDX-License-Identifier: Apache-2.0
+#
+# The functional suite's RPC items (deploy/e2e.yaml, #88): each a call to the
+# deployed fleet through its own client (bin/seatrials), as the fleet's root
+# credential (ci_crypto root places it in SEATRIALS_HOME, as for client-steps)
+# or as a pair of the suite's own in each of operator.yaml's tenants (e2e-T,
+# installed in place of the suite's earlier e2e-T pair, so any number of runs
+# leaves one, and client-steps' ci-T pairs are kept). A failure names the call,
+# what was expected and what came back: the client's error (its gRPC code and
+# message) or the answer's served_by.
+#
+#   deploy/e2e-rpc.sh pairs              the e2e-T pairs installed and signed in (the tenant items' ready check)
+#   deploy/e2e-rpc.sh tenants-create     root makes a sub-tenant of the first tenant, lists it, deletes it
+#   deploy/e2e-rpc.sh routing            each tenant's ping, routed by its tid, is served by its own instance
+#   deploy/e2e-rpc.sh cross-tenant       each tenant's ping addressed to another tenant is refused
+#   deploy/e2e-rpc.sh through-gateway    one call of each client-facing service answers through the gateway
+#   deploy/e2e-rpc.sh s2s                each tenant's PingPigeon (tenantecho to coop, S2S) answers
+#   deploy/e2e-rpc.sh kernel-restart     a sub-tenant made before kernel's pods are deleted is listed after
+#
+# Needs seatrials on PATH (ci/lib.sh puts bin/ there), jq, yq and, for
+# kernel-restart, kubectl's context. It prints no private key or token, and
+# the client prints none either. E2E_ID names the tenants it makes
+# (CI_PIPELINE_ID, else the time), E2E_RESTART_WAIT bounds kernel's way back (300s).
+set -uo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+op=$here/deploy/bootstrap/operator.yaml
+die() { echo "e2e-rpc: $*" >&2; exit 1; }
+say() { echo "e2e-rpc: $*"; }
+items="pairs|tenants-create|routing|cross-tenant|through-gateway|s2s|kernel-restart"
+[[ "${1:-}" =~ ^($items)$ ]] || { echo "usage: $0 $items" >&2; exit 2; }
+
+home=${SEATRIALS_HOME:-}
+[ -n "$home" ] && [ -s "$home/root.cred.json" ] ||
+  die "no root credential in \$SEATRIALS_HOME/root.cred.json: the test job's ci_crypto root places it (the secret fleet-root-cred-seatrials)"
+id=${E2E_ID:-${CI_PIPELINE_ID:-$(date +%s)}}
+mapfile -t tenants < <(yq '.tenants[]' "$op")
+[ "${#tenants[@]}" -gt 0 ] || die "$op names no tenants"
+tid() { yq ".tenant_ids.\"$1\" // \"\"" "$op"; }
+
+# call ARG...: seatrials ARG..., its JSON answer in $out, its status returned.
+call() { out=$(seatrials "$@" 2>&1); }
+# why: the client's error in $out, else its start.
+why() { jq -r '.error // empty' <<<"$out" 2>/dev/null | grep . || head -c 300 <<<"$out"; }
+# step ARG...: call, and a failure ends the item, naming the call and the client's error.
+step() { call "$@" || die "seatrials $* failed: $(why)"; }
+# served T: $out's answer is served by tenant T's instance (its name or its tid in served_by).
+served() {
+  local by
+  by=$(jq -r '.served_by // empty' <<<"$out")
+  [[ "$by" =~ (^|/)tenants/($1|$(tid "$1"))(/|$) ]]
+}
+
+# pairs: root signs in; then each tenant gets a fresh e2e-T pair, installed in
+# place of the earlier ones, signed in. Done once a job (the marker in
+# SEATRIALS_HOME, the job's own): the items after the first find it, or the
+# reason it failed.
+pairs() {
+  [ ! -f "$home/e2e-pairs.failed" ] || die "$(cat "$home/e2e-pairs.failed")"
+  [ ! -f "$home/e2e-pairs.ok" ] || return 0
+  ( step login --as root
+    for t in "${tenants[@]}"; do
+      step keygen --tenant "/tenants/$t" "e2e-$t"
+      step tenant cred --replace "/tenants/$t" "e2e-$t"
+      step login --as "e2e-$t"
+    done ) 2>"$home/e2e-pairs.err" || {
+    sed 's/^e2e-rpc: //' "$home/e2e-pairs.err" > "$home/e2e-pairs.failed"; die "$(cat "$home/e2e-pairs.failed")"; }
+  : > "$home/e2e-pairs.ok"
+  say "the pairs$(printf ' e2e-%s' "${tenants[@]}") are installed and signed in"
+}
+
+# listed PARENT NS: NS is among PARENT's child tenants (root's tenant list); its tid in $listed_tid.
+listed() {
+  step tenant list "$1"
+  listed_tid=$(jq -r --arg leaf "${2##*/}" '.tenants[]? | select(.name == $leaf) | .tid' <<<"$out" | head -n1)
+  [ -n "$listed_tid" ]
+}
+
+# subtenant NS: root makes NS (no ceiling: its parent's is the registry's, unset) and lists it.
+subtenant() {
+  local ns=$1 parent=${1%/*}
+  step login --as root
+  # One a dead run left behind goes first.
+  if listed "$parent" "$ns"; then step tenant delete "$ns"; say "$ns: left by an earlier run, deleted"; fi
+  step tenant create --no-ceiling "$ns"
+  made_tid=$(jq -r '.tid // empty' <<<"$out")
+  listed "$parent" "$ns" || die "$ns: made (tid ${made_tid:-none}), but tenant list $parent does not name it: $(head -c 300 <<<"$out")"
+  say "$ns: made and listed (tid $listed_tid)"
+}
+
+gone() {
+  step tenant delete "$1"
+  ! listed "${1%/*}" "$1" || die "$1: deleted, but tenant list ${1%/*} still names it"
+  say "$1: deleted, and no longer listed"
+}
+
+tenants_create() {
+  local ns=/tenants/${tenants[0]}/e2e-$id
+  subtenant "$ns"
+  gone "$ns"
+}
+
+routing() {
+  pairs
+  local t
+  for t in "${tenants[@]}"; do
+    step ping --as "e2e-$t" --tenant "$(tid "$t")" "e2e routing $t"
+    served "$t" || die "ping as e2e-$t to $t's tid: served by $(jq -r '.served_by // "nobody"' <<<"$out"), not $t's instance"
+    [ "$(jq -r '.caller_namespace // empty' <<<"$out")" = "/tenants/$t" ] ||
+      die "ping as e2e-$t: caller_namespace $(jq -r '.caller_namespace // "none"' <<<"$out"), not /tenants/$t"
+    say "ping as e2e-$t to $t: served by $(jq -r .served_by <<<"$out"), caller /tenants/$t"
+  done
+}
+
+cross_tenant() {
+  pairs
+  [ "${#tenants[@]}" -ge 2 ] || die "operator.yaml names one tenant: no other to address"
+  local t other i
+  for ((i = 0; i < ${#tenants[@]}; i++)); do
+    t=${tenants[i]} other=${tenants[(i + 1) % ${#tenants[@]}]}
+    if call ping --as "e2e-$t" --tenant "$(tid "$other")" "e2e cross-tenant $t to $other"; then
+      die "ping as e2e-$t addressed to $other: answered, served by $(jq -r '.served_by // "nobody"' <<<"$out"), not refused"
+    fi
+    grep -Eq 'code = (PermissionDenied|Unauthenticated)' <<<"$(why)" ||
+      die "ping as e2e-$t addressed to $other: failed, but not refused (PermissionDenied or Unauthenticated): $(why)"
+    say "ping as e2e-$t addressed to $other: refused ($(why | grep -Eo 'code = [A-Za-z]+'))"
+  done
+}
+
+through_gateway() {
+  pairs
+  local t=${tenants[0]}
+  step login --as root
+  step tenant list /
+  say "kernel.TenantAdmin/ListTenants as root: $(jq '.tenants | length' <<<"$out") top-level tenants"
+  step ping --as "e2e-$t" --tenant "$(tid "$t")" "e2e through the gateway"
+  served "$t" || die "tenantecho.TenantEcho/Ping as e2e-$t: served by $(jq -r '.served_by // "nobody"' <<<"$out"), not $t's"
+  say "tenantecho.TenantEcho/Ping as e2e-$t: served by $(jq -r .served_by <<<"$out")"
+  step trackrecord --as "e2e-$t" --tenant "$(tid "$t")"
+  say "doppelganger.Doppelganger/GetPanelTrackRecord as e2e-$t: answered"
+}
+
+s2s() {
+  pairs
+  local t
+  for t in "${tenants[@]}"; do
+    step pingpigeon --as "e2e-$t" --tenant "$(tid "$t")" "e2e s2s $t"
+    served "$t" || die "pingpigeon as e2e-$t: served by $(jq -r '.served_by // "nobody"' <<<"$out"), not $t's instance"
+    [ "$(jq -r '.result // empty' <<<"$out")" = pong ] ||
+      die "pingpigeon as e2e-$t: the pigeon answered $(jq -c '.result // null' <<<"$out"), not \"pong\""
+    say "pingpigeon as e2e-$t: pigeon $(jq -r '.pigeon_spiffe_id // "?"' <<<"$out") answered pong (tenantecho to coop)"
+  done
+}
+
+kernel_restart() {
+  local ns=/tenants/${tenants[0]}/e2e-restart-$id platform selector before waited=0 limit=${E2E_RESTART_WAIT:-300}
+  subtenant "$ns"
+  before=$listed_tid
+  platform=$("$here/deploy/namespaces.sh" platform) || die "no platform namespace (deploy/namespaces.sh)"
+  selector=$(kubectl get statefulset kernel -n "$platform" -o json 2>&1 |
+    jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")' 2>/dev/null) && [ -n "$selector" ] ||
+    die "kernel's StatefulSet in $platform: cannot read its selector as $(kubectl auth whoami -o jsonpath='{.status.userInfo.username}' 2>/dev/null || echo the deploy account)"
+  kubectl delete pod -n "$platform" -l "$selector" --wait=true --timeout=120s >/dev/null 2>"$home/kubectl.err" ||
+    die "deleting kernel's pods ($selector) in $platform: $(head -c 300 "$home/kubectl.err")"
+  say "kernel's pods ($selector) in $platform deleted"
+  until kubectl wait pod -n "$platform" -l "$selector" --for=condition=Ready --timeout=10s >/dev/null 2>&1 && call login --as root; do
+    waited=$((waited + 10))
+    [ "$waited" -lt "$limit" ] || die "kernel is not back after ${limit}s: no Ready pod ($selector), or login refused: $(why)"
+    sleep 10
+  done
+  say "kernel is back: its pods Ready and root signs in"
+  listed "${ns%/*}" "$ns" || die "$ns, made before the restart, is not listed after it"
+  [ "$listed_tid" = "$before" ] || die "$ns: tid $before before the restart, $listed_tid after it"
+  say "$ns: listed after the restart, with its tid $before"
+  gone "$ns"
+}
+
+"${1//-/_}"
