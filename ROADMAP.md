@@ -27,6 +27,7 @@ Google, Microsoft and Apple sign-in; Google (seabeam.net) routes to alpha, Micro
 - Build the fleet's gateway with `tacplus fleet gateway` (gateway 0.3, tacplus 2.7) (#73). Hub, on its recommendation with Jody's standing agreement (tp-act-on-recommendations), 2026-11-26.
 - services/coop.yaml drops pigeons_namespace when the fleet moves to the operator release with per-tenant pigeons namespaces (#83; tacplus-dev/operator#47). Hub, on its recommendation with Jody's standing agreement (tp-act-on-recommendations), 2026-11-26.
 - The functional suite's RPC items get their runs: tenants, rpcs, records, members, streams, redo, kernel restart, trace (#88). Hub, on its recommendation with Jody's standing agreement (tp-act-on-recommendations), 2026-11-29.
+- The functional suite's RPC items get their runs: the 15 items that waited on #14 (closed) with no `run`, through `client/` or gateway JSON calls; each `waits_on` names only what is still open (#88; hub, 2026-11-29).
 
 ## Later
 - Move the fleet to tacplus 2.6 and relock; eventbus, stratum, oauth and redo built by the fleet from their release tags for the first deploy (#1). Jody, 2026-11-22 (tacplus-dev/roadmap `decisions/ci-on-gitlab-2026-10-27.md`, 2026-11-22 addendum).
