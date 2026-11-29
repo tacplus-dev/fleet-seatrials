@@ -2,13 +2,13 @@
 # floor 2.6 (#1, #3): the first patch whose sys/redo.proto makes redo a /system contract with no
 # tenant route (tacplus#258), which redo 0.2 and stratum 0.2.5 are built on, and with kernel 0.2's
 # JWT_PAYLOAD_TYPE_TID (kernel#32). ci/tools.sh and images/tacplus-build.cloudbuild.yaml stamp it
-# with the same line. operator_commit is operator main 7b5e576 (v0.3.0 plus tacplus-dev/operator#61: a tenant instance publishes its health with an FQDN, and the tenants' Stratum pods; before it v0.3.0 5e8e316, #3, tacplus-dev/operator#58): each
+# with the same line. operator_commit is operator main a0443d7 (v0.3.0 plus tacplus-dev/operator#61: a tenant instance and a tenant's Stratum publish their health with an FQDN; before it v0.3.0 5e8e316, #3, tacplus-dev/operator#58): each
 # tenant's Stratum in its own namespace (topology.stratum_members, tacplus-dev/operator#2) and redo as
 # one /system instance in the platform namespace, on the tacplus 2.6.16 lock (tacplus-dev/operator#57); it carries v0.2.1's coop
 # pigeons_namespaces (tacplus-dev/operator#47, #83) and the three hub/v0.1.0-volume-minimum fixes
 # (tacplus-dev/operator#53).
 tacplus_commit: 7319ce589915ef90a22feee80a13670f68a0d50b
-operator_commit: 7b5e5762f18e2c63231da4a4e943842330d5f528
+operator_commit: a0443d7bc40dd81db18a0aa5b2c0dcea57eaf9e5
 launcher_commit: c575e147eeb1b5fc7f242a41578831f61bbcf708
 # The image of the operator chart's extract-config init container, which unpacks
 # the config bundle (deploy/apply.sh, #76): the chart says busybox:latest, and
