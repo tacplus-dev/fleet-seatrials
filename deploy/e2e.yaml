@@ -11,9 +11,9 @@
 # then. A waiting item is reported as such, never left out. When an issue it
 # waits on closes, the item gets its run.
 #
-# Most items wait on #14: the suite calls the fleet's RPCs through the fleet's
-# own client (client/), which generates since #14 but has no run here yet
-# (PROPOSALS.md). Sign-in uses the test
+# Most items wait on #88: the suite calls the fleet's RPCs through the fleet's
+# own client (client/), which generates since #14 (closed), but those items
+# have no run here yet (#88, PROPOSALS.md). Sign-in uses the test
 # IdP only (#27; Jody, 2026-11-01: no real-provider test accounts).
 tests:
   # The fleet is up.
@@ -72,61 +72,61 @@ tests:
   # Tenants.
   - name: tenants/create
     what: a root user creates a tenant (TenantAdmin.CreateTenant), lists it, and deletes it
-    waits_on: ["#14"]
+    waits_on: ["#88"]
   - name: tenants/routing-by-route-field
     what: a beta.test user's call to tenantecho is served by beta's instance (served_by), an alpha user's by alpha's
-    waits_on: ["#14", "#27"]
+    waits_on: ["#88", "#27"]
   - name: tenants/cross-tenant-user-refused
     what: a beta user's call addressed to alpha is refused
-    waits_on: ["#14", "#27"]
+    waits_on: ["#88", "#27"]
   - name: tenants/cross-tenant-service-refused
     what: a tenant's service token is refused by another tenant's service, even on ANY_TENANT
-    waits_on: ["#14", tacplus-dev/tacplus#258]
+    waits_on: ["#88", tacplus-dev/tacplus#258]
 
   # Each service's public RPCs.
   - name: rpcs/through-gateway
     what: every service's external RPCs answer through the gateway with a user's token
-    waits_on: ["#14"]
+    waits_on: ["#88"]
   - name: rpcs/s2s
     what: every service's S2S RPCs answer a workload of the fleet (tenantecho to coop, PingPigeon)
-    waits_on: ["#14"]
+    waits_on: ["#88"]
 
   # Records.
   - name: records/get
     what: a written record reads back with Get
-    waits_on: ["#14"]
+    waits_on: ["#88"]
   - name: records/insert-if-absent
     what: InsertIfAbsent writes once and refuses a second insert of the same key
-    waits_on: ["#14"]
+    waits_on: ["#88"]
   - name: records/replace-if-unchanged
     what: ReplaceIfUnchanged applies on the current version and refuses a stale one
-    waits_on: ["#14"]
+    waits_on: ["#88"]
   - name: records/apply-across-maps
     what: Apply writes across maps all or nothing
-    waits_on: ["#14"]
+    waits_on: ["#88"]
   - name: records/watch-resume
     what: a Watch resumed from its last version misses no change and repeats none
-    waits_on: ["#14"]
+    waits_on: ["#88"]
 
   # Members and streams.
   - name: members/two-tenants
     what: the member port serves two tenants' members, each seeing its own
-    waits_on: ["#14"]
+    waits_on: ["#88"]
   - name: streams/end-at-token-expiry
     what: a stream is ended by the server when its token expires
-    waits_on: ["#14"]
+    waits_on: ["#88"]
 
   # Durability.
   - name: redo/durability-levels
     what: each redo durability level keeps what it promises
-    waits_on: ["#14"]
+    waits_on: ["#88"]
   - name: kernel/restart-keeps-data
     what: records written before a kernel restart read back after it
-    waits_on: ["#14"]
+    waits_on: ["#88"]
 
   # The event trace (tacplus#265): start a trace with the fleet CLI, log in with
   # --trace through the test IdP, and see gateway, kernel and oauth events in
   # order; another user's trace_id is ignored; nothing is retained after expiry.
   - name: trace/two-terminal
     what: a login with --trace shows gateway, kernel and oauth events in order, ignores another user's trace_id, and keeps nothing after expiry
-    waits_on: [tacplus-dev/tacplus#265, "#14", "#27"]
+    waits_on: [tacplus-dev/tacplus#265, "#88", "#27"]

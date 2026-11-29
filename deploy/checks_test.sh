@@ -146,8 +146,8 @@ EOF
 }
 mkdir -p "$work/configs-text" "$work/configs-b64" "$work/configs-wrong" "$work/configs-none"
 echo 'kind: other' > "$work/configs-text/a.yaml"
-rego thescottsweb.com | jq -Rs '{opa: {files: [{name: "namespace.rego", content: .}]}}' | yq -P > "$work/configs-text/bootstrap0.yaml"
-rego thescottsweb.com | base64 | tr -d '\n' | jq -Rs '{opa: {files: [{name: "namespace.rego", content: .}]}}' |
+rego seabeam.net | jq -Rs '{opa: {files: [{name: "namespace.rego", content: .}]}}' | yq -P > "$work/configs-text/bootstrap0.yaml"
+rego seabeam.net | base64 | tr -d '\n' | jq -Rs '{opa: {files: [{name: "namespace.rego", content: .}]}}' |
   yq -P > "$work/configs-b64/bootstrap0.yaml"
 rego example.com | jq -Rs '{files: [{content: .}]}' | yq -P > "$work/configs-wrong/bootstrap0.yaml"
 echo 'kind: other' > "$work/configs-none/bootstrap0.yaml"
@@ -219,10 +219,10 @@ run "opa: the test IdP's domain claimed by beta" pass "email_domain=beta.test ->
 mkdir -p "$work/http5"; cp -a "$h/." "$work/http5/"
 echo '{"redirectUrl":"https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=other&state=s"}' > "$work/http5/oauth_Auth_Authorize-1"
 run "signin: a provider with another client id" fail "Microsoft's Authorize does not send" signin -- STUB_HTTP="$work/http5"
-run "opa: the policy as text" pass "email_domain=thescottsweb.com -> /tenants/alpha" opa "$work/configs-text"
+run "opa: the policy as text" pass "email_domain=seabeam.net -> /tenants/alpha" opa "$work/configs-text"
 run "opa: the test IdP's Google-like realm's domain claimed by alpha" pass "email_domain=alpha.test -> /tenants/alpha" opa "$work/configs-text"
 run "opa: the policy as base64" pass "tid=ec3604c3-01c7-4537-aa2b-c39874000664 -> /tenants/beta" opa "$work/configs-b64"
-run "opa: another claim value routes nowhere" pass "email_domain=other-thescottsweb.com -> no tenant" opa "$work/configs-text"
+run "opa: another claim value routes nowhere" pass "email_domain=other-seabeam.net -> no tenant" opa "$work/configs-text"
 run "opa: a policy routing the wrong domain" fail "want /tenants/alpha" opa "$work/configs-wrong"
 run "opa: no policy" fail "no tenants routing policy" opa "$work/configs-none"
 run "all: one failure fails the whole" fail "FAIL pods" all "$work/configs-text" -- STUB_PODS="$work/pods-bad.json"

@@ -5,7 +5,7 @@ Owned by Jody; changed only by an agent at Jody's request. Loopers propose in PR
 ## Now
 The deployment of the `seatrials` GKE cluster, live at https://seatrials.tacplus.dev: the proof fleet for tacplus-dev (tacplus-dev/roadmap:decisions/tacplus-dev-stable-gate-2026-10-25.md).
 tacplus floor 2.2, services pinned by commit in `fleet.lock`, images built per fleet on Cloud Build; no releases or tags.
-Google, Microsoft and Apple sign-in; Google (thescottsweb.com) routes to alpha, Microsoft (jodyseabeam) to beta (#2).
+Google, Microsoft and Apple sign-in; Google (seabeam.net) routes to alpha, Microsoft (jodyseabeam) to beta (#2).
 
 ## Next
 - Remove the tenant files from the deployment config once the kernel's tenant registry and per-tenant config exist (#58). Hub, at Jody's request (Skipper/Admiral huddles), 2026-11-19.
@@ -26,6 +26,7 @@ Google, Microsoft and Apple sign-in; Google (thescottsweb.com) routes to alpha, 
 - Dev rolls to each green main release by digest, never back to an older one; tacplus's consumers checked against the release before deploy (#82; tacplus-dev/looper#252). Hub, at Jody's request, 2026-11-26 (`tacplus-dev/roadmap:decisions/agentic-dev-flow-2026-11-25.md`; "dont wait on me unless you absolutely have to").
 - Build the fleet's gateway with `tacplus fleet gateway` (gateway 0.3, tacplus 2.7) (#73). Hub, on its recommendation with Jody's standing agreement (tp-act-on-recommendations), 2026-11-26.
 - services/coop.yaml drops pigeons_namespace when the fleet moves to the operator release with per-tenant pigeons namespaces (#83; tacplus-dev/operator#47). Hub, on its recommendation with Jody's standing agreement (tp-act-on-recommendations), 2026-11-26.
+- The functional suite's RPC items get their runs: tenants, rpcs, records, members, streams, redo, kernel restart, trace (#88). Hub, on its recommendation with Jody's standing agreement (tp-act-on-recommendations), 2026-11-29.
 
 ## Later
 - Move the fleet to tacplus 2.6 and relock; eventbus, stratum, oauth and redo built by the fleet from their release tags for the first deploy (#1). Jody, 2026-11-22 (tacplus-dev/roadmap `decisions/ci-on-gitlab-2026-10-27.md`, 2026-11-22 addendum).
