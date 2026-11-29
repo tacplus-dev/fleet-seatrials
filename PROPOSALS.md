@@ -5,21 +5,6 @@ the looper then marks it `promoted` or `declined` here with the date.
 
 ## Open
 - **<title>** (<date>, <issue/run link>): <what and why>
-- **Off-cluster kernel tokens for the looper VMs** (2026-11-29, #89; tacplus-dev/kernel#80, tacplus-dev/looper#283,
-  tacplus-dev/roadmap `decisions/offcluster-tokens-2026-11-28.md`). What, once kernel releases #80 (0.3):
-  - Move to kernel 0.3, with its relock.
-  - Set `gce_identity_audience`.
-  - Render one GCP delegate per looper VM (tacplus-ci, `authorized_services: [llmproxy]`) from the accounts cloud's
-    pipeline publishes, by the operator or by a step in `generate`, and never by hand.
-  - Open kernel's egress to `www.googleapis.com:443`.
-  - Expose `MintServiceToken`, `MintToken` and llmproxy to the VMs through the gateway, or over a private path from
-    tacplus-ci.
-  - Add the VMs to llmproxy's callers, which `tacplus fleet build` stamps only from fleet services today, and give
-    llmproxy an Opus alias.
-
-  Why: the VMs drop the static `looper-model-token`. Needs Jody's approval: it goes beyond kernel#80's scope (kernel
-  config only), changes the fleet's network exposure (a security-control change), and makes seatrials, the disposable
-  proof fleet, the loopers' model path. The design and Jody's questions are on #89.
 - **The gateway routes `/minter.Minter/*` to a service "minter" no fleet runs** (2026-11-29, #90): tacplus's
   `restdispatch` plan (`collectProxyAuthDisabledRoutes`, `pkg/internal/common/restdispatch/plan.go` at v2.6.16)
   gives each self-authenticating S2S method a gateway proxy route whose service is its proto package, so the sys
@@ -479,6 +464,31 @@ the looper then marks it `promoted` or `declined` here with the date.
   would let `apply` name it.
 
 ## Promoted / declined
+- 2026-11-29 **Off-cluster kernel tokens for the looper VMs** (#89; tacplus-dev/kernel#80, tacplus-dev/looper#283,
+  tacplus-dev/roadmap `decisions/offcluster-tokens-2026-11-28.md`): approved on #89 on its own, not inherited from
+  kernel#80 (looper#264: kernel#80 asks the fleet only for its kernel config, while this also opens kernel's egress,
+  routes the unauthenticated `MintServiceToken` to callers outside the cluster and widens llmproxy's callers, a
+  security-control change). Jody's decision of 2026-11-29 sets four bounds; on ROADMAP.md (2e2ca67), not built yet.
+  What, once kernel releases #80 (0.3; the latest tag is v0.2.1, the fleet is at 0.2.0):
+  - Move to kernel 0.3, with its relock, checked on its own before anything below is switched on.
+  - Pin `gce_identity_audience` in `operator.yaml` beside `fqdn`. Empty is the off switch.
+  - Render one GCP delegate per looper VM from the accounts cloud's pipeline publishes, never by hand (bound 3).
+    Each delegate's `authorized_services` is `[SERVICE_NAME_LLMPROXY]` alone, and a render test fails on anything
+    else. The operator renders it (it can prune), or failing that a step in `generate`.
+  - Kernel's new egress is Google's token-signing certificates (`www.googleapis.com:443`) through the existing NAT,
+    and nothing else (bound 2). The fleet has no NetworkPolicy today, so this adds a JWKS check to `checks.sh`, plus
+    a kernel egress policy if Jody wants "only" enforced rather than just not widened.
+  - `MintServiceToken` reaches the VMs only through the gateway's existing public entry, with no new load balancer,
+    address or ingress rule (bound 1; `decisions/network-exposure-2026-11-03.md`). That route is broken today: the
+    gateway dials `/minter.Minter/*` as a service `minter` that no fleet runs (the entry above, #90). It needs
+    tacplus's `restdispatch` to name kernel as the host, so this waits on that fix too. Rate limiting comes from the
+    gateway.
+  - llmproxy admits these delegates and no other new callers (bound 4). That needs a caller list owned by the fleet,
+    rendered from the same source, because `tacplus fleet build` stamps callers only from the fleet's own services.
+
+  Not in this entry: moving the VMs' model use onto llmproxy (models such as an Opus alias, spend on seatrials'
+  workspace, retiring `looper-model-token`). That is looper#283, which waits on Jody's billing decision. Why: the VMs
+  get 1 h kernel tokens by their GCE identity in place of a static secret.
 - 2026-11-26 `ci/security.sh` fails only on what ships; CI tooling is reported, never failing: approved on #72 (Jody's ship-only decision of 2026-11-23), built (#72), the tooling-only exception GO-2026-5932 removed
 - 2026-11-11 The reader's key and account move to tacplus-ci: on ROADMAP.md at Jody's request, built (#48)
 - 2026-10-29 agent decision Service images for arm64, amd64 behind a setting: on ROADMAP.md (Next), at Jody's request (#23)
