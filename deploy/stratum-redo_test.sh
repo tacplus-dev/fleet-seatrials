@@ -72,8 +72,11 @@ else
       || fail "$tenant's Stratum has $members member(s), not [$replicas]"
     [ "$sa" = "stratum-$tenant" ] && ok "$tenant's Stratum runs as stratum-$tenant" \
       || fail "$tenant's Stratum runs as stratum-$tenant, not [$sa]"
-    [ -f "$work/bootstrap/configs/stratum-$tenant.yaml" ] && ok "$tenant's Stratum has its config" \
-      || fail "$tenant's Stratum has its config (configs/stratum-$tenant.yaml)"
+    # One config a member since tacplus-dev/operator#61: each names its member's own host (configs/stratum-<tenant><i>.yaml).
+    for i in $(seq 0 $((members - 1))); do
+      [ -f "$work/bootstrap/configs/stratum-$tenant$i.yaml" ] && ok "$tenant's Stratum member $i has its config" \
+        || fail "$tenant's Stratum member $i has its config (configs/stratum-$tenant$i.yaml)"
+    done
   done < <(yq '.tenant_ids | to_entries | .[] | .key + " " + .value' "$bootstrap/operator.yaml"; echo "people 00000001")
   # No Stratum of the platform's: stratum runs only as a tenant's.
   [ ! -e "$templates/stratum" ] && ok "no Stratum is rendered for the platform" \
