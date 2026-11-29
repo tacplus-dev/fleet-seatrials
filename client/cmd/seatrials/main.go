@@ -10,9 +10,13 @@
 //	seatrials login  [--as NAME]                                          # proof → token (~/.seatrials/NAME.token)
 //	seatrials context push DIR [--as NAME] [--tenant]                     # replace a doppelganger context with DIR's Markdown
 //	seatrials ask QUESTION [--as NAME] [--session ID] [--context TEXT]... # ask; --session continues an earlier one
-//	seatrials tenant create [--as root] [--if-missing] NAMESPACE           # --if-missing: a tenant that exists is no error
+//	seatrials tenant create [--as root] [--if-missing] [--no-ceiling] NAMESPACE # --if-missing: a tenant that exists is no error
 //	seatrials tenant cred [--as root] [--replace] NAMESPACE CREDNAME       # installs CREDNAME's pair under the tenant
-//	seatrials ping MESSAGE [--as NAME]
+//	seatrials tenant delete [--as root] NAMESPACE
+//	seatrials tenant list [--as root] PARENT                               # PARENT's immediate child tenants ("/" the top-level ones)
+//	seatrials ping MESSAGE [--as NAME] [--tenant TID]                      # --tenant: the route field, whose instance answers
+//	seatrials pingpigeon MESSAGE [--as NAME] [--tenant TID] [--keep]
+//	seatrials trackrecord [--as NAME] [--tenant TID]                       # doppelganger's panel track record, a read
 //	seatrials ask QUESTION [--as NAME] [--context TEXT]...
 //
 // Every command prints JSON. Keys and tokens live in ~/.seatrials (0600), or
@@ -90,7 +94,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: seatrials keygen|login|tenant|ping|pingpigeon|ask ...")
+		return errors.New("usage: seatrials keygen|login|tenant|ping|pingpigeon|trackrecord|context|ask ...")
 	}
 	switch args[0] {
 	case "keygen":
@@ -99,7 +103,7 @@ func run(args []string) error {
 		return login(args[1:])
 	case "tenant":
 		if len(args) < 2 {
-			return errors.New("usage: seatrials tenant create|delete|cred ...")
+			return errors.New("usage: seatrials tenant create|delete|cred|list ...")
 		}
 		switch args[1] {
 		case "create":
@@ -108,12 +112,16 @@ func run(args []string) error {
 			return tenantCred(args[2:])
 		case "delete":
 			return tenantDelete(args[2:])
+		case "list":
+			return tenantList(args[2:])
 		}
 		return fmt.Errorf("unknown tenant command %q", args[1])
 	case "pingpigeon":
 		return pingPigeon(args[1:])
 	case "ping":
 		return ping(args[1:])
+	case "trackrecord":
+		return trackRecord(args[1:])
 	case "context":
 		if len(args) < 2 || args[1] != "push" {
 			return errors.New("usage: seatrials context push DIR [--as NAME] [--tenant]")
@@ -407,11 +415,12 @@ func tenantCreate(args []string) error {
 	fs := flag.NewFlagSet("tenant create", flag.ContinueOnError)
 	as := fs.String("as", "root", "credential name (a root pair)")
 	ifMissing := fs.Bool("if-missing", false, "a tenant that exists already is no error")
+	noCeiling := fs.Bool("no-ceiling", false, "give the tenant no entitlements ceiling (its pairs may hold no grant)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return errors.New("usage: seatrials tenant create [--as root] [--if-missing] /tenants/NAME")
+		return errors.New("usage: seatrials tenant create [--as root] [--if-missing] [--no-ceiling] /tenants/NAME[/SUB]")
 	}
 	m, done, err := manager(*as)
 	if err != nil {
@@ -420,12 +429,7 @@ func tenantCreate(args []string) error {
 	defer done()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	t, err := m.Grpc().Clients().Services().TenantAdminClient().CreateTenant(ctx, &kernel_pb.CreateTenantRequest{
-		TenantNamespace: fs.Arg(0),
-		Constraints: &kernel_pb.Constraints{
-			EntitlementsCeiling: &entitlements_pb.TokenEntitlements{Grants: tenantAdminGrants},
-		},
-	})
+	t, err := m.Grpc().Clients().Services().TenantAdminClient().CreateTenant(ctx, createTenantRequest(fs.Arg(0), *noCeiling))
 	if *ifMissing && status.Code(err) == codes.AlreadyExists {
 		printJSON(map[string]any{"tenant": fs.Arg(0), "exists": true})
 		return nil
@@ -434,6 +438,51 @@ func tenantCreate(args []string) error {
 		return err
 	}
 	return printProto(t)
+}
+
+// createTenantRequest asks for the tenant ns with the tenant admin's grants as
+// its ceiling, or with no ceiling at all: kernel bounds a sub-tenant's ceiling
+// by its parent's, and reads a sub-tenant's unset one as nothing granted.
+func createTenantRequest(ns string, noCeiling bool) *kernel_pb.CreateTenantRequest {
+	r := &kernel_pb.CreateTenantRequest{TenantNamespace: ns}
+	if !noCeiling {
+		r.Constraints = &kernel_pb.Constraints{
+			EntitlementsCeiling: &entitlements_pb.TokenEntitlements{Grants: tenantAdminGrants},
+		}
+	}
+	return r
+}
+
+// tenantList prints PARENT's immediate child tenants, every page of them.
+func tenantList(args []string) error {
+	fs := flag.NewFlagSet("tenant list", flag.ContinueOnError)
+	as := fs.String("as", "root", "credential name (a root pair, or a tenant admin's for its own subtree)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New("usage: seatrials tenant list [--as root] PARENT")
+	}
+	m, done, err := manager(*as)
+	if err != nil {
+		return err
+	}
+	defer done()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	all := &kernel_pb.ListTenantsResponse{}
+	for page := ""; ; {
+		r, err := m.Grpc().Clients().Services().TenantAdminClient().ListTenants(ctx, &kernel_pb.ListTenantsRequest{ParentNamespace: fs.Arg(0), PageToken: page})
+		if err != nil {
+			return err
+		}
+		all.Tenants = append(all.Tenants, r.GetTenants()...)
+		all.TotalCount = r.GetTotalCount()
+		if page = r.GetNextPageToken(); page == "" {
+			break
+		}
+	}
+	return printProto(all)
 }
 
 func tenantDelete(args []string) error {
@@ -535,6 +584,7 @@ func withPair(pairs []*credentials_pb.CredPair, pair *credentials_pb.CredPair, r
 func ping(args []string) error {
 	fs := flag.NewFlagSet("ping", flag.ContinueOnError)
 	as := fs.String("as", "root", "credential name")
+	tenant := fs.String("tenant", "", "the target tenant's tid, the route field (unset: the gateway's choice)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -549,7 +599,7 @@ func ping(args []string) error {
 	defer done()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	resp, err := m.Grpc().Clients().Services().TenantEchoClient().Ping(ctx, &tenantecho_pb.PingRequest{Message: msg})
+	resp, err := m.Grpc().Clients().Services().TenantEchoClient().Ping(ctx, &tenantecho_pb.PingRequest{Message: msg, Tenant: *tenant})
 	if err != nil {
 		return err
 	}
@@ -563,6 +613,7 @@ func pingPigeon(args []string) error {
 	fs := flag.NewFlagSet("pingpigeon", flag.ContinueOnError)
 	as := fs.String("as", "root", "credential name")
 	keep := fs.Bool("keep", false, "leave the run alive after the result, so the coop's deadline ends it")
+	tenant := fs.String("tenant", "", "the target tenant's tid, the route field (unset: the gateway's choice)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -577,7 +628,31 @@ func pingPigeon(args []string) error {
 	defer done()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	resp, err := m.Grpc().Clients().Services().TenantEchoClient().PingPigeon(ctx, &tenantecho_pb.PingPigeonRequest{Message: msg, Keep: *keep})
+	resp, err := m.Grpc().Clients().Services().TenantEchoClient().PingPigeon(ctx, &tenantecho_pb.PingPigeonRequest{Message: msg, Keep: *keep, Tenant: *tenant})
+	if err != nil {
+		return err
+	}
+	return printProto(resp)
+}
+
+// trackRecord reads the caller's panel track record from the tenant's
+// doppelganger: a call that writes nothing, the suite's proof that doppelganger
+// answers through the gateway (#88).
+func trackRecord(args []string) error {
+	fs := flag.NewFlagSet("trackrecord", flag.ContinueOnError)
+	as := fs.String("as", "root", "credential name")
+	tenant := fs.String("tenant", "", "the target tenant's tid, the route field (unset: the gateway's choice)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	m, done, err := manager(*as)
+	if err != nil {
+		return err
+	}
+	defer done()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	resp, err := m.Grpc().Clients().Services().DoppelgangerClient().GetPanelTrackRecord(ctx, &doppelganger_pb.GetPanelTrackRecordRequest{Tenant: *tenant})
 	if err != nil {
 		return err
 	}
