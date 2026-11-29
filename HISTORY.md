@@ -59,3 +59,4 @@ Append-only: add entries at the end, never edit or remove one (CI enforces it). 
 - 2026-11-28 looper issue Adopt per-tenant Stratum and the redo service (#3)
 - 2026-11-28 looper issue Pinned images behind their lines: relock (build.lock: ghcr.io/tacplus-dev/tacplus/build:20261123-ef62327 → ghcr.io/tacplus-dev/tacplus/build:20261126-57a6521, and 4 more) (#84)
 - 2026-11-29 looper issue Test IdP: a tiny Keycloak on a tiny arm64 VM (idp.test.tacplus.dev), realms emulating Google/Microsoft/Apple claim shapes, test users and domains, managed from GitLab; tacplus.dev signs in to it (#27)
+- 2026-11-29 looper issue test-idp-signin expects a kernel session for personal.test users, whom no tenant claims (403 since oauth#38) (#87)
