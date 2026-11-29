@@ -31,7 +31,8 @@
 #             showed, by digest, through the operator in cluster (#76): it installs the operator,
 #             which applies that render as its own account; protected environment seatrials.
 #             Never an older set than the one deployed, which it records once applied (#82)
-#   test      the functional end-to-end suite (deploy/e2e.yaml), its report as the job's JUnit report
+#   test      the functional end-to-end suite (deploy/e2e.yaml), its report as the job's JUnit report; its RPC
+#             items as the fleet's root credential (#88)
 #
 # Manual, because none of them is approval of the fleet: signin-secrets (a rotated secret),
 # test-idp (the test IdP's one-time setup), init-secrets (a deployment's first run: its key
@@ -417,13 +418,18 @@ client-steps:
   script:
     - cd src && source ci/lib.sh && ci_gcp && ci_crypto root && deploy/client-steps.sh
 
+# The functional suite (deploy/e2e.yaml). Its RPC items (#88, deploy/e2e-rpc.sh) call the fleet through its
+# client as the fleet's root credential, read as client-steps reads it (ci_crypto root, as seatrials-deploy, into
+# the job's own SEATRIALS_HOME): they make and delete sub-tenants, install the suite's own pair in each tenant
+# (e2e-T, in place of its earlier one) and delete kernel's pods, so the job runs one at a time with apply.
 test:
   stage: test
   needs: [tools, cert, apply]
   environment: { name: seatrials, action: verify }
+  resource_group: seatrials
   script:
     - |
-      cd src && source ci/lib.sh && ci_gcp && ci_crypto && ci_cert && ci_kube && ci_test_idp_seeds optional || exit
+      cd src && source ci/lib.sh && ci_gcp && ci_crypto && ci_cert && ci_crypto root && ci_kube && ci_test_idp_seeds optional || exit
       export SCHEMATIC_OPERATOR_DIR=$PWD/deploy/bootstrap
       export SCHEMATIC_LOCAL_IMAGES=$REGISTRY
       bin/schematic-operator generate >/dev/null

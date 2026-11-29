@@ -148,7 +148,7 @@ ci_no_gitlab_key_material() {
 # Manager secrets FLEET_CRYPTO_SECRET (crypto.yaml) and FLEET_CA_SECRET (ca.pem)
 # in GCP_PROJECT, which the init-secrets job adds (#44, deploy/init-secrets.sh).
 # Both paths are in .gitignore and in no job's artifacts. With `root` (the
-# client-steps job, #77) it places the root credential instead, and only it:
+# client-steps and test jobs, #77, #88) it places the root credential instead, and only it:
 # the latest version of FLEET_ROOT_CRED_SECRET (root.cred.json, which
 # init-secrets makes), as root.cred.json in the job's own SEATRIALS_HOME, where
 # bin/seatrials reads it. Every job calls it in an && list, so it returns on its

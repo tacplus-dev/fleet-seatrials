@@ -124,8 +124,14 @@ check "client-steps reads the root credential as seatrials-deploy (ci_gcp && ci_
    ((."client-steps".variables.GCP_DEPLOY_SA // "seatrials-deploy@tacplus-dev.iam.gserviceaccount.com") == "seatrials-deploy@tacplus-dev.iam.gserviceaccount.com")'
 check "client-steps runs in the environment seatrials, one at a time with apply" \
   '."client-steps".environment.name == "seatrials" and ."client-steps".resource_group == "seatrials"'
-check "no job but client-steps reads the root credential" \
-  '[to_entries[] | select(.value.script | join("\n") | test("ci_crypto root")) | .key] == ["client-steps"]'
+# The functional suite's RPC items (#88) call the fleet as that root credential too, read the same way,
+# one at a time with apply: they make and delete sub-tenants, install the suite's pairs and delete kernel's pods.
+check "test reads the root credential as seatrials-deploy (ci_crypto root), after the key material" \
+  '(.test.script | join("\n") | test("ci_crypto && ci_cert && ci_crypto root &&")) and
+   ((.test.variables.GCP_DEPLOY_SA // "seatrials-deploy@tacplus-dev.iam.gserviceaccount.com") == "seatrials-deploy@tacplus-dev.iam.gserviceaccount.com")'
+check "test runs one at a time with apply" '.test.resource_group == "seatrials"'
+check "no job but client-steps and test reads the root credential" \
+  '[to_entries[] | select(.value.script | join("\n") | test("ci_crypto root")) | .key] | sort == ["client-steps", "test"]'
 # No GitLab variable holds the CA or the crypto file (#44): nothing reads one,
 # save ci_no_gitlab_key_material, which refuses a job that still holds one.
 readers=$(grep -rlE 'FLEET_(CRYPTO_YAML|CA_PEM|INIT_TOKEN)' "$here/ci" "$here/deploy" "$here/images" "$here/test-idp" |
