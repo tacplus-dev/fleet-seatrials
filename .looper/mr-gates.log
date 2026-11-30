@@ -1,0 +1,7 @@
+the local build of fleet-seatrials 68df285, the gates full on base 1d0686b, in the build image it pins, on this looper VM: its full log is /var/lib/looper-cache/work/fleet-seatrials/runs/20261130T123415Z-issue-105/builds/20261130T125301Z-120726727.log
+[2026-11-30T13:03:02Z] waiting for the local build's verdict: running since 10m
+verdict: success: the gates full passed
+remote: 
+remote: Create a pull request for 'looper/mr-fleet-seatrials-105' on GitHub by visiting:        
+remote:      https://github.com/tacplus-dev/fleet-seatrials/pull/new/looper/mr-fleet-seatrials-105        
+remote: 
