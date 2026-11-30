@@ -26,9 +26,10 @@ the looper then marks it `promoted` or `declined` here with the date.
   (gateway 0.3.1, eventbus 0.2.1). #3 didn't move them, since the per-tenant shape doesn't need them. Moving a line
   is a `fleet.yaml` change of its own, with its relock and the `images` job's build.
   Since #99 it is needed: gateway 0.2 keys a tenant-owned call by the caller's tenant name, so the e2e items'
-  `--tenant <tid>` routing (and their four cases) fails until the fleet runs gateway 0.3 (gateway#3). #73 carries
-  the move with tacplus 2.7. Landing gateway 0.3 first on 2.6 through `images/build.sh` (#73's first alternative)
-  would end #99 sooner.
+  `--tenant <tid>` routing (and their four cases) fails until the fleet runs gateway 0.3 (gateway#3).
+  Gateway: done (2026-11-30, #73 step 1, on 2.6 through `images/build.sh`, the hub's order): gateway 0.3.1, whose
+  floor is tacplus 2.6. Its merged-webapp image (`tacplus fleet gateway`, tacplus 2.7) is #73's next merge request.
+  eventbus 0.2 is still open.
 - **Dev rolls to each green main release by digest: the roll itself** (2026-11-26, #82; tacplus-dev/looper#252,
   tacplus-dev/roadmap `decisions/agentic-dev-flow-2026-11-25.md` step 8, item 12, D4). Built so far:
   - The `releases` job (`ci/releases.sh plan`) reads and checks every record, forward only by ancestry, and checks

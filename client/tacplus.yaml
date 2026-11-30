@@ -21,7 +21,7 @@ header: |
 # manager mints each service's token through; without it the client falls back
 # to the S2S minter.Minter, which the gateway cannot reach (#90).
 depends:
-  - gateway@0.2
+  - gateway@0.3
   - kernel@0.2
   - tenantecho@0.2
   - doppelganger@0.2

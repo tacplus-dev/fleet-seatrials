@@ -23,10 +23,6 @@ services:
       tenant_slice_field: 1
       contract: https://github.com/tacplus-dev/kernel.git
       visibility: public
-    - name: kmaker
-      id: 49
-      contract: https://github.com/tacplus-dev/kmaker.git
-      visibility: public
     - name: llmproxy
       id: 75
       contract: https://github.com/tacplus-dev/llmproxy.git
