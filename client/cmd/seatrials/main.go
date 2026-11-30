@@ -14,7 +14,7 @@
 //	seatrials tenant cred [--as root] [--replace] NAMESPACE CREDNAME       # installs CREDNAME's pair under the tenant
 //	seatrials tenant delete [--as root] NAMESPACE
 //	seatrials tenant list [--as root] PARENT                               # PARENT's immediate child tenants ("/" the top-level ones)
-//	seatrials ping MESSAGE [--as NAME] [--tenant TID]                      # --tenant: the route field, whose instance answers
+//	seatrials ping MESSAGE [--as NAME] [--tenant TID]                      # --tenant: the route field, whose instance answers (default: its own tenant's tid)
 //	seatrials pingpigeon MESSAGE [--as NAME] [--tenant TID] [--keep]
 //	seatrials trackrecord [--as NAME] [--tenant TID]                       # doppelganger's panel track record, a read
 //	seatrials ask QUESTION [--as NAME] [--context TEXT]...
@@ -351,6 +351,31 @@ func identity(name string, conn grpc.ClientConnInterface) (*client_im.ClientIden
 	return im, nil
 }
 
+// routeTenant is the route field a call as credential name carries: tid when
+// --tenant names one, else the tid of the credential's own tenant, its saved
+// token's tid claim, which kernel stamps on every token of a tenant (kernel#32).
+// Since kernel 0.2 a tenant-scoped call with an empty route is refused before it
+// leaves (#95). A token with no tid (root's, a namespace in no tenant) leaves it
+// empty.
+func routeTenant(tid, name string) string {
+	if tid != "" {
+		return tid
+	}
+	p, err := tokenPath(name)
+	if err != nil {
+		return ""
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	parsed, err := token.ParseToken(strings.TrimSpace(string(b)))
+	if err != nil {
+		return ""
+	}
+	return parsed.GetTid()
+}
+
 func manager(name string) (*sm.ServiceManager, func(), error) {
 	conn, err := dial()
 	if err != nil {
@@ -404,6 +429,7 @@ func login(args []string) error {
 		out["subject"] = parsed.GetSubject()
 		out["namespace"] = parsed.GetNamespace()
 		out["audience"] = parsed.GetAudience()
+		out["tid"] = parsed.GetTid()
 	}
 	printJSON(out)
 	return nil
@@ -581,7 +607,7 @@ func withPair(pairs []*credentials_pb.CredPair, pair *credentials_pb.CredPair, r
 func ping(args []string) error {
 	fs := flag.NewFlagSet("ping", flag.ContinueOnError)
 	as := fs.String("as", "root", "credential name")
-	tenant := fs.String("tenant", "", "the target tenant's tid, the route field (unset: the gateway's choice)")
+	tenant := fs.String("tenant", "", "the target tenant's tid, the route field (unset: the credential's own tenant's, its token's tid claim)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -596,7 +622,7 @@ func ping(args []string) error {
 	defer done()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	resp, err := m.Grpc().Clients().Services().TenantEchoClient().Ping(ctx, &tenantecho_pb.PingRequest{Message: msg, Tenant: *tenant})
+	resp, err := m.Grpc().Clients().Services().TenantEchoClient().Ping(ctx, &tenantecho_pb.PingRequest{Message: msg, Tenant: routeTenant(*tenant, *as)})
 	if err != nil {
 		return err
 	}
@@ -610,7 +636,7 @@ func pingPigeon(args []string) error {
 	fs := flag.NewFlagSet("pingpigeon", flag.ContinueOnError)
 	as := fs.String("as", "root", "credential name")
 	keep := fs.Bool("keep", false, "leave the run alive after the result, so the coop's deadline ends it")
-	tenant := fs.String("tenant", "", "the target tenant's tid, the route field (unset: the gateway's choice)")
+	tenant := fs.String("tenant", "", "the target tenant's tid, the route field (unset: the credential's own tenant's, its token's tid claim)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -625,7 +651,7 @@ func pingPigeon(args []string) error {
 	defer done()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	resp, err := m.Grpc().Clients().Services().TenantEchoClient().PingPigeon(ctx, &tenantecho_pb.PingPigeonRequest{Message: msg, Keep: *keep, Tenant: *tenant})
+	resp, err := m.Grpc().Clients().Services().TenantEchoClient().PingPigeon(ctx, &tenantecho_pb.PingPigeonRequest{Message: msg, Keep: *keep, Tenant: routeTenant(*tenant, *as)})
 	if err != nil {
 		return err
 	}
@@ -638,7 +664,7 @@ func pingPigeon(args []string) error {
 func trackRecord(args []string) error {
 	fs := flag.NewFlagSet("trackrecord", flag.ContinueOnError)
 	as := fs.String("as", "root", "credential name")
-	tenant := fs.String("tenant", "", "the target tenant's tid, the route field (unset: the gateway's choice)")
+	tenant := fs.String("tenant", "", "the target tenant's tid, the route field (unset: the credential's own tenant's, its token's tid claim)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -649,7 +675,7 @@ func trackRecord(args []string) error {
 	defer done()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	resp, err := m.Grpc().Clients().Services().DoppelgangerClient().GetPanelTrackRecord(ctx, &doppelganger_pb.GetPanelTrackRecordRequest{Tenant: *tenant})
+	resp, err := m.Grpc().Clients().Services().DoppelgangerClient().GetPanelTrackRecord(ctx, &doppelganger_pb.GetPanelTrackRecordRequest{Tenant: routeTenant(*tenant, *as)})
 	if err != nil {
 		return err
 	}

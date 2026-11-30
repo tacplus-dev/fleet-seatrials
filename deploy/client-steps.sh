@@ -13,6 +13,10 @@
 #   seatrials tenant cred --replace /tenants/T ci-T      installed in place of its earlier ci-T pairs
 #   seatrials login --as ci-T; seatrials ping --as ci-T  served by /tenants/T's instance
 #
+# The ping's route field is ci-T's own tenant's tid, the tid claim kernel
+# stamps on its token (kernel#32): the client sets it (#95), and a token with
+# none fails the job here, saying so, before the ping is refused for it.
+#
 # so any number of runs leaves each tenant made once and one ci-T pair, and
 # keeps every other pair a tenant holds. The root credential must be the one
 # operator.yaml's root_cred_pairs registers (the entry init-secrets printed,
@@ -53,6 +57,9 @@ for tenant in $(yq '.tenants[]' "$op"); do
   step tenant cred --replace "$ns" "$name"
   say "$ns: the pair $(jq -r '.cred_pair' <<<"$out") installed in place of its earlier $name pairs"
   step login --as "$name"
+  tid=$(jq -r '.tid // empty' <<<"$out")
+  [ -n "$tid" ] || die "$ns: the token of $name carries no tid claim: kernel stamps one on every tenant token (kernel#32), and the ping's route field is it"
+  say "$ns: signed in as $name, tid $tid"
   step ping --as "$name" "client-steps $tenant"
   served=$(jq -r '.served_by // empty' <<<"$out")
   [[ "$served" =~ (^|[^a-z0-9-])tenants/$tenant($|[^a-z0-9-]) ]] || die "$ns: ping served by ${served:-nobody}, not $tenant's"

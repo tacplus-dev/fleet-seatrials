@@ -27,7 +27,8 @@ mkdir -p "$work/bin"
 # $STUB_KERNEL: a tenant is a directory, its pairs the files in it. A
 # credential is $SEATRIALS_HOME/NAME.cred.json; a token NAME.token. STUB_FAIL
 # names a command that fails ("tenant cred"); STUB_CROSS=1 serves every ping
-# from alpha.
+# from alpha; STUB_NO_TID=1 mints tenant tokens with no tid claim (a kernel
+# before kernel#32). login prints a tenant token's tid, as the client does.
 cat > "$work/bin/seatrials" <<'EOF'
 #!/usr/bin/env bash
 echo "seatrials $*" >> "$STUB_CALLS"
@@ -43,7 +44,10 @@ case "$1 ${2:-}" in
   "login --as")
     [ -f "$home/$3.cred.json" ] || err "no credential $3"
     echo "TOKEN-OF-$3" > "$home/$3.token"
-    printf '{"credential":"%s","token_received":true,"namespace":"%s"}\n' "$3" "$(jq -r .tenant "$home/$3.cred.json")" ;;
+    ns=$(jq -r .tenant "$home/$3.cred.json")
+    case $ns in /tenants/alpha) tid=741kqltx ;; /tenants/beta) tid=ewqybj38 ;; *) tid= ;; esac
+    [ -z "${STUB_NO_TID:-}" ] || tid=
+    printf '{"credential":"%s","token_received":true,"namespace":"%s","tid":"%s"}\n' "$3" "$ns" "$tid" ;;
   "tenant create")
     [ "$3" = --if-missing ] || err "tenant create without --if-missing"
     [ -f "$home/root.token" ] || err "not logged in as root"
@@ -103,6 +107,9 @@ if run; then
   grep -q '^client-steps: /tenants/alpha: ping served by tenantecho/tenants/alpha' "$work/out" &&
     grep -q '^client-steps: /tenants/beta: ping served by tenantecho/tenants/beta' "$work/out" &&
     ok "first run: each tenant's ping is served by that tenant" || fail "first run: $(cat "$work/out")"
+  grep -q '^client-steps: /tenants/alpha: signed in as ci-alpha, tid 741kqltx' "$work/out" &&
+    grep -q '^client-steps: /tenants/beta: signed in as ci-beta, tid ewqybj38' "$work/out" &&
+    ok "first run: each tenant credential's token names its tenant's tid" || fail "first run: $(cat "$work/out")"
   [ "$(head -1 "$work/calls")" = "seatrials login --as root" ] && ok "first run: signs in as root first" ||
     fail "first run: first call $(head -1 "$work/calls")"
 else
@@ -146,6 +153,10 @@ fi
 if run STUB_CROSS=1; then fail "beta's ping served by alpha: passed"; else
   grep -q "/tenants/beta: ping served by tenantecho/tenants/alpha, not beta's" "$work/out" &&
     ok "a ping another tenant serves fails, saying so" || fail "cross: $(cat "$work/out")"
+fi
+if run STUB_NO_TID=1; then fail "a tenant token with no tid: passed"; else
+  grep -q "/tenants/alpha: the token of ci-alpha carries no tid claim" "$work/out" && ! grep -q '^seatrials ping' "$work/calls" &&
+    ok "a tenant token with no tid fails before the ping, saying so" || fail "no tid: $(cat "$work/out")"
 fi
 
 [ "$failed" = 0 ] && echo "all passed" || { echo "client-steps tests failed"; exit 1; }
