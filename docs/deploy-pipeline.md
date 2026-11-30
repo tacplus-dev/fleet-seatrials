@@ -758,12 +758,19 @@ why until then. The job makes and deletes sub-tenants and deletes kernel's pods,
 kernel is Ready again, which it waits for. A failure names the call, what it expected, and what came back.
 A call to a tenant's instance that the gateway answers `Unavailable` (`backend unavailable: transport error`,
 #99) also shows, under the failure, the gateway's own lines on that route and the instance's last lines. The
-gateway dials a tenant's instance by the route key `<svc>-<tid>`, under which its health index files an
-instance by its SPIFFE id. It dials a placeholder when nothing is filed there, and a failed connect gives the
-same text. So the evidence is: its last health update naming the key (or that none does, and the service's keys
-it has), its last lines on the key, and its last `gRPC proxy error` for the service. The deploy account reads
-these logs (`pods/log` in the platform namespace, and in each tenant's since tacplus-dev/deploymentproxy#39);
-a refused read is said, and the failure stands.
+gateway's health index files a tenant's instance under the route key `<svc>-<tid>`, from its SPIFFE id. A call
+keyed otherwise finds nothing there and dials a placeholder: gateway 0.2 keys it by the caller's tenant name,
+its token's namespace (#99). A failed connect gives the same text. So the evidence is:
+- the gateway's last health update naming the key (or that none does, and the service's keys it has);
+- its last lines on the key;
+- its last `gRPC proxy error` for the service;
+- its last placeholder dial under any other `<svc>-` key;
+- what its dial lines say failed: no TCP connect (the name or the port), or the TLS or HTTP/2 connect after one.
+  The gateway logs both only as `transport error`.
+
+The instance's log is read by its pods' label, `app=<instance>`: the deploy account may read pods and `pods/log`
+in a tenant's namespace (tacplus-dev/deploymentproxy#39, cluster#70), but not its Deployments. A refused read
+is said, and the failure stands.
 
 When an issue an item waits on closes, the item gets its `run`. The login-continuity check around every deploy
 (Jody, 2026-11-01) comes later, and is not needed for the SeaBeam gate: it's in PROPOSALS.md.
