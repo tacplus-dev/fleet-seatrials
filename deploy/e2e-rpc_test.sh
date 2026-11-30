@@ -30,7 +30,9 @@ mkdir -p "$work/bin"
 # ping to another tenant, from that tenant; STUB_MISROUTE=1 serves every ping
 # from alpha; STUB_OTHER_ERROR=1 refuses a cross-tenant ping as Unavailable;
 # STUB_PIGEON is the pigeon's result (pong); STUB_UNLISTED=1 lists nothing;
-# STUB_UNDELETED=1 deletes nothing; $STUB_KERNEL/.down refuses every call.
+# STUB_UNDELETED=1 deletes nothing; $STUB_KERNEL/.down refuses every call;
+# STUB_UNAVAILABLE=1 fails every ping and pingpigeon as the gateway does when it
+# cannot reach the tenant's instance (#99).
 cat > "$work/bin/seatrials" <<'EOF'
 #!/usr/bin/env bash
 echo "seatrials $*" >> "$STUB_CALLS"
@@ -70,6 +72,7 @@ case "$1 ${2:-}" in
   "ping --as"|"pingpigeon --as")
     caller=$(tenantof "$3") || exit 1; [ "$4" = --tenant ] || err "no --tenant"
     target=$(nameof "$5"); [ -n "$target" ] || err "rpc error: code = InvalidArgument desc = no tenant $5"
+    [ -z "${STUB_UNAVAILABLE:-}" ] || err "rpc error: code = Unavailable desc = backend unavailable: transport error"
     if [ "/tenants/$target" != "$caller" ]; then
       [ -z "${STUB_OTHER_ERROR:-}" ] || err "rpc error: code = Unavailable desc = backend unavailable"
       [ -n "${STUB_CROSS:-}" ] || err "rpc error: code = PermissionDenied desc = not a member of $target"
@@ -84,10 +87,18 @@ esac
 EOF
 # kubectl: kernel's StatefulSet and its pods. Deleting them takes the kernel
 # down until a wait; STUB_KERNEL_LOSES=1 makes it come back with no
-# sub-tenants; STUB_KERNEL_STAYS_DOWN=1 never brings it back.
+# sub-tenants; STUB_KERNEL_STAYS_DOWN=1 never brings it back. A Deployment's
+# log is $STUB_LOGS/NAMESPACE/NAME; STUB_LOGS_REFUSED=1 refuses every log.
 cat > "$work/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 echo "kubectl $*" >> "$STUB_CALLS"
+if [ "$1" = logs ]; then
+  [ "$2" = -n ] && [[ "$4" == deployment/* ]] && [[ "$5" == --tail=* ]] || { echo "unexpected kubectl $*" >&2; exit 1; }
+  [ -z "${STUB_LOGS_REFUSED:-}" ] || { echo "Error from server (Forbidden): pods/log is forbidden in $3" >&2; exit 1; }
+  f=$STUB_LOGS/$3/${4#deployment/}
+  [ -f "$f" ] || { echo "Error from server (NotFound): deployments.apps \"${4#deployment/}\" not found" >&2; exit 1; }
+  cat "$f"; exit 0
+fi
 case "$1 $2" in
   "get statefulset") echo '{"spec":{"selector":{"matchLabels":{"app":"kernel"}}}}' ;;
   "delete pod") touch "$STUB_KERNEL/.down" ;;
@@ -127,6 +138,7 @@ run() {
   local item=$1; shift
   : > "$work/calls"
   env PATH="$work/bin:$PATH" SEATRIALS_HOME="$work/home" STUB_KERNEL="$work/kernel" STUB_CALLS="$work/calls" E2E_ID=7 \
+    STUB_LOGS="$work/logs" \
     E2E_RESTART_WAIT=30 "$@" "$src/deploy/e2e-rpc.sh" "$item" > "$work/out" 2>&1
 }
 # passes NAME ITEM EXPECT... [-- VAR=VALUE...]: the item passes, every EXPECT in its output.
@@ -221,6 +233,66 @@ fails "kernel-restart: a kernel that loses the sub-tenant fails, saying so" kern
 fresh
 fails "kernel-restart: a kernel that does not come back fails, saying so" kernel-restart \
   "kernel is not back after 30s: no Ready pod (app=kernel), or login refused" -- STUB_KERNEL_STAYS_DOWN=1
+
+# A call the gateway answers Unavailable (#99): the failure shows the gateway's
+# own lines on the route key it dialled (<svc>-<tid>) and the instance's log.
+# Two gateway logs: one whose health index never names the key (the instance
+# not indexed by its tid), one that has it and fails to connect.
+mkdir -p "$work/logs/tac-seatrials" "$work/logs/tac-seatrials-741kqltx" "$work/logs/tac-seatrials-ewqybj38"
+cat > "$work/unindexed.log" <<'EOF'
+2026-11-29T23:50:01Z  INFO gateway::health: health update service=kernel instances=1 endpoints=["kernel-0.kernel.tac-seatrials.svc.cluster.local:8443"]
+2026-11-29T23:50:01Z  INFO gateway::health: health update service=tenantecho instances=2 endpoints=["tenantecho-alpha0.tac-seatrials-741kqltx.svc.cluster.local:8443", "tenantecho-beta0.tac-seatrials-ewqybj38.svc.cluster.local:8443"]
+2026-11-29T23:51:00Z  WARN gateway::resolver: no healthy endpoints, creating placeholder channel service=tenantecho-741kqltx
+2026-11-29T23:51:00Z ERROR gateway::proxy_grpc: gRPC proxy error error=transport error service=tenantecho path=/tenantecho.TenantEcho/Ping
+2026-11-29T23:51:02Z ERROR gateway::proxy_grpc: gRPC proxy error error=transport error service=kernel path=/kernel.TenantAdmin/ListTenants
+EOF
+cat > "$work/unreachable.log" <<'EOF'
+{"level":"INFO","message":"health update","service":"tenantecho-741kqltx","instances":1,"endpoints":"[\"tenantecho-alpha0.tac-seatrials-741kqltx.svc.cluster.local:8443\"]"}
+{"level":"INFO","message":"health update","service":"tenantecho-ewqybj38","instances":1,"endpoints":"[\"tenantecho-beta0.tac-seatrials-ewqybj38.svc.cluster.local:8443\"]"}
+{"level":"WARN","message":"eager connect failed after TCP probe","service":"tenantecho-741kqltx","endpoint":"tenantecho-alpha0.tac-seatrials-741kqltx.svc.cluster.local:8443","error":"invalid peer certificate"}
+{"level":"ERROR","message":"gRPC proxy error","error":"transport error","service":"tenantecho","path":"/tenantecho.TenantEcho/Ping"}
+EOF
+echo '{"level":"info","msg":"tenantecho serving on :8443"}' > "$work/logs/tac-seatrials-741kqltx/tenantecho-alpha0"
+echo '{"level":"info","msg":"tenantecho beta serving on :8443"}' > "$work/logs/tac-seatrials-ewqybj38/tenantecho-beta0"
+
+fresh; cp "$work/unindexed.log" "$work/logs/tac-seatrials/gateway0"
+fails "routing: an Unavailable ping shows the gateway's health index has no instance under the route key" routing \
+  "seatrials ping --as e2e-alpha --tenant 741kqltx e2e routing alpha failed: rpc error: code = Unavailable desc = backend unavailable: transport error" \
+  "the gateway's route to alpha's tenantecho (tenantecho-741kqltx):" \
+  "gateway0: no health update names tenantecho-741kqltx; tenantecho's keys it has: tenantecho" \
+  "gateway0: 2026-11-29T23:51:00Z  WARN gateway::resolver: no healthy endpoints, creating placeholder channel service=tenantecho-741kqltx" \
+  "gateway0: 2026-11-29T23:51:00Z ERROR gateway::proxy_grpc: gRPC proxy error error=transport error service=tenantecho path=/tenantecho.TenantEcho/Ping" \
+  "tenantecho-alpha0 (tac-seatrials-741kqltx): {\"level\":\"info\",\"msg\":\"tenantecho serving on :8443\"}" \
+  -- STUB_UNAVAILABLE=1
+[ "$(grep -B1 -F "the gateway's route to" "$work/out" | head -n1)" = "e2e-rpc: seatrials ping --as e2e-alpha --tenant 741kqltx e2e routing alpha failed: rpc error: code = Unavailable desc = backend unavailable: transport error" ] &&
+  ok "the Unavailable call's failure comes first, its evidence after" || fail "the order: $(cat "$work/out")"
+! grep -q 'ListTenants' "$work/out" && ok "another service's proxy errors are left out" || fail "another service's line: $(cat "$work/out")"
+
+fresh; cp "$work/unreachable.log" "$work/logs/tac-seatrials/gateway0"
+fails "through-gateway: an Unavailable ping shows the indexed endpoint and the gateway's failed connect" through-gateway \
+  'gateway0: {"level":"INFO","message":"health update","service":"tenantecho-741kqltx"' \
+  'gateway0: {"level":"WARN","message":"eager connect failed after TCP probe","service":"tenantecho-741kqltx"' \
+  'gateway0: {"level":"ERROR","message":"gRPC proxy error","error":"transport error","service":"tenantecho"' \
+  -- STUB_UNAVAILABLE=1
+! grep -q 'tenantecho-ewqybj38' "$work/out" && ok "another tenant's route is left out" || fail "beta's route: $(cat "$work/out")"
+fails "s2s: an Unavailable pingpigeon shows the gateway's route to the tenant's tenantecho" s2s \
+  "seatrials pingpigeon --as e2e-alpha --tenant 741kqltx e2e s2s alpha failed: rpc error: code = Unavailable" \
+  "the gateway's route to alpha's tenantecho (tenantecho-741kqltx):" -- STUB_UNAVAILABLE=1
+fresh
+fails "cross-tenant: an Unavailable ping to another tenant shows the gateway's route to that tenant's instance" cross-tenant \
+  "ping as e2e-alpha addressed to beta: failed, but not refused (PermissionDenied or Unauthenticated): rpc error: code = Unavailable" \
+  "the gateway's route to beta's tenantecho (tenantecho-ewqybj38):" \
+  'gateway0: {"level":"INFO","message":"health update","service":"tenantecho-ewqybj38"' \
+  'tenantecho-beta0 (tac-seatrials-ewqybj38): {"level":"info","msg":"tenantecho beta serving on :8443"}' \
+  -- STUB_OTHER_ERROR=1
+fresh
+fails "a log the deploy account may not read is said, and the failure stands" routing \
+  "code = Unavailable" "gateway0 (tac-seatrials): its log not read: Error from server (Forbidden)" \
+  "tenantecho-alpha0 (tac-seatrials-741kqltx): its log not read: Error from server (Forbidden)" \
+  -- STUB_UNAVAILABLE=1 STUB_LOGS_REFUSED=1
+fresh
+fails "a failure that is not Unavailable reads no log" routing "not beta's instance" -- STUB_MISROUTE=1
+! grep -q '^kubectl logs' "$work/calls" && ok "no log read for a misrouted ping" || fail "logs read: $(cat "$work/calls")"
 
 rm -rf "$work/home"; mkdir -p "$work/home"
 fails "no root credential: refused, naming ci_crypto root" routing "no root credential in \$SEATRIALS_HOME/root.cred.json: the test job's ci_crypto root places it"
