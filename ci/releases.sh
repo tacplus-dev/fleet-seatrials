@@ -35,7 +35,8 @@
 # an image other than its commit's by digest, or is behind the deployed
 # release; and (D4, consumers checked against tacplus's release before deploy,
 # not in tacplus's merge path) on a record built with another tacplus than
-# tacplus's own main release. A service with no main release yet stays on its
+# tacplus's own main release, whose record is read for its commit alone: it
+# has no image. A service with no main release yet stays on its
 # tag. Until `tacplus fleet build` can lock a service at a release's commit
 # and image (tacplus-dev/tacplus#981), the plan rolls nothing: the lock's
 # contracts are its tags', and a main image beside them would run main's code
@@ -137,16 +138,25 @@ field() {
   sed -n "s/^$2 //p" "$1"
 }
 
-# check_record REPO FILE: the record's commit, when it is REPO's main release
-# by digest; fails, saying why.
-check_record() {
-  local r=$1 f=$2 v commit image
+# check_commit REPO FILE: the record's commit, when it is REPO's main release;
+# fails, saying why. D4 reads tacplus's record with it alone: tacplus is the
+# compiler, its release is a commit with no image (tacplus-dev/looper#302).
+check_commit() {
+  local r=$1 f=$2 v commit
   v=$(field "$f" repo) || return 1
   [ "$v" = "$r" ] || { echo "repo is $v, not $r" >&2; return 1; }
   v=$(field "$f" branch) || return 1
   [ "$v" = main ] || { echo "branch is $v, not main" >&2; return 1; }
   commit=$(field "$f" commit) || return 1
   [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "commit is $commit, not 40 hex" >&2; return 1; }
+  echo "$commit"
+}
+
+# check_record REPO FILE: the record's commit, when it is REPO's main release
+# by digest; fails, saying why.
+check_record() {
+  local r=$1 f=$2 commit image
+  commit=$(check_commit "$r" "$f") || return 1
   image=$(field "$f" image) || return 1
   [[ "$image" =~ ^"$registry/$r:main-${commit:0:12}"@sha256:[0-9a-f]{64}$ ]] ||
     { echo "image $image is not $registry/$r:main-${commit:0:12}@sha256:<64 hex>" >&2; return 1; }
@@ -175,7 +185,7 @@ plan() {
   if [ ${#candidates[@]} -gt 0 ]; then
     rc=0; fetch tacplus "$tmp/record-tacplus" || rc=$?
     case $rc in
-      0) tacplus=$(check_record tacplus "$tmp/record-tacplus" 2>"$tmp/why") ||
+      0) tacplus=$(check_commit tacplus "$tmp/record-tacplus" 2>"$tmp/why") ||
            { echo "refused: release-tacplus/main/record: $(cat "$tmp/why")" >&2; held=1; } ;;
       1) echo "refused: release-tacplus/main/record: no main release of tacplus to check the releases against (D4)" >&2; held=1 ;;
       *) echo "refused: release-tacplus/main/record cannot be read (D4)" >&2; held=1 ;;

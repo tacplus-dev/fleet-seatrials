@@ -143,7 +143,8 @@ version is a tag's (`0.1.7`) or a main release's (`main-<12 hex>`). The **deploy
     diverged is refused.
   - **D4.** Each release about to roll must have been built with tacplus's own main release
     (`release-tacplus/main/record`): consumers are checked against tacplus's release before deploy, not in
-    tacplus's merge path.
+    tacplus's merge path. tacplus's record is read for its commit alone (`repo` tacplus, `branch` main, `commit`
+    40 hex): tacplus is the compiler and its release publishes no image (tacplus-dev/looper#302).
   - **Nothing new on doubt.** A record it can't read, a malformed one, or one that is older or diverged fails the
     job, naming the record and why. `generate` waits for it, so the whole fleet stays where it is and the failure
     is seen. The whole fleet holds, not only the one service, because a partial roll would mix contracts that no

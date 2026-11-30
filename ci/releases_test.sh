@@ -11,7 +11,8 @@
 #             names another image than its commit's, or is older than or
 #             diverged from the deployed release holds the whole fleet (it
 #             fails); D4, a record naming another tacplus than tacplus's
-#             release holds it too; the job token is sent, in a header file
+#             release holds it too, tacplus's record read for its commit
+#             alone (it has no image); the job token is sent, in a header file
 #   guard     the set about to be applied is never behind the deployed one:
 #             a lower tag, a tag after a main release, an older or diverged
 #             main release refused; a newer or the same one passes
@@ -182,6 +183,20 @@ has "plan: it names the release" "$out" "kernel: main-${c3[kernel]:0:12}"
 has "plan: D4, the record's tacplus is tacplus's release" "$out" "built with tacplus ${tacplus_commit:0:12}, tacplus's main release"
 has "plan: the roll waits on the lock (tacplus#981)" "$out" "tacplus-dev/tacplus#981"
 
+# plan: D4 reads tacplus's record for its commit alone: tacplus is the
+# compiler, its release has no image (tacplus-dev/looper#302, #103), and an
+# image line, if it has one, is no reason to refuse.
+reset
+run record >/dev/null
+record kernel "${c3[kernel]}" "tacplus $tacplus_commit $(digest 3)"
+record tacplus "$tacplus_commit"; sed -i '/^image /d' "$STUB_RECORDS/release-tacplus/main/record"
+out=$(run plan); rc=$?
+check "plan: D4, a tacplus release with no image passes" "$rc" 0
+has "plan: D4, a tacplus release with no image is checked against" "$out" "built with tacplus ${tacplus_commit:0:12}, tacplus's main release"
+record tacplus "$tacplus_commit"; sed -i 's/^image .*/image elsewhere.example\/tacplus:latest/' "$STUB_RECORDS/release-tacplus/main/record"
+out=$(run plan); rc=$?
+check "plan: D4, a tacplus release's image line is not checked" "$rc" 0
+
 # plan: what holds the fleet (fails, saying which record and why).
 holds() { # NAME WANT-IN-OUTPUT
   local out rc
@@ -211,6 +226,15 @@ holds "a commit that is not 40 hex" "commit is abc, not 40 hex"
 reset; record tacplus "$tacplus_commit"
 record kernel "${c3[kernel]}"; sed -i '/^image /d' "$STUB_RECORDS/release-kernel/main/record"
 holds "a record with no image" "no image line"
+reset; record tacplus "$tacplus_commit"; sed -i '/^image /d' "$STUB_RECORDS/release-tacplus/main/record"
+record kernel "${c3[kernel]}" "tacplus $tacplus_commit $(digest 3)"; sed -i '/^image /d' "$STUB_RECORDS/release-kernel/main/record"
+holds "a service record with no image, tacplus's with none either" "release-kernel/main/record: no image line"
+reset; record tacplus "$tacplus_commit"; sed -i 's/^branch main/branch release-2.7/' "$STUB_RECORDS/release-tacplus/main/record"
+record kernel "${c3[kernel]}" "tacplus $tacplus_commit $(digest 3)"
+holds "D4: a tacplus record of another branch" "release-tacplus/main/record: branch is release-2.7, not main"
+reset; record tacplus "$tacplus_commit"; sed -i 's/^commit .*/commit abc/' "$STUB_RECORDS/release-tacplus/main/record"
+record kernel "${c3[kernel]}" "tacplus $tacplus_commit $(digest 3)"
+holds "D4: a tacplus record whose commit is not 40 hex" "release-tacplus/main/record: commit is abc, not 40 hex"
 reset; record tacplus "$tacplus_commit"
 record kernel "${c3[kernel]}" "commit ${c2[kernel]}"
 holds "a record with a line twice" "two commit lines"
