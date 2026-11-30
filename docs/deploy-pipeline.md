@@ -590,7 +590,9 @@ certificate and no account key is carried over.
   the platform namespace's pods, not every namespace's. `deploy/checks.sh tenant-pods` (the e2e item
   `tenants/pods-ready`, #85) reads each tenant namespace's, people's and restore's, names each namespace's pods
   and, for one not Ready, says why as `pods` does (its containers' states, its last warning events, its log's
-  end); `apply` lists them after the platform's. Both need deploymentproxy to bind the deploy account read-only
+  end). A pod that has finished is not counted in either: Succeeded, or Failed, which its controller has replaced
+  and the cluster keeps until pod GC; each Failed one is named on a line of its own, `terminated, not counted`
+  (#96). `apply` lists them after the platform's. Both need deploymentproxy to bind the deploy account read-only
   (pods, their logs, events) in the tenant namespaces (tacplus-dev/deploymentproxy#39, tacplus-dev/cluster#70):
   until then `apply` shows the refusal and the item waits, its ready check `kubectl auth can-i list pods` in
   each tenant namespace.

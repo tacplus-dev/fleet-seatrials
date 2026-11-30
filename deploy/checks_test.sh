@@ -10,7 +10,8 @@
 # check reads the platform namespace operator.yaml names (deploy/namespaces.sh,
 # #4), the one the deploy account may read; tenant-pods reads each tenant
 # namespace's (people's and restore's too, #85), and fails, saying so, where
-# the deploy account may not.
+# the deploy account may not. Both count no finished pod: a Job's that
+# Succeeded, or one Failed that its controller has replaced, which they name (#96).
 #
 #   deploy/checks_test.sh
 set -uo pipefail
@@ -97,6 +98,15 @@ cp "$work/tenants-ok/"* "$work/tenants-bad/"
 cp "$work/tenants-ok/"* "$work/tenants-empty/"
 echo '{"items": []}' > "$work/tenants-empty/$beta.json"
 cp "$work/tenants-ok/$platform-"* "$work/tenants-forbidden/"; rm "$work/tenants-forbidden/$people.json"
+# Failed pods their Deployment already replaced, kept until pod GC (seatrials deploys U and V, 2026-11-29: #96).
+mkdir -p "$work/tenants-stale" "$work/tenants-only-failed"
+cp "$work/tenants-ok/"* "$work/tenants-stale/"
+{ cat "$work/tenants-ok/$alpha.json" | jq -c '.items[]'
+  pod "$alpha" doppelganger-db58d6f7b-vxnck Failed False | jq '.status.reason = "Evicted"'
+  pod "$alpha" tenantecho-79d5646fcc-gxjh4 Failed False; } | jq -s '{items: .}' > "$work/tenants-stale/$alpha.json"
+cp "$work/tenants-ok/"* "$work/tenants-only-failed/"
+pod "$beta" doppelganger-684f859f64-p46bv Failed False | jq '.status.reason = "Evicted"' | jq -s '{items: .}' \
+  > "$work/tenants-only-failed/$beta.json"
 
 h=$work/http
 echo '{"issuer":"https://seatrials.tacplus.dev","jwks_uri":"https://seatrials.tacplus.dev/.well-known/jwks.json"}' \
@@ -195,6 +205,16 @@ run "tenant-pods: and its namespace's last warning event" fail "event BackOff: B
   tenant-pods -- STUB_TENANTS="$work/tenants-bad"
 run "tenant-pods: and its last log lines" fail "log| stratum: no seed member answers" tenant-pods -- STUB_TENANTS="$work/tenants-bad"
 run "tenant-pods: a tenant's namespace with no pod" fail "FAIL tenant-pods: none in $beta" tenant-pods -- STUB_TENANTS="$work/tenants-empty"
+run "tenant-pods: Failed pods already replaced are not counted" pass \
+  "all 3 Ready in $alpha: doppelganger-7d9f-x2, stratum-alpha-0, tenantecho-5c4b-q8" tenant-pods -- STUB_TENANTS="$work/tenants-stale"
+run "tenant-pods: but named, with their reason" pass \
+  "terminated, not counted: $alpha/doppelganger-db58d6f7b-vxnck (Failed, Evicted)" tenant-pods -- STUB_TENANTS="$work/tenants-stale"
+run "tenant-pods: or no reason" pass \
+  "terminated, not counted: $alpha/tenantecho-79d5646fcc-gxjh4 (Failed, no reason)" tenant-pods -- STUB_TENANTS="$work/tenants-stale"
+run "tenant-pods: a namespace whose only pods are Failed has none" fail \
+  "FAIL tenant-pods: none in $beta" tenant-pods -- STUB_TENANTS="$work/tenants-only-failed"
+run "tenant-pods: and names them" fail \
+  "terminated, not counted: $beta/doppelganger-684f859f64-p46bv (Failed, Evicted)" tenant-pods -- STUB_TENANTS="$work/tenants-only-failed"
 run "tenant-pods: a namespace the deploy account may not read" fail \
   "FAIL tenant-pods: $people: the deploy account may not read its pods" tenant-pods -- STUB_TENANTS="$work/tenants-forbidden"
 run "tenant-pods: says the API server's refusal" fail 'cannot list resource "pods"' tenant-pods -- STUB_TENANTS="$work/tenants-forbidden"
