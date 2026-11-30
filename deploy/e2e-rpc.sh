@@ -54,11 +54,14 @@ step() { call "$@" || die "seatrials $* failed: $(why)"; }
 # there it dials a placeholder, and a failed connect gives the same text. So:
 # of each gateway's log, its last health update naming the key (or that none
 # does, and SVC's keys it has), its last lines on the key, its last "gRPC proxy
-# error" for SVC; then the instance's own last lines. Read as the deploy
-# account (pods/log, deploymentproxy#39 in a tenant's namespace); a read it is
-# refused is said, never fatal.
+# error" for SVC, and what its dial lines say failed: no TCP connect (the
+# name or the port) or the TLS or HTTP/2 connect after one, which the gateway
+# logs only as "transport error"; then the instance's own last lines, read by
+# its pods' label (app=<name>, the operator's): the deploy account may read
+# pods and pods/log in a tenant's namespace but not its Deployments (cluster#70).
+# A read it is refused is said, never fatal.
 evidence() {
-  local svc=$1 t=$2 key platform ns name log updates i n
+  local svc=$1 t=$2 key platform ns name log updates ep i n
   key=$svc-$(tid "$t")
   platform=$("$here/deploy/namespaces.sh" platform) || return 0
   ns=tac-$(yq '.deployment' "$op")-$(tid "$t")
@@ -77,10 +80,19 @@ evidence() {
     fi | cut -c1-600 | sed "s/^/  gateway$i: /"
     grep -F "$key" <<<"$log" | grep -vF 'health update' | tail -n3 | cut -c1-600 | sed "s/^/  gateway$i: /"
     grep -F 'gRPC proxy error' <<<"$log" | grep -E "service[\"=:]+$svc([\"[:space:]]|$)" | tail -n1 | cut -c1-600 | sed "s/^/  gateway$i: /"
+    if ep=$(grep -F "$key" <<<"$log" | grep -F 'eager connect failed after TCP probe' | tail -n1 | grep -oE 'endpoint["=:]+[^", ]+'); then
+      echo "  gateway$i: the TCP connect to ${ep#endpoint*[=:]} succeeded and the TLS or HTTP/2 connect after it failed: the instance's certificate or TLS, not the name or the port" | tr -d '"'
+    elif grep -F "$key" <<<"$log" | grep -qF 'no live endpoint found'; then
+      echo "  gateway$i: no TCP connect from the gateway reached $key's endpoints: the name does not resolve there, or nothing answers on its port"
+    fi
   done
   name=$svc-${t}0
-  if log=$(kubectl logs -n "$ns" "deployment/$name" --tail=12 2>&1); then
-    [ -z "$log" ] || cut -c1-600 <<<"$log" | sed "s/^/  $name ($ns): /"
+  if log=$(kubectl logs -n "$ns" -l "app=$name" --tail=12 2>&1); then
+    if [ -z "$log" ] || grep -q '^No resources found' <<<"$log"; then
+      echo "  $name ($ns): no pod labelled app=$name"
+    else
+      cut -c1-600 <<<"$log" | sed "s/^/  $name ($ns): /"
+    fi
   else
     echo "  $name ($ns): its log not read: $(head -n1 <<<"$log" | cut -c1-300)"
   fi
