@@ -754,6 +754,14 @@ the pairs' installation as their `ready` check, so they run as soon as kernel ta
 why until then. The job makes and deletes sub-tenants and deletes kernel's pods, so it runs one at a time with
 `apply` (`resource_group: seatrials`). `kernel/restart-keeps-data` runs last: sign-in is down on `dev` until
 kernel is Ready again, which it waits for. A failure names the call, what it expected, and what came back.
+A call to a tenant's instance that the gateway answers `Unavailable` (`backend unavailable: transport error`,
+#99) also shows, under the failure, the gateway's own lines on that route and the instance's last lines. The
+gateway dials a tenant's instance by the route key `<svc>-<tid>`, under which its health index files an
+instance by its SPIFFE id. It dials a placeholder when nothing is filed there, and a failed connect gives the
+same text. So the evidence is: its last health update naming the key (or that none does, and the service's keys
+it has), its last lines on the key, and its last `gRPC proxy error` for the service. The deploy account reads
+these logs (`pods/log` in the platform namespace, and in each tenant's since tacplus-dev/deploymentproxy#39);
+a refused read is said, and the failure stands.
 
 When an issue an item waits on closes, the item gets its `run`. The login-continuity check around every deploy
 (Jody, 2026-11-01) comes later, and is not needed for the SeaBeam gate: it's in PROPOSALS.md.

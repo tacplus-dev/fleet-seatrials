@@ -9,7 +9,9 @@
 # installed in place of the suite's earlier e2e-T pair, so any number of runs
 # leaves one, and client-steps' ci-T pairs are kept). A failure names the call,
 # what was expected and what came back: the client's error (its gRPC code and
-# message) or the answer's served_by.
+# message) or the answer's served_by. A call the gateway answers Unavailable,
+# on its way to a tenant's instance, also shows the gateway's own lines on that
+# route and the instance's log (evidence, #99).
 #
 #   deploy/e2e-rpc.sh pairs              the e2e-T pairs installed and signed in (the tenant items' ready check)
 #   deploy/e2e-rpc.sh tenants-create     root makes a sub-tenant of the first tenant, lists it, deletes it
@@ -20,7 +22,7 @@
 #   deploy/e2e-rpc.sh kernel-restart     a sub-tenant made before kernel's pods are deleted is listed after
 #
 # Needs seatrials on PATH (ci/lib.sh puts bin/ there), jq, yq and, for
-# kernel-restart, kubectl's context. It prints no private key or token, and
+# kernel-restart and the evidence, kubectl's context. It prints no private key or token, and
 # the client prints none either. E2E_ID names the tenants it makes
 # (CI_PIPELINE_ID, else the time), E2E_RESTART_WAIT bounds kernel's way back (300s).
 set -uo pipefail
@@ -45,6 +47,53 @@ call() { out=$(seatrials "$@" 2>&1); }
 why() { jq -r '.error // empty' <<<"$out" 2>/dev/null | grep . || head -c 300 <<<"$out"; }
 # step ARG...: call, and a failure ends the item, naming the call and the client's error.
 step() { call "$@" || die "seatrials $* failed: $(why)"; }
+# evidence SVC T: why the gateway could not reach tenant T's SVC instance, for a
+# call it answered Unavailable ("backend unavailable: transport error", #99).
+# The gateway dials a tenant's instance by the route key SVC-<tid>, which its
+# health index files an instance under from its SPIFFE id; with no instance
+# there it dials a placeholder, and a failed connect gives the same text. So:
+# of each gateway's log, its last health update naming the key (or that none
+# does, and SVC's keys it has), its last lines on the key, its last "gRPC proxy
+# error" for SVC; then the instance's own last lines. Read as the deploy
+# account (pods/log, deploymentproxy#39 in a tenant's namespace); a read it is
+# refused is said, never fatal.
+evidence() {
+  local svc=$1 t=$2 key platform ns name log updates i n
+  key=$svc-$(tid "$t")
+  platform=$("$here/deploy/namespaces.sh" platform) || return 0
+  ns=tac-$(yq '.deployment' "$op")-$(tid "$t")
+  n=$(yq '.topology.gateway_nodes // 1' "$op")
+  echo "e2e-rpc: the gateway's route to $t's $svc ($key):"
+  for ((i = 0; i < n; i++)); do
+    if ! log=$(kubectl logs -n "$platform" "deployment/gateway$i" --tail=5000 2>&1); then
+      echo "  gateway$i ($platform): its log not read: $(head -n1 <<<"$log" | cut -c1-300)"; continue
+    fi
+    updates=$(grep -F 'health update' <<<"$log" | grep -E "service[\"=:]+$svc([-\"[:space:]]|$)")
+    if grep -qE "service[\"=:]+$key([\"[:space:]]|$)" <<<"$updates"; then
+      grep -E "service[\"=:]+$key([\"[:space:]]|$)" <<<"$updates" | tail -n1
+    else
+      echo "no health update names $key; $svc's keys it has: $(grep -oE "service[\"=:]+$svc[-a-z0-9]*" <<<"$updates" |
+        sed -E 's/^service["=:]+//' | sort -u | paste -sd' ' - | grep . || echo none)"
+    fi | cut -c1-600 | sed "s/^/  gateway$i: /"
+    grep -F "$key" <<<"$log" | grep -vF 'health update' | tail -n3 | cut -c1-600 | sed "s/^/  gateway$i: /"
+    grep -F 'gRPC proxy error' <<<"$log" | grep -E "service[\"=:]+$svc([\"[:space:]]|$)" | tail -n1 | cut -c1-600 | sed "s/^/  gateway$i: /"
+  done
+  name=$svc-${t}0
+  if log=$(kubectl logs -n "$ns" "deployment/$name" --tail=12 2>&1); then
+    [ -z "$log" ] || cut -c1-600 <<<"$log" | sed "s/^/  $name ($ns): /"
+  else
+    echo "  $name ($ns): its log not read: $(head -n1 <<<"$log" | cut -c1-300)"
+  fi
+}
+# routed SVC T ARG...: step, for a call the gateway routes to tenant T's SVC: an
+# Unavailable failure ends the item with the gateway's evidence after it.
+routed() {
+  local svc=$1 t=$2; shift 2
+  call "$@" && return 0
+  echo "e2e-rpc: seatrials $* failed: $(why)" >&2
+  ! grep -q 'code = Unavailable' <<<"$(why)" || evidence "$svc" "$t" >&2
+  exit 1
+}
 # served T: $out's answer is served by tenant T's instance (its name or its tid in served_by).
 served() {
   local by
@@ -105,7 +154,7 @@ routing() {
   pairs
   local t
   for t in "${tenants[@]}"; do
-    step ping --as "e2e-$t" --tenant "$(tid "$t")" "e2e routing $t"
+    routed tenantecho "$t" ping --as "e2e-$t" --tenant "$(tid "$t")" "e2e routing $t"
     served "$t" || die "ping as e2e-$t to $t's tid: served by $(jq -r '.served_by // "nobody"' <<<"$out"), not $t's instance"
     [ "$(jq -r '.caller_namespace // empty' <<<"$out")" = "/tenants/$t" ] ||
       die "ping as e2e-$t: caller_namespace $(jq -r '.caller_namespace // "none"' <<<"$out"), not /tenants/$t"
@@ -122,8 +171,10 @@ cross_tenant() {
     if call ping --as "e2e-$t" --tenant "$(tid "$other")" "e2e cross-tenant $t to $other"; then
       die "ping as e2e-$t addressed to $other: answered, served by $(jq -r '.served_by // "nobody"' <<<"$out"), not refused"
     fi
-    grep -Eq 'code = (PermissionDenied|Unauthenticated)' <<<"$(why)" ||
-      die "ping as e2e-$t addressed to $other: failed, but not refused (PermissionDenied or Unauthenticated): $(why)"
+    grep -Eq 'code = (PermissionDenied|Unauthenticated)' <<<"$(why)" || {
+      echo "e2e-rpc: ping as e2e-$t addressed to $other: failed, but not refused (PermissionDenied or Unauthenticated): $(why)" >&2
+      ! grep -q 'code = Unavailable' <<<"$(why)" || evidence tenantecho "$other" >&2
+      exit 1; }
     say "ping as e2e-$t addressed to $other: refused ($(why | grep -Eo 'code = [A-Za-z]+'))"
   done
 }
@@ -134,7 +185,7 @@ through_gateway() {
   step login --as root
   step tenant list /
   say "kernel.TenantAdmin/ListTenants as root: $(jq '.tenants | length' <<<"$out") top-level tenants"
-  step ping --as "e2e-$t" --tenant "$(tid "$t")" "e2e through the gateway"
+  routed tenantecho "$t" ping --as "e2e-$t" --tenant "$(tid "$t")" "e2e through the gateway"
   served "$t" || die "tenantecho.TenantEcho/Ping as e2e-$t: served by $(jq -r '.served_by // "nobody"' <<<"$out"), not $t's"
   say "tenantecho.TenantEcho/Ping as e2e-$t: served by $(jq -r .served_by <<<"$out")"
   step trackrecord --as "e2e-$t" --tenant "$(tid "$t")"
@@ -145,7 +196,7 @@ s2s() {
   pairs
   local t
   for t in "${tenants[@]}"; do
-    step pingpigeon --as "e2e-$t" --tenant "$(tid "$t")" "e2e s2s $t"
+    routed tenantecho "$t" pingpigeon --as "e2e-$t" --tenant "$(tid "$t")" "e2e s2s $t"
     served "$t" || die "pingpigeon as e2e-$t: served by $(jq -r '.served_by // "nobody"' <<<"$out"), not $t's instance"
     [ "$(jq -r '.result // empty' <<<"$out")" = pong ] ||
       die "pingpigeon as e2e-$t: the pigeon answered $(jq -c '.result // null' <<<"$out"), not \"pong\""
