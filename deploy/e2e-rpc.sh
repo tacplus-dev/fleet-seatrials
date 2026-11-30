@@ -49,19 +49,21 @@ why() { jq -r '.error // empty' <<<"$out" 2>/dev/null | grep . || head -c 300 <<
 step() { call "$@" || die "seatrials $* failed: $(why)"; }
 # evidence SVC T: why the gateway could not reach tenant T's SVC instance, for a
 # call it answered Unavailable ("backend unavailable: transport error", #99).
-# The gateway dials a tenant's instance by the route key SVC-<tid>, which its
-# health index files an instance under from its SPIFFE id; with no instance
-# there it dials a placeholder, and a failed connect gives the same text. So:
-# of each gateway's log, its last health update naming the key (or that none
+# The gateway's health index files a tenant's instance under the route key
+# SVC-<tid>, from its SPIFFE id; a call keyed otherwise finds no instance and
+# dials a placeholder (gateway 0.2 keys it by the caller's tenant's name, its
+# token's namespace, #99), and a failed connect gives the same text. So: of
+# each gateway's log, its last health update naming the key (or that none
 # does, and SVC's keys it has), its last lines on the key, its last "gRPC proxy
-# error" for SVC, and what its dial lines say failed: no TCP connect (the
+# error" for SVC, its last placeholder dial under any other SVC- key, and what
+# its dial lines say failed: no TCP connect (the
 # name or the port) or the TLS or HTTP/2 connect after one, which the gateway
 # logs only as "transport error"; then the instance's own last lines, read by
 # its pods' label (app=<name>, the operator's): the deploy account may read
 # pods and pods/log in a tenant's namespace but not its Deployments (cluster#70).
 # A read it is refused is said, never fatal.
 evidence() {
-  local svc=$1 t=$2 key platform ns name log updates ep i n
+  local svc=$1 t=$2 key platform ns name log updates others k ep i n
   key=$svc-$(tid "$t")
   platform=$("$here/deploy/namespaces.sh" platform) || return 0
   ns=tac-$(yq '.deployment' "$op")-$(tid "$t")
@@ -80,6 +82,13 @@ evidence() {
     fi | cut -c1-600 | sed "s/^/  gateway$i: /"
     grep -F "$key" <<<"$log" | grep -vF 'health update' | tail -n3 | cut -c1-600 | sed "s/^/  gateway$i: /"
     grep -F 'gRPC proxy error' <<<"$log" | grep -E "service[\"=:]+$svc([\"[:space:]]|$)" | tail -n1 | cut -c1-600 | sed "s/^/  gateway$i: /"
+    others=$(grep -F 'no healthy endpoints' <<<"$log" | grep -oE "service[\"=:]+$svc-[-a-z0-9]+" |
+      sed -E 's/^service["=:]+//' | grep -vxF "$key" | sort -u)
+    for k in $others; do
+      grep -F 'no healthy endpoints' <<<"$log" | grep -E "service[\"=:]+$k([\"[:space:]]|$)" | tail -n1 | cut -c1-600 | sed "s/^/  gateway$i: /"
+    done
+    [ -z "$others" ] ||
+      echo "  gateway$i: it dialled $svc's placeholder as $(paste -sd' ' <<<"$others"), not $key: the call's route key is not the instance's tid"
     if ep=$(grep -F "$key" <<<"$log" | grep -F 'eager connect failed after TCP probe' | tail -n1 | grep -oE 'endpoint["=:]+[^", ]+'); then
       echo "  gateway$i: the TCP connect to ${ep#endpoint*[=:]} succeeded and the TLS or HTTP/2 connect after it failed: the instance's certificate or TLS, not the name or the port" | tr -d '"'
     elif grep -F "$key" <<<"$log" | grep -qF 'no live endpoint found'; then

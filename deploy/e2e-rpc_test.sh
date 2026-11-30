@@ -261,6 +261,12 @@ cat > "$work/unreachable.log" <<'EOF'
 {"level":"WARN","message":"eager connect failed after TCP probe","service":"tenantecho-741kqltx","endpoint":"tenantecho-alpha0.tac-seatrials-741kqltx.svc.cluster.local:8443","error":"invalid peer certificate"}
 {"level":"ERROR","message":"gRPC proxy error","error":"transport error","service":"tenantecho","path":"/tenantecho.TenantEcho/Ping"}
 EOF
+cat > "$work/byname.log" <<'EOF'
+{"level":"INFO","message":"health update","service":"tenantecho-741kqltx","instances":1,"endpoints":"[\"tenantecho-alpha0.tac-seatrials-741kqltx.svc.cluster.local:8443\"]"}
+{"level":"WARN","message":"no healthy endpoints, creating placeholder channel","service":"tenantecho-alpha"}
+{"level":"WARN","message":"no healthy endpoints, creating placeholder channel","service":"tenantecho-beta"}
+{"level":"ERROR","message":"gRPC proxy error","error":"transport error","service":"tenantecho","path":"/tenantecho.TenantEcho/Ping"}
+EOF
 cat > "$work/closed.log" <<'EOF'
 2026-11-29T23:50:01Z  INFO gateway::health: health update service=tenantecho-741kqltx instances=1 endpoints=["tenantecho-alpha0.tac-seatrials-741kqltx.svc.cluster.local:8443"]
 2026-11-29T23:51:00Z  WARN gateway::resolver: dial_ready_any: no live endpoint found service=tenantecho-741kqltx endpoints=1
@@ -299,6 +305,13 @@ fresh; cp "$work/closed.log" "$work/logs/tac-seatrials/gateway0"
 fails "routing: an Unavailable ping whose endpoint no TCP connect reaches says so" routing \
   "gateway0: no TCP connect from the gateway reached tenantecho-741kqltx's endpoints: the name does not resolve there, or nothing answers on its port" \
   -- STUB_UNAVAILABLE=1
+fresh; cp "$work/byname.log" "$work/logs/tac-seatrials/gateway0"
+fails "routing: a call the gateway keyed by another key than the instance's says which it dialled" routing \
+  'gateway0: {"level":"INFO","message":"health update","service":"tenantecho-741kqltx"' \
+  'gateway0: {"level":"WARN","message":"no healthy endpoints, creating placeholder channel","service":"tenantecho-alpha"}' \
+  "gateway0: it dialled tenantecho's placeholder as tenantecho-alpha tenantecho-beta, not tenantecho-741kqltx: the call's route key is not the instance's tid" \
+  -- STUB_UNAVAILABLE=1
+! grep -q 'no TCP connect\|the TCP connect' "$work/out" && ok "a placeholder dial is not read as a failed connect" || fail "the reading: $(cat "$work/out")"
 fresh; mv "$work/logs/tac-seatrials-741kqltx/tenantecho-alpha0" "$work/alpha0.log"
 fails "an instance with no pod labelled app=<name> is said" routing \
   "tenantecho-alpha0 (tac-seatrials-741kqltx): no pod labelled app=tenantecho-alpha0" -- STUB_UNAVAILABLE=1
