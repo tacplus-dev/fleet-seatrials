@@ -61,13 +61,16 @@ pods_why() { # NAMESPACE PODS-JSON
       [ -n "$log" ] || log=$(kubectl logs -n "$namespace" "$name" --all-containers --tail=12 2>/dev/null || true)
       [ -z "$log" ] || cut -c1-600 <<<"$log" | sed 's/^/         log| /'
     fi
-  done < <(jq -r '.items[] | select(.status.phase != "Succeeded")
+  done < <(jq -r '.items[] | select(.status.phase | IN("Succeeded", "Failed") | not)
     | select([.status.conditions[]? | select(.type == "Ready" and .status == "True")] | length == 0)
     | "\(.metadata.name) \([((.status.initContainerStatuses // []) + (.status.containerStatuses // []))[] | .restartCount // 0] | add // 0)"' <<<"$1")
 }
 
 # check_pods CHECK NAMESPACE [EMPTY_WHY]: every pod of NAMESPACE that has not finished is Ready, and there is one,
-# unless EMPTY_WHY says why the namespace runs nothing.
+# unless EMPTY_WHY says why the namespace runs nothing. Finished is Succeeded or Failed: a Failed pod never runs
+# again, its controller has replaced it, and the cluster keeps it until pod GC (seatrials deploys U and V,
+# 2026-11-29, #96: the crash-loop of tacplus-dev/operator#61 left them). Each is named, not counted; its
+# replacement is, as any pod.
 check_pods() {
   local check=$1 ns=$2 empty_why=${3:-} json err not_ready total
   if ! json=$(kubectl get pods -n "$ns" -o json 2>/dev/null); then
@@ -78,8 +81,10 @@ check_pods() {
     else bad "$check: $ns: its pods cannot be read:"; fi
     head -n3 <<<"$err" | cut -c1-400 | sed 's/^/       /'; return
   fi
-  total=$(jq '[.items[] | select(.status.phase != "Succeeded")] | length' <<<"$json")
-  not_ready=$(jq -r '.items[] | select(.status.phase != "Succeeded")
+  jq -r --arg check "$check" '.items[] | select(.status.phase == "Failed")
+    | "     \($check): terminated, not counted: \(.metadata.namespace)/\(.metadata.name) (Failed, \(.status.reason // "no reason"))"' <<<"$json"
+  total=$(jq '[.items[] | select(.status.phase | IN("Succeeded", "Failed") | not)] | length' <<<"$json")
+  not_ready=$(jq -r '.items[] | select(.status.phase | IN("Succeeded", "Failed") | not)
     | select([.status.conditions[]? | select(.type == "Ready" and .status == "True")] | length == 0)
     | "\(.metadata.namespace)/\(.metadata.name) (\(.status.phase))"' <<<"$json")
   if [ "$total" -eq 0 ]; then
@@ -90,7 +95,7 @@ check_pods() {
     bad "$check: not Ready in $ns:"; sed 's/^/       /' <<<"$not_ready"
     pods_why "$ns" "$json"; return
   fi
-  good "$check: all $total Ready in $ns: $(jq -r '[.items[] | select(.status.phase != "Succeeded") | .metadata.name] | sort | join(", ")' <<<"$json")"
+  good "$check: all $total Ready in $ns: $(jq -r '[.items[] | select(.status.phase | IN("Succeeded", "Failed") | not) | .metadata.name] | sort | join(", ")' <<<"$json")"
 }
 
 # Each tenant namespace of operator.yaml, people's and restore's (deploy/namespaces.sh): each tenant's Stratum,
