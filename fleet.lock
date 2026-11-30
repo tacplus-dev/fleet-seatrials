@@ -128,11 +128,11 @@ services:
       inputs_digest: e6bfc417d69b6358db8932d8e7d4f8cbda3de214bfbea0f707043714e3b99606
     - name: redo
       id: 108
-      version: 0.2.3
+      version: 0.2.4
       repo: https://github.com/tacplus-dev/redo.git
-      commit: d05c2470309fecdba27a4759ead0ae62dd3088dd
+      commit: 08be20e39ba1993fe27c0da7596ccf1f97d5618a
       contract: https://github.com/tacplus-dev/redo.git
-      contract_commit: d05c2470309fecdba27a4759ead0ae62dd3088dd
+      contract_commit: 08be20e39ba1993fe27c0da7596ccf1f97d5618a
       depends:
         - kernel
       inputs_digest: 728662e5970074ad12a3ef962a0f8d30facc9c5322ef33e1c14197e7f3f23d6d
