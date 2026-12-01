@@ -29,6 +29,7 @@ Google, Microsoft and Apple sign-in; Google (seabeam.net) routes to alpha, Micro
 - The functional suite's RPC items get their runs: tenants, rpcs, records, members, streams, redo, kernel restart, trace (#88). Hub, on its recommendation with Jody's standing agreement (tp-act-on-recommendations), 2026-11-29.
 - The functional suite's RPC items get their runs: the 15 items that waited on #14 (closed) with no `run`, through `client/` or gateway JSON calls; each `waits_on` names only what is still open (#88; hub, 2026-11-29).
 - Kernel's GCE identity allow-list rendered from cloud's looper VM service accounts, its audience, kernel's egress to Google's certs, and the VMs' route to MintServiceToken through the gateway's existing public entry (#89; kernel#80; roadmap decisions/offcluster-tokens-2026-11-28.md).
+- Release cycle: the components' heads built together on a schedule, failures filed on their owner ([#112](https://github.com/tacplus-dev/fleet-seatrials/issues/112)). Jody, 2026-12-01 (roadmap decisions/release-cycle-2026-12-01.md).
 
 ## Later
 - Move the fleet to tacplus 2.6 and relock; eventbus, stratum, oauth and redo built by the fleet from their release tags for the first deploy (#1). Jody, 2026-11-22 (tacplus-dev/roadmap `decisions/ci-on-gitlab-2026-10-27.md`, 2026-11-22 addendum).
