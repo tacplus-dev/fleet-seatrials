@@ -8,7 +8,7 @@
 # tacplus is built as ci/tools.sh builds bin/tacplus, stamped TACPLUS_VERSION.
 # It builds for both platforms whatever it runs on: a launcher per platform, and
 # Rust's targets with a C compiler for each (ring and bzip2-sys compile C).
-ARG BUILD_IMAGE=ghcr.io/tacplus-dev/tacplus/build:2.6.16@sha256:a8343d291153d0faa20e83e22a765704dc7caa03d1569919e9d44a163ad88239
+ARG BUILD_IMAGE=ghcr.io/tacplus-dev/tacplus/build:2.6.17@sha256:a198ca1cb062385706eeb6abf066e1be843aecd02c9ef6f6edcdad60eb0d9c7f
 FROM ${BUILD_IMAGE} AS tacplus
 ARG TACPLUS_VERSION
 ARG TACPLUS_COMMIT
