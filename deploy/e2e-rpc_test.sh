@@ -88,16 +88,26 @@ EOF
 # kubectl: kernel's StatefulSet and its pods. Deleting them takes the kernel
 # down until a wait; STUB_KERNEL_LOSES=1 makes it come back with no
 # sub-tenants; STUB_KERNEL_STAYS_DOWN=1 never brings it back. The log of a
-# Deployment NAME, or of the pods labelled app=NAME, is $STUB_LOGS/NAMESPACE/NAME;
-# STUB_LOGS_REFUSED=1 refuses every log. As the deploy account in a tenant's
-# namespace (cluster#70: pods, pods/log, events), a Deployment is refused.
+# Deployment NAME, of the pods labelled app=NAME or of the pod NAME is
+# $STUB_LOGS/NAMESPACE/NAME; STUB_LOGS_REFUSED=1 refuses every log. A
+# namespace's pigeon pods (coop.tacplus.dev/run) are $STUB_LOGS/NAMESPACE/.pigeons.json,
+# none without it; STUB_PODS_REFUSED=1 refuses the list. As the deploy account in
+# a tenant's namespace (cluster#70: pods, pods/log, events), a Deployment is refused.
 cat > "$work/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 echo "kubectl $*" >> "$STUB_CALLS"
+if [ "$1 $2" = "get pods" ]; then
+  [ "$3" = -n ] && [ "$5 $6 $7 $8" = "-l coop.tacplus.dev/run -o json" ] || { echo "unexpected kubectl $*" >&2; exit 1; }
+  [ -z "${STUB_PODS_REFUSED:-}" ] || { echo "Error from server (Forbidden): pods is forbidden in $4" >&2; exit 1; }
+  cat "$STUB_LOGS/$4/.pigeons.json" 2>/dev/null || echo '{"items":[]}'; exit 0
+fi
 if [ "$1" = logs ]; then
   [ "$2" = -n ] && [[ "${@: -1}" == --tail=* ]] || { echo "unexpected kubectl $*" >&2; exit 1; }
   [ -z "${STUB_LOGS_REFUSED:-}" ] || { echo "Error from server (Forbidden): pods/log is forbidden in $3" >&2; exit 1; }
-  if [ "$4" = -l ] && [[ "$5" == app=* ]]; then
+  if [ "$5" = --tail=12 ] && [[ "$4" == pigeon-* ]]; then
+    f=$STUB_LOGS/$3/$4
+    [ -f "$f" ] || { echo "Error from server (NotFound): pods \"$4\" not found" >&2; exit 1; }
+  elif [ "$4" = -l ] && [[ "$5" == app=* ]]; then
     f=$STUB_LOGS/$3/${5#app=}
     [ -f "$f" ] || { echo "No resources found in $3 namespace." >&2; exit 0; }
   elif [[ "$4" == deployment/* ]] && [[ "$3" != tac-seatrials-* ]]; then
@@ -320,6 +330,47 @@ cp "$work/unreachable.log" "$work/logs/tac-seatrials/gateway0"
 fails "s2s: an Unavailable pingpigeon shows the gateway's route to the tenant's tenantecho" s2s \
   "seatrials pingpigeon --as e2e-alpha --tenant 741kqltx e2e s2s alpha failed: rpc error: code = Unavailable" \
   "the gateway's route to alpha's tenantecho (tenantecho-741kqltx):" -- STUB_UNAVAILABLE=1
+# The hop behind tenantecho (deploy AF: the gateway reached the instance, the
+# PingPigeon died 30 s later): the instance's pigeon lines, coop0's, and the
+# tenant's pigeon pods, the newest one's log.
+cp "$work/logs/tac-seatrials-741kqltx/tenantecho-alpha0" "$work/alpha0.log"
+cat >> "$work/logs/tac-seatrials-741kqltx/tenantecho-alpha0" <<'EOF'
+{"level":"info","msg":"Resolved service endpoint via health entries","service":"eventbus","endpoint":"eventbus0.tac-seatrials.svc.cluster.local:8443"}
+{"level":"warn","msg":"coop.stream subscription error","error":"rpc error: code = Unavailable"}
+{"level":"info","msg":"request served"}
+EOF
+cat > "$work/logs/tac-seatrials/coop0" <<'EOF'
+{"level":"info","msg":"coop serving on :8443"}
+{"level":"info","msg":"run ended","run":"01kbx","tenant":"/tenants/alpha","reason":"DISCARD_REASON_DONE"}
+{"level":"info","msg":"run ended","run":"01kby","tenant":"/tenants/beta","reason":"DISCARD_REASON_DONE"}
+EOF
+cat > "$work/logs/tac-seatrials-741kqltx/.pigeons.json" <<'EOF'
+{"items":[
+ {"metadata":{"name":"pigeon-01kbw-abcde","creationTimestamp":"2026-12-02T19:40:00Z"},"status":{"phase":"Succeeded"}},
+ {"metadata":{"name":"pigeon-01kbx-fghij","creationTimestamp":"2026-12-02T19:50:00Z"},
+  "status":{"phase":"Pending","containerStatuses":[{"state":{"waiting":{"reason":"ImagePullBackOff","message":"Back-off pulling image"}}}]}}]}
+EOF
+echo '{"level":"error","msg":"bootstrap: kernel unreachable"}' > "$work/logs/tac-seatrials-741kqltx/pigeon-01kbx-fghij"
+fails "s2s: an Unavailable pingpigeon shows the hop behind tenantecho: its pigeon lines, coop's, the tenant's pigeon pods" s2s \
+  "e2e-rpc: behind alpha's tenantecho, the hop its PingPigeon waits on (coop, the pigeon, eventbus):" \
+  'tenantecho-alpha0 (tac-seatrials-741kqltx): {"level":"warn","msg":"coop.stream subscription error","error":"rpc error: code = Unavailable"}' \
+  'tenantecho-alpha0 (tac-seatrials-741kqltx): {"level":"info","msg":"Resolved service endpoint via health entries","service":"eventbus"' \
+  'coop0 (tac-seatrials): {"level":"info","msg":"run ended","run":"01kbx","tenant":"/tenants/alpha"' \
+  "pigeon pod pigeon-01kbw-abcde (tac-seatrials-741kqltx): Succeeded, made 2026-12-02T19:40:00Z" \
+  "pigeon pod pigeon-01kbx-fghij (tac-seatrials-741kqltx): Pending ImagePullBackOff: Back-off pulling image, made 2026-12-02T19:50:00Z" \
+  'pigeon-01kbx-fghij (tac-seatrials-741kqltx): {"level":"error","msg":"bootstrap: kernel unreachable"}' \
+  -- STUB_UNAVAILABLE=1
+[ "$(grep -c 'request served' "$work/out")" = 1 ] && ok "the instance's pigeon lines leave its other lines to its last lines" ||
+  fail "unrelated instance lines: $(cat "$work/out")"
+! grep -q '/tenants/beta' "$work/out" && ok "another tenant's runs are left out" || fail "beta's runs: $(cat "$work/out")"
+rm "$work/logs/tac-seatrials-741kqltx/.pigeons.json"
+fails "s2s: no pigeon pod in the tenant's namespace is said" s2s \
+  "no pigeon pod (coop.tacplus.dev/run) in tac-seatrials-741kqltx: the coop started none, or its Jobs are gone" -- STUB_UNAVAILABLE=1
+fails "s2s: a pod list the deploy account may not read is said, and the failure stands" s2s \
+  "pigeon pods (tac-seatrials-741kqltx): not listed: Error from server (Forbidden)" -- STUB_UNAVAILABLE=1 STUB_PODS_REFUSED=1
+fails "routing: an Unavailable ping reads no pigeon" routing "code = Unavailable" -- STUB_UNAVAILABLE=1
+! grep -q 'coop.tacplus.dev/run\|app=coop0' "$work/calls" && ok "no pigeon evidence for a ping" || fail "pigeon reads: $(cat "$work/calls")"
+mv "$work/alpha0.log" "$work/logs/tac-seatrials-741kqltx/tenantecho-alpha0"; rm "$work/logs/tac-seatrials/coop0"
 fresh
 fails "cross-tenant: an Unavailable ping to another tenant shows the gateway's route to that tenant's instance" cross-tenant \
   "ping as e2e-alpha addressed to beta: failed, but not refused (PermissionDenied or Unauthenticated): rpc error: code = Unavailable" \

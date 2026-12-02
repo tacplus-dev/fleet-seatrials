@@ -106,13 +106,59 @@ evidence() {
     echo "  $name ($ns): its log not read: $(head -n1 <<<"$log" | cut -c1-300)"
   fi
 }
+# pigeons T: the hop behind tenant T's tenantecho, for a PingPigeon the gateway
+# answered Unavailable once it had reached the instance (deploy AF, #99: dialled,
+# then "transport error" 30 s later, Ping on the same pod served). PingPigeon
+# asks the coop for a pigeon, which the coop runs as a Job in T's namespace, and
+# waits on eventbus for its result, writing nothing meanwhile. So: the
+# instance's lines on coop, the pigeon or eventbus; coop0's last lines naming T;
+# and T's pigeon pods (the coop's label coop.tacplus.dev/run), each with its
+# phase, and the newest one's last lines. A read it is refused is said, never fatal.
+pigeons() {
+  local t=$1 platform ns name log pods newest
+  platform=$("$here/deploy/namespaces.sh" platform) || return 0
+  ns=tac-$(yq '.deployment' "$op")-$(tid "$t")
+  name=tenantecho-${t}0
+  echo "e2e-rpc: behind $t's tenantecho, the hop its PingPigeon waits on (coop, the pigeon, eventbus):"
+  if log=$(kubectl logs -n "$ns" -l "app=$name" --tail=5000 2>&1); then
+    grep -iE 'pigeon|coop|eventbus|subscri' <<<"$log" | tail -n6 | cut -c1-600 | sed "s/^/  $name ($ns): /" | grep . ||
+      echo "  $name ($ns): no line names coop, a pigeon or eventbus"
+  else
+    echo "  $name ($ns): its log not read: $(head -n1 <<<"$log" | cut -c1-300)"
+  fi
+  if log=$(kubectl logs -n "$platform" -l app=coop0 --tail=5000 2>&1); then
+    grep -E "/tenants/$t([\"/[:space:]]|$)|$(tid "$t")" <<<"$log" | tail -n6 | cut -c1-600 | sed "s/^/  coop0 ($platform): /" | grep . ||
+      echo "  coop0 ($platform): no line names $t"
+  else
+    echo "  coop0 ($platform): its log not read: $(head -n1 <<<"$log" | cut -c1-300)"
+  fi
+  if ! pods=$(kubectl get pods -n "$ns" -l coop.tacplus.dev/run -o json 2>&1); then
+    echo "  pigeon pods ($ns): not listed: $(head -n1 <<<"$pods" | cut -c1-300)"; return 0
+  fi
+  pods=$(jq -r '.items | sort_by(.metadata.creationTimestamp) | .[-3:][] | [.metadata.name, .status.phase,
+    ([.status.containerStatuses[]?.state.waiting // .status.containerStatuses[]?.state.terminated // empty
+      | " \(.reason // "")" + (if .message then ": \(.message)" else "" end)] | first // ""),
+    .metadata.creationTimestamp] | "\(.[0]) \(.[1])\(.[2]), made \(.[3])"' <<<"$pods" 2>/dev/null)
+  [ -n "$pods" ] || { echo "  no pigeon pod (coop.tacplus.dev/run) in $ns: the coop started none, or its Jobs are gone"; return 0; }
+  cut -c1-600 <<<"$pods" | sed "s/^\([^ ]*\) /  pigeon pod \1 ($ns): /"
+  newest=$(tail -n1 <<<"$pods" | cut -d' ' -f1)
+  if log=$(kubectl logs -n "$ns" "$newest" --tail=12 2>&1); then
+    cut -c1-600 <<<"$log" | sed "s/^/  $newest ($ns): /"
+  else
+    echo "  $newest ($ns): its log not read: $(head -n1 <<<"$log" | cut -c1-300)"
+  fi
+}
 # routed SVC T ARG...: step, for a call the gateway routes to tenant T's SVC: an
-# Unavailable failure ends the item with the gateway's evidence after it.
+# Unavailable failure ends the item with the gateway's evidence after it, and
+# for a PingPigeon the pigeon's hop behind the instance.
 routed() {
   local svc=$1 t=$2; shift 2
   call "$@" && return 0
   echo "e2e-rpc: seatrials $* failed: $(why)" >&2
-  ! grep -q 'code = Unavailable' <<<"$(why)" || evidence "$svc" "$t" >&2
+  if grep -q 'code = Unavailable' <<<"$(why)"; then
+    evidence "$svc" "$t" >&2
+    [ "$1" != pingpigeon ] || pigeons "$t" >&2
+  fi
   exit 1
 }
 # served T: $out's answer is served by tenant T's instance (its name or its tid in served_by).
