@@ -47,8 +47,8 @@ runs tacplus-dev/looper#49's floor itself (#36; tacplus-dev/roadmap
 - **gitleaks** on the whole history and on the tree (the job fetches the history: `FLEET_FETCH_HISTORY=1`);
 - **Trivy** on the CI image the jobs run in, every `image:` of `ci/*.gitlab-ci.yml`, for the runner's platform, and
   on the images this repository deploys itself (#41): every container of `test-idp/*.yaml`, today the test IdP's
-  Keycloak and haproxy, for the architecture its pod's `nodeSelector` picks (arm64), so a vulnerable pin fails the pipeline before
-  `test-idp` applies it; and the operator chart's init container, `images/pins.yaml`'s `operator_init_image`, for
+  Keycloak and haproxy, for the architecture its pod's `nodeSelector` picks (arm64), reported so a vulnerable pin
+  is seen before `test-idp` applies it (test tooling, never failing: #116); and the operator chart's init container, `images/pins.yaml`'s `operator_init_image`, for
   the fleet's `platforms` (#76).
 
 The tools are pinned in [`ci/tools.sh`](../ci/tools.sh), each by module version and module hash, and all built
@@ -59,19 +59,22 @@ had that vulnerability. opa, gitleaks, osv-scanner and Trivy are built
 from source, each in a module of its own that raises a dependency with a fixed vulnerability its release doesn't
 take yet (klauspost/compress, andybalholm/brotli, ulikunitz/xz; #40), each pinned by version and module hash too. **It fails only on what ships** (#72;
 tacplus-dev/looper#225, tacplus-dev/roadmap `decisions/security-gates-ship-only-2026-11-23.md`): each finding has a
-`scope`, set by the scan that found it. `shipped` is OSV-Scanner on the tree, gitleaks, and Trivy on the images
-this repository deploys (an image that is a CI image too is shipped); `tooling` is govulncheck on `bin/` and Trivy on
-the CI images, listed in the report and in the summary's "CI tooling (reported, never failing)" section, never
-failing. It fails on any shipped secret, and on any shipped HIGH or CRITICAL finding with a fixed version, unless an
+`scope`, set by the scan that found it. `shipped` is OSV-Scanner on the tree, gitleaks, and Trivy on the image
+this repository ships into the fleet, the operator's init image (an image that is tooling too is shipped); `tooling`
+is govulncheck on `bin/`, Trivy on the CI images, and Trivy on the test IdP's images (#116: the test IdP is test
+tooling, not part of what tacplus-dev releases; `decisions/release-cycle-2026-12-01.md` rule 7), listed in the
+report and in the summary's "Tooling (reported, never failing)" section, never failing; the nightly scan files an
+issue for each. It fails on any shipped secret, and on any shipped HIGH or CRITICAL finding with a fixed version, unless an
 unexpired entry of [`security-exceptions.yaml`](../security-exceptions.yaml) accepts it, by its id or an alias (an
 entry accepts a tooling finding too). It also fails on a tool that cannot run, on a tooling target too, except Trivy
-on a CI image: a scan of it that errors out (the CI image is large, and Trivy has 20 minutes for an image) is
-reported in the summary, the report's `reported` and the verdict, and the job still passes (#79); an image this
-repository deploys that cannot be scanned still fails. It also fails on an entry that has expired or has any field other than `id`, `reason`,
+on a tooling image (a CI image, the test IdP's): a scan of it that errors out (the CI image is large, and Trivy has
+20 minutes for an image) is reported in the summary, the report's `reported` and the verdict, and the job still
+passes (#79); a shipped image that cannot be scanned still fails. It also fails on an entry that has expired or has any field other than `id`, `reason`,
 `decided_by` and `expires` (YYYY-MM-DD), the form looper-scan reads. Its tests are
 [`ci/security_test.sh`](../ci/security_test.sh), run by `checks`: a planted secret fails, an expired exception
-fails, a clean tree passes, a finding in a deployed image or a lock file fails, one in a pinned binary or the CI image
-is reported and passes, and a Trivy error on the CI image passes, naming it, where on a deployed image it fails.
+fails, a clean tree passes, a finding in the operator's init image or a lock file fails, one in a pinned binary, the
+CI image or the test IdP's images is reported and passes, and a Trivy error on the CI image or the test IdP's passes,
+naming it, where on the operator's init image it fails.
 
 It runs on every pipeline here, a scheduled one included. Pushes and pull requests happen on GitHub, so the
 same job runs there too, on every push to main, every pull request and nightly

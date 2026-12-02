@@ -42,6 +42,14 @@
 #
 #   libssl3/libcrypto3 3.5.9-r0 in haproxy:3.4.7-alpine (fixed in 3.5.10-r0)     CVE-2026-107494
 #
+# And one more in the test IdP's haproxy, found 2026-12-02 and accepted until 2026-12-15 by the hub for Jody (his
+# standing rule of 2026-11-20, #116): busybox 1.37.0-r31, fixed in Alpine's 1.37.0-r32, which no haproxy image has yet
+# (3.4.9-alpine, the latest, still has r31). When a 3.4.x-alpine has it (and openssl 3.5.10-r0), move the pin to it
+# by tag and digest and remove this entry. Since #116 the test IdP's images are test tooling, reported and never
+# failing (ci/security.sh), as the CI image's: their entries here mark their findings accepted on the report.
+#
+#   busybox, busybox-binsh, ssl_client 1.37.0-r31 in haproxy:3.4.7-alpine (fixed in 1.37.0-r32)   CVE-2026-140044
+#
 # And one Trivy config check, rule-wide (Jody, the hub's triage rules, #57): DS-0026, no HEALTHCHECK in a
 # Dockerfile. Reviewed every six months, not fixed: Kubernetes ignores Docker's HEALTHCHECK. The other Trivy config
 # findings below HIGH on #57 (DS-0013, KSV-0011, KSV-0020, KSV-0021, KSV-0125) stay on the nightly report, with no
@@ -74,6 +82,10 @@ exceptions:
   - id: CVE-2026-107494
     reason: "libssl3 and libcrypto3 3.5.9-r0 (OpenSSL, Alpine 3.24) in the test IdP's haproxy:3.4.7-alpine (test-idp/keycloak.yaml, #27): one replica in the namespace test-idp, with test data only, and not deployed yet (STATE.md). A denial of service from a QUIC peer through OpenSSL's unbounded RETIRE_CONNECTION_ID queue: this haproxy binds :8443 over TLS (h2, http/1.1) and :8404 only, with no QUIC bind, so the path cannot be reached. Alpine fixed it in openssl 3.5.10-r0; no haproxy image has it yet (3.4.9-alpine, the latest, has 3.5.9-r1): the fix is the first haproxy 3.4.x-alpine on it, then move the pin to it by tag and digest and remove this entry."
     decided_by: "the hub for Jody Scott (his standing rule of 2026-11-20), tacplus-dev/fleet-seatrials#113, 2026-12-02"
+    expires: 2026-12-15
+  - id: CVE-2026-140044
+    reason: "busybox, busybox-binsh and ssl_client 1.37.0-r31 (Alpine 3.24) in the test IdP's haproxy:3.4.7-alpine (test-idp/keycloak.yaml, #27): one replica in the namespace test-idp, with test data only, and not deployed yet (STATE.md). The advisory is busybox-extras-openrc starting BusyBox httpd with no document root or reduced-privilege user: this container runs only haproxy, as uid 99, on a read-only root with no capabilities, and has no OpenRC, no busybox-extras and no httpd; it binds only :8443 (TLS) and :8404 (health), so the path does not exist in it. Alpine fixed it in busybox 1.37.0-r32; no haproxy image has it yet (3.4.9-alpine, the latest, has 1.37.0-r31): the fix is the first haproxy 3.4.x-alpine on it, then move the pin to it by tag and digest and remove this entry."
+    decided_by: "the hub for Jody Scott (his standing rule of 2026-11-20), tacplus-dev/fleet-seatrials#116, 2026-12-02"
     expires: 2026-12-15
   - id: DS-0026
     reason: "Trivy's no-HEALTHCHECK check, for every Dockerfile in this repository (today images/tacplus-build.Dockerfile, the image the service builds run in on Cloud Build, #57): Kubernetes ignores Docker's HEALTHCHECK, and what this repository runs on a cluster is checked by its liveness and readiness probes (the operator's for the fleet, test-idp/keycloak.yaml's for the test IdP); a build step's image needs none. Every FROM is pinned by digest (images/build_test.sh). Non-blocking (LOW): no gate is bypassed."

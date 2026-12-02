@@ -10,25 +10,28 @@
 #   govulncheck   -mode=binary, every pinned tool binary the pipeline runs (bin/, ci/tools.sh)
 #   gitleaks      the history and the tree at HEAD, with .gitleaks.toml and .gitleaksignore
 #   Trivy         the CI image the jobs run in (every `image:` of ci/*.gitlab-ci.yml), for this platform,
-#                 and the images this repository deploys itself (#41: every container of test-idp/*.yaml),
-#                 for the architecture its nodeSelector picks; the operator chart's init container
-#                 (images/pins.yaml operator_init_image, #76), for each of images/pins.yaml's platforms
+#                 the test IdP's images (#41: every container of test-idp/*.yaml), for the architecture
+#                 its nodeSelector picks, and the operator chart's init container (images/pins.yaml
+#                 operator_init_image, #76), for each of images/pins.yaml's platforms
 #
 # The policy, looper-scan's (tacplus-dev/looper#225, #72): a land fails only on what ships. Each
 # finding has a scope, set by the scan that found it:
 #
-#   shipped   OSV-Scanner on the tree, gitleaks, and Trivy on the images this repository deploys
-#             (test-idp/*.yaml, the operator's init image); an image both deployed and a CI image is shipped
-#   tooling   govulncheck on bin/, and Trivy on the CI images: reported, never failing
+#   shipped   OSV-Scanner on the tree, gitleaks, and Trivy on the image this repository ships into the
+#             fleet (the operator's init image); an image both shipped and tooling is shipped
+#   tooling   govulncheck on bin/, Trivy on the CI images, and Trivy on the test IdP's images (#116: test
+#             tooling, not what tacplus-dev releases; tacplus-dev/roadmap
+#             decisions/security-gates-ship-only-2026-11-23.md, release-cycle-2026-12-01.md rule 7):
+#             reported, and filed by the nightly scan, never failing
 #
 # Any shipped secret fails, and so does a shipped HIGH or CRITICAL finding with a
 # fixed version, unless an unexpired entry of security-exceptions.yaml accepts it
 # (by its id or an alias; an entry accepts a tooling finding too). An entry has
 # exactly id, reason, decided_by and expires (YYYY-MM-DD); one that has expired,
 # or says less or more, fails, and so does a tool that cannot run, on a tooling
-# target too, except Trivy on a CI image: a scan of it that errors out (#79) is
-# reported, never failing, while an image this repository deploys that cannot be
-# scanned still fails. The JSON report, every finding with its scope and whether
+# target too, except Trivy on a tooling image (a CI image, the test IdP's): a scan
+# of it that errors out (#79) is reported, never failing, while a shipped image
+# that cannot be scanned still fails. The JSON report, every finding with its scope and whether
 # it fails or is accepted, is $SECURITY_OUT/report.json (the job's artifact; raw/ has each tool's own).
 #
 #   ci/security.sh [REPO]   # needs git, jq, yq and the pinned scanners (ci/tools.sh builds them into bin/)
@@ -48,9 +51,9 @@ today=${started%%T*}
 commit=$(git -C "$repo" rev-parse HEAD) || exit 1
 problems=()
 problem() { problems+=("$1"); echo "security: $1" >&2; }
-# A problem in CI tooling: reported (the summary, the report and the verdict name it), never failing.
+# A problem in tooling: reported (the summary, the report and the verdict name it), never failing.
 reported=()
-report() { reported+=("$1"); echo "security: $1 (CI tooling: reported, never failing)" >&2; }
+report() { reported+=("$1"); echo "security: $1 (tooling: reported, never failing)" >&2; }
 need() { command -v "$1" >/dev/null || { problem "$1: not installed (ci/tools.sh)"; return 1; }; }
 for t in git jq yq; do command -v "$t" >/dev/null || { echo "security: $t is not installed" >&2; exit 1; }; done
 
@@ -147,17 +150,27 @@ else
 fi
 ((${#images[@]})) || problem "no CI image to check in ci/*.gitlab-ci.yml"
 case $(uname -m) in aarch64|arm64) platform=linux/arm64 ;; *) platform=linux/amd64 ;; esac
-platforms=() scopes=()
-for i in "${images[@]+"${images[@]}"}"; do platforms+=("$platform") scopes+=(tooling); done
-# shipped IMAGE PLATFORM: an image this repository deploys; a CI image it already lists becomes shipped.
+# Each image's scope, and what it is, for a scan's error: "the CI image", "the test IdP's image"
+# (tooling) or "the deployed image" (shipped).
+platforms=() scopes=() kinds=()
+for i in "${images[@]+"${images[@]}"}"; do platforms+=("$platform") scopes+=(tooling) kinds+=("the CI image"); done
+# shipped IMAGE PLATFORM: an image this repository ships; one it already lists as tooling becomes shipped.
 shipped() {
   local k
   for k in "${!images[@]}"; do
-    [ "${images[k]} ${platforms[k]}" != "$1 $2" ] || { scopes[k]=shipped; return; }
+    [ "${images[k]} ${platforms[k]}" != "$1 $2" ] || { scopes[k]=shipped kinds[k]="the deployed image"; return; }
   done
-  images+=("$1") platforms+=("$2") scopes+=(shipped)
+  images+=("$1") platforms+=("$2") scopes+=(shipped) kinds+=("the deployed image")
 }
-# The deployed ones: every container of test-idp/*.yaml (the test IdP's Keycloak), for the
+# testidp IMAGE PLATFORM: an image of the test IdP, test tooling (#116); one already listed keeps its scope.
+testidp() {
+  local k
+  for k in "${!images[@]}"; do
+    [ "${images[k]} ${platforms[k]}" != "$1 $2" ] || return 0
+  done
+  images+=("$1") platforms+=("$2") scopes+=(tooling) kinds+=("the test IdP's image")
+}
+# The test IdP's: every container of test-idp/*.yaml (its Keycloak and haproxy), for the
 # architecture its pod's nodeSelector picks, else this platform's.
 deployed=("$tree"/test-idp/*.yaml)
 if [ -e "${deployed[0]}" ]; then
@@ -165,7 +178,7 @@ if [ -e "${deployed[0]}" ]; then
             | (.containers + (.initContainers // []))[] | .image + " " + $a' "${deployed[@]}" > "$work/deployed" 2>"$work/deployed.err"; then
     while read -r i a; do
       [ -n "$i" ] || continue
-      shipped "$i" "linux/${a:-${platform#linux/}}"
+      testidp "$i" "linux/${a:-${platform#linux/}}"
     done < <(LC_ALL=C sort -u "$work/deployed")
   else
     problem "test-idp/*.yaml: its images could not be read: $(grep -m1 . "$work/deployed.err")"
@@ -187,8 +200,8 @@ if need trivy; then
     trivy image -q --scanners vuln --timeout 20m --platform "${platforms[n - 1]}" --format json -o "$out/raw/trivy-$n.json" "$i" \
       2>"$out/raw/trivy-$n.log" || rc=$?
     if [ "$rc" != 0 ]; then
-      if [ "${scopes[n - 1]}" = tooling ]; then report "trivy: the CI image $i could not be scanned: exited $rc: $(tail -1 "$out/raw/trivy-$n.log")"
-      else problem "trivy: the deployed image $i could not be scanned: exited $rc: $(tail -1 "$out/raw/trivy-$n.log")"; fi
+      if [ "${scopes[n - 1]}" = tooling ]; then report "trivy: ${kinds[n - 1]} $i could not be scanned: exited $rc: $(tail -1 "$out/raw/trivy-$n.log")"
+      else problem "trivy: ${kinds[n - 1]} $i could not be scanned: exited $rc: $(tail -1 "$out/raw/trivy-$n.log")"; fi
       continue
     fi
     norm "trivy-$n" "${scopes[n - 1]}" '
@@ -252,13 +265,13 @@ jq -n --arg commit "$commit" --arg started "$started" --arg verdict "$verdict" -
    tools: {"osv-scanner": $osv, govulncheck: $govulncheck, gitleaks: $gitleaks, trivy: $trivy},
    images: $images, platform: $platform, binaries: $binaries, findings: $findings[0]}' > "$out/report.json"
 
-# The summary: what fails, the CI tooling's (#72), what is accepted, and why.
+# The summary: what fails, the tooling's (#72, #116), what is accepted, and why.
 jq -r '[.findings[] | select(.scope == "tooling" and .excepted == null)] as $tooling
-  | "\(.findings | length) finding(s): \([.findings[] | select(.blocking)] | length) failing the policy, \($tooling | length) CI tooling (reported, never failing), \([.findings[] | select(.excepted)] | length) accepted by security-exceptions.yaml; checked \(.binaries | length) binaries and \(.images | join(", ")) (\(.platform))",
+  | "\(.findings | length) finding(s): \([.findings[] | select(.blocking)] | length) failing the policy, \($tooling | length) tooling (reported, never failing), \([.findings[] | select(.excepted)] | length) accepted by security-exceptions.yaml; checked \(.binaries | length) binaries and \(.images | join(", ")) (\(.platform))",
        (.problems[] | "problem: \(.)"),
-       (.reported[] | "reported, never failing (CI tooling): \(.)"),
+       (.reported[] | "reported, never failing (tooling): \(.)"),
        (.findings[] | select(.blocking) | "FAIL \(.severity) \(.tool) \(.id): \(.where)\(if .title != "" then ": " + .title else "" end)"),
-       (if $tooling != [] then "CI tooling (reported, never failing):" else empty end),
+       (if $tooling != [] then "Tooling (reported, never failing):" else empty end),
        ($tooling[] | "tooling \(.severity) \(.tool) \(.id): \(.where)\(if .title != "" then ": " + .title else "" end)"),
        (.findings[] | select(.excepted) | "accepted \(.excepted): \(.tool) \(.id) \(.where)")' "$out/report.json"
 if [ "$verdict" = pass ]; then echo "security verdict: pass ($commit)"; exit 0; fi

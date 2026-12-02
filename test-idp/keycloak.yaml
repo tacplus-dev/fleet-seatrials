@@ -198,9 +198,11 @@ spec:
         - name: haproxy
           # 3.4.7, the latest LTS line (3.4), the multi-arch index (arm64 among
           # its images); the security job scans it for arm64. Its OpenSSL's
-          # CVE-2026-124709 (#111) and CVE-2026-107494 (#113) are accepted until
-          # 2026-12-15: move it to the first 3.4.x-alpine on openssl 3.5.10-r0
-          # or later.
+          # CVE-2026-124709 (#111) and CVE-2026-107494 (#113), and its busybox's
+          # CVE-2026-140044 (#116), are accepted until 2026-12-15: move it to the
+          # first 3.4.x-alpine on openssl 3.5.10-r0 and busybox 1.37.0-r32 or
+          # later. The security job reports the test IdP's images as tooling,
+          # never failing (#116).
           image: haproxy:3.4.7-alpine@sha256:b9fe316f718d5015c5cfebd8ca019591f3e44656f61d93cb8b59a1028961e530
           ports:
             - { name: https, containerPort: 8443 }
