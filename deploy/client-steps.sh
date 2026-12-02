@@ -15,7 +15,11 @@
 #
 # The ping's route field is ci-T's own tenant's tid, the tid claim kernel
 # stamps on its token (kernel#32): the client sets it (#95), and a token with
-# none fails the job here, saying so, before the ping is refused for it.
+# none fails the job here, saying so, before the ping is refused for it. The
+# answer's served_by names the instance by its tenant's name or, as its SPIFFE
+# id does since the fleet gateway (#73), by its tid
+# (spiffe://tacplus.dev/tenants/<tid>/services/tenantecho): either is T's, and
+# any other tenant's is not (#124).
 #
 # so any number of runs leaves each tenant made once and one ci-T pair, and
 # keeps every other pair a tenant holds. The root credential must be the one
@@ -62,6 +66,6 @@ for tenant in $(yq '.tenants[]' "$op"); do
   say "$ns: signed in as $name, tid $tid"
   step ping --as "$name" "client-steps $tenant"
   served=$(jq -r '.served_by // empty' <<<"$out")
-  [[ "$served" =~ (^|[^a-z0-9-])tenants/$tenant($|[^a-z0-9-]) ]] || die "$ns: ping served by ${served:-nobody}, not $tenant's"
+  [[ "$served" =~ (^|[^a-z0-9-])tenants/($tenant|$tid)($|[^a-z0-9-]) ]] || die "$ns: ping served by ${served:-nobody}, not $tenant's"
   say "$ns: ping served by $served"
 done

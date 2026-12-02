@@ -27,7 +27,8 @@ mkdir -p "$work/bin"
 # $STUB_KERNEL: a tenant is a directory, its pairs the files in it. A
 # credential is $SEATRIALS_HOME/NAME.cred.json; a token NAME.token. STUB_FAIL
 # names a command that fails ("tenant cred"); STUB_CROSS=1 serves every ping
-# from alpha; STUB_NO_TID=1 mints tenant tokens with no tid claim (a kernel
+# from alpha; STUB_SPIFFE=1 names the instance by its SPIFFE id, its tenant's
+# tid in it, as the fleet gateway's tenantecho does (#124); STUB_NO_TID=1 mints tenant tokens with no tid claim (a kernel
 # before kernel#32). login prints a tenant token's tid, as the client does.
 cat > "$work/bin/seatrials" <<'EOF'
 #!/usr/bin/env bash
@@ -63,7 +64,12 @@ case "$1 ${2:-}" in
   "ping --as")
     [ -f "$home/$3.token" ] || err "not logged in as $3"
     t=$(jq -r .tenant "$home/$3.cred.json"); [ -z "${STUB_CROSS:-}" ] || t=/tenants/alpha
-    printf '{"message":"%s","served_by":"tenantecho%s"}\n' "$4" "$t" ;;
+    if [ -n "${STUB_SPIFFE:-}" ]; then
+      case $t in /tenants/alpha) t=/tenants/741kqltx ;; /tenants/beta) t=/tenants/ewqybj38 ;; esac
+      printf '{"message":"%s","served_by":"spiffe://tacplus.dev%s/services/tenantecho"}\n' "$4" "$t"
+    else
+      printf '{"message":"%s","served_by":"tenantecho%s"}\n' "$4" "$t"
+    fi ;;
   *) err "unexpected seatrials $*" ;;
 esac
 EOF
@@ -153,6 +159,17 @@ fi
 if run STUB_CROSS=1; then fail "beta's ping served by alpha: passed"; else
   grep -q "/tenants/beta: ping served by tenantecho/tenants/alpha, not beta's" "$work/out" &&
     ok "a ping another tenant serves fails, saying so" || fail "cross: $(cat "$work/out")"
+fi
+if run STUB_SPIFFE=1; then
+  grep -q '^client-steps: /tenants/alpha: ping served by spiffe://tacplus.dev/tenants/741kqltx/services/tenantecho$' "$work/out" &&
+    grep -q '^client-steps: /tenants/beta: ping served by spiffe://tacplus.dev/tenants/ewqybj38/services/tenantecho$' "$work/out" &&
+    ok "a ping served by an instance its SPIFFE id names by the tenant's tid passes" || fail "spiffe: $(cat "$work/out")"
+else
+  fail "a ping served by an instance its SPIFFE id names by the tenant's tid: $(cat "$work/out")"
+fi
+if run STUB_SPIFFE=1 STUB_CROSS=1; then fail "beta's ping served by alpha's tid: passed"; else
+  grep -q "/tenants/beta: ping served by spiffe://tacplus.dev/tenants/741kqltx/services/tenantecho, not beta's" "$work/out" &&
+    ok "a ping another tenant's instance serves, named by its tid, fails, saying so" || fail "spiffe cross: $(cat "$work/out")"
 fi
 if run STUB_NO_TID=1; then fail "a tenant token with no tid: passed"; else
   grep -q "/tenants/alpha: the token of ci-alpha carries no tid claim" "$work/out" && ! grep -q '^seatrials ping' "$work/calls" &&
