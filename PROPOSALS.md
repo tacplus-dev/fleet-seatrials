@@ -73,6 +73,19 @@ the looper then marks it `promoted` or `declined` here with the date.
   but the fleet runs arm64; gateway's Rust build needs more than 4 GB; whether `--check` can run without Docker
   as a land gate; which launcher commit to use (lock v0.1.0 0e139ca, the build image's c575e14); whether
   gateway 0.3 lands first on 2.6 through `images/build.sh`.
+  Since 2026-12-02 (#73's third run): the compiler move is to **2.8, not 2.7**. The 2.7 line (v2.7.0–v2.7.3) has no
+  `images: source` (tacplus#950; v2.6.16 had it by backport, v2.8.0 has it again), so `tacplus fleet build` at
+  v2.7.2 refuses this fleet (`eventbus:0.1.4 is not published`). At v2.8.0 (7b5a97d, `build:2.8.0@sha256:2b40f0b3…`,
+  arm64 and amd64) it locks: stratum 0.2.7, llmproxy 0.2.7, coop 0.2.3, redo 0.2.5, launcher 0.1.0 (0e139ca). But
+  the operator at ae399c0 does not compile on it (`kernelconfigstate.go:96: undefined:
+  grpcconfig_pb.BootstrapConfigEnv`): from 2.7 the chassis reads `/etc/tacplus/bootstrap.yaml`, not
+  `BOOTSTRAP_CONFIG` (tacplus#262), and the operator's pods still set the env. That is tacplus-dev/operator#17 (its
+  last env vars; #73's need is commented there). The move touches `fleet.yaml` and `client/tacplus.yaml` (the
+  floor), `images/pins.yaml` (`tacplus_commit`), the two stamps (`ci/tools.sh`,
+  `images/tacplus-build.cloudbuild.yaml`), the build image in `build.lock`, both `ci/*.gitlab-ci.yml`,
+  `images/tacplus-build.Dockerfile` and `.github/workflows/security.yml` (that one needs `looper:workflows` on the
+  issue), plus the relock. `fleet gateway --platform` (tacplus#1052, for the arm64 image from an amd64 host) is on
+  tacplus main only and ships in v2.9.0. If 2.9.0 comes out before operator#17 lands, move straight to 2.9.
 - **The fleet's gateway behind the Gateway on the reserved address `gateway`** (2026-11-06, #39; split out by
   the hub, 2026-11-05, which files the roadmap item once Jody says where TLS ends): the operator renders the
   gateway as a `type: LoadBalancer` Service, a regional passthrough load balancer that the global address
