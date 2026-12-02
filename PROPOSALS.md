@@ -55,29 +55,28 @@ the looper then marks it `promoted` or `declined` here with the date.
   floor is tacplus 2.6. Its merged-webapp image (`tacplus fleet gateway`, tacplus 2.7) is #73's next merge request.
   eventbus 0.2 is still open.
 - **Dev rolls to each green main release by digest: the roll itself** (2026-11-26, #82; tacplus-dev/looper#252,
-  tacplus-dev/roadmap `decisions/agentic-dev-flow-2026-11-25.md` step 8, item 12, D4). Built so far:
+  tacplus-dev/roadmap `decisions/agentic-dev-flow-2026-11-25.md` step 8, item 12, D4). Built:
   - The `releases` job (`ci/releases.sh plan`) reads and checks every record, forward only by ancestry, and checks
     each release against tacplus's own release (D4).
   - `apply` refuses an older set and records the deployed one in the ConfigMap `seatrials-releases`.
+  - Since 2026-12-02: `plan` writes `releases.yaml`; `ci/releases.sh lock` relocks the fleet at the releases
+    (`tacplus fleet build`, tacplus-dev/tacplus#981), checks the lock (`ci/fleet_lock_test.sh`, a pinned service at
+    its record) and builds every Go service at its locked commit (`ci/closure_test.sh`), and hands the relock on as
+    `releases.patch`, which every job that builds or renders applies (`ci_releases`). `images/build.sh` copies a
+    pinned service's release image by digest into the fleet's registry, after checking it is arm64, and builds none.
+    The release registry is `us-central1-docker.pkg.dev/tacplus-ci/releases` (tacplus-dev/cloud#120).
 
-  Left, once tacplus-dev/tacplus#981 (lock at a commit and image) and tacplus-dev/cloud#115 (the release registry's
-  read) are done:
-  - `releases` writes the lock from the records' commits and images, and every later job renders from that
-    artifact, so a record that moves mid-pipeline cannot split `diff` from `apply`.
-  - It copies each release image by digest into `seatrials/schematic/<service>` and writes
-    `deploy/bootstrap/images.yaml` (`image_digests`), and it checks that the image is arm64.
-  - `images/build.sh` builds no image for a rolled service.
-  - `ci/fleet_lock_test.sh` moves from "at its tag" to "at its record".
-  - `ci/closure_test.sh` runs at the rolled commits against tacplus's release.
-
-  tacplus-dev/looper#262 adds the record's `tacplus` line, this project's read of the packages, and a trigger
-  after each main release. Also open:
+  Left, outside this repository's code: the fleet's compiler is v2.6.16, which has no `releases.yaml`, so `lock`
+  rolls nothing until the fleet moves to tacplus 2.8 (#73's move); and the deploy account's read of the release
+  registry (tacplus-dev/cloud#115), without which `images` cannot copy a release. Neither run has met a real record
+  yet: the first roll is the proof. tacplus-dev/looper#262 (closed) added the record's `tacplus` line, this
+  project's read of the packages, and a trigger after each main release. Also open:
   - **Rollback.** Forward-only leaves "a revert on main and the next release" as the only rollback; a Jody-only
     override (a protected variable naming `<service>@<commit>`) would add a manual one.
   - **Staleness.** An alarm when the deployed set is older than two nightly releases, since a held fleet only
     fails red.
   - **Compiler.** The fleet's own compiler (`images/pins.yaml`) could follow tacplus's main release instead of
-    v2.6.14.
+    v2.6.16.
 - **Build the fleet's gateway with `tacplus fleet gateway`** (2026-11-24, #73; tacplus-dev/tacplus#195): pin gateway
   `"0.3"` (v0.3.0, released 2026-11-23; it serves `/-/apps/<service>/` and `/-/apps.json`), move to tacplus 2.7 (the
   pins, the CI image, `build.lock`), add `fleet.yaml`'s `launcher:` and re-lock, then build the gateway image from the

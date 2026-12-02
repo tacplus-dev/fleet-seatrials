@@ -64,6 +64,13 @@
 # services. Its fingerprint is over the compiler's and the operator's commits,
 # build/proto's content and the platforms; it lands at
 # <registry>/schematic/operator, and deploy/apply.sh runs it by digest.
+#
+# A service fleet.lock pins at a main release (`pinned: true`, #82: the releases
+# job relocks the fleet at each green main release, ci/releases.sh) is never
+# built here: its image is the release's, by digest. `all`, `changed` and its
+# name copy it, once, from the release registry into <registry>/schematic/<service>
+# (tagged main-<12 hex>), the same digest, after checking that it has every
+# platform in images/pins.yaml; `digests` names it by that digest.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 registry=${REGISTRY:-us-central1-docker.pkg.dev/tacplus-dev/seatrials}
@@ -101,6 +108,8 @@ lock_field() { # service field -> value, from fleet.lock's flat per-service bloc
   ' "$here/fleet.lock"
 }
 services() { awk '/^    - name: / { printf "%s ", $3 }' "$here/fleet.lock"; }
+# pinned SERVICE: 0 when fleet.lock pins it at a main release, its image the release's.
+pinned() { [ "$(lock_field "$1" pinned)" = true ]; }
 
 # fingerprint SERVICE -> sha256 (12 hex) over the compiler MAJOR.MINOR, the
 # service's own commit, its inputs_digest and the platforms, one per line.
@@ -236,6 +245,12 @@ digests() {
   local s fp digest missing=0
   echo "image_digests:"
   for s in $(services); do
+    if pinned "$s"; then
+      digest=$(lock_field "$s" image); digest=${digest##*@}
+      gcloud artifacts docker images describe "$registry/schematic/$s@$digest" --format 'value(image_summary.digest)' >/dev/null 2>&1 ||
+        { echo "no $s image $digest, its main release, in $registry/schematic/$s (images/build.sh changed copies it)" >&2; missing=1; continue; }
+      echo "  $s: $digest"; continue
+    fi
     fp=$(fingerprint "$s")
     digest=$(gcloud artifacts docker images describe "$registry/schematic/$s:fp-$fp" --format 'value(image_summary.digest)' 2>&1) &&
       [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] ||
@@ -243,6 +258,43 @@ digests() {
     echo "  $s: $digest"
   done
   [ "$missing" = 0 ] || exit 1
+}
+
+# release_arches NAME DIGEST: the linux architectures of the image NAME@DIGEST, one a line, read from its
+# registry with the account's token (an index's platforms, or a single image's config).
+release_arches() {
+  local host=${1%%/*} path=${1#*/} m config
+  ( umask 077; printf 'Authorization: Bearer %s\n' "$(gcloud auth print-access-token)" > "$auth" ) || return 1
+  m=$(curl -fsSL -H @"$auth" -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+    "https://$host/v2/$path/manifests/$2") || return 1
+  if jq -e '.manifests' <<<"$m" >/dev/null; then
+    jq -r '.manifests[] | select(.platform.os == "linux") | .platform.architecture' <<<"$m"
+  else
+    config=$(jq -er '.config.digest' <<<"$m") || return 1
+    curl -fsSL -H @"$auth" "https://$host/v2/$path/blobs/$config" | jq -r '.architecture'
+  fi
+}
+
+# copy_release SERVICE: its main release image (fleet.lock's image, by digest) into <registry>/schematic/<service>,
+# the same digest, unless it is there already; refuses an image missing one of the fleet's platforms.
+copy_release() {
+  local s=$1 image name digest arches p
+  image=$(lock_field "$s" image)
+  digest=${image##*@} name=${image%%@*}; name=${name%:*}
+  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "$s: fleet.lock pins it at $image, not by digest" >&2; exit 1; }
+  if gcloud artifacts docker images describe "$registry/schematic/$s@$digest" --format 'value(image_summary.digest)' >/dev/null 2>&1; then
+    echo "== $s unchanged ($(lock_field "$s" version), main release)"; return 0
+  fi
+  arches=$(release_arches "$name" "$digest") ||
+    { echo "$s: cannot read the main release image $name@$digest (the deploy account reads the release registry: tacplus-dev/cloud#115)" >&2; exit 1; }
+  for p in $platforms; do
+    grep -qx "$p" <<<"$arches" ||
+      { echo "$s: the main release image $name@$digest has no $p image (it has: $(xargs <<<"$arches")): the fleet runs $platforms" >&2; exit 1; }
+  done
+  echo "== $s ($(lock_field "$s" version), main release): copied by digest from $name"
+  gcloud container images add-tag "$name@$digest" "$registry/schematic/$s:$(lock_field "$s" version)" --quiet >/dev/null &&
+    gcloud artifacts docker images describe "$registry/schematic/$s@$digest" --format 'value(image_summary.digest)' >/dev/null ||
+    { echo "$s: cannot copy $name@$digest into $registry/schematic/$s" >&2; exit 1; }
 }
 
 # failed_log NAME ID: the last 80 lines of a failed build's log, each under the
@@ -282,12 +334,13 @@ build_image=$registry/ci/tacplus-build
 build_fp=$(build_fingerprint)
 submitted=$(mktemp)
 languages=$(mktemp) # the language of every service build submitted, one per line
-trap 'rm -f "$submitted" "$languages"' EXIT
+auth=$(mktemp)      # the registry's Authorization header, for release_arches
+trap 'rm -f "$submitted" "$languages" "$auth"' EXIT
 
 case "${1:-}" in
   build-image) build_build_image ;;
   tacplus) echo "images/build.sh: there is no tacplus image since tacplus 2.4 (#65): images/build.sh build-image builds the build image, with the fleet's tacplus" >&2; exit 2 ;;
-  all) ensure_build_image; for s in $(services); do build_service "$s"; done; build_operator ;;
+  all) ensure_build_image; for s in $(services); do if pinned "$s"; then copy_release "$s"; else build_service "$s"; fi; done; build_operator ;;
   operator) ensure_build_image; build_operator ;;
   operator-ref) operator_ref ;;
   # The build image by digest: what the heads run records as the tacplus it built with (#112).
@@ -296,6 +349,12 @@ case "${1:-}" in
   fingerprint)
     if built "$build_image" "$build_fp"; then echo "tacplus-build $build_fp built"; else echo "tacplus-build $build_fp NEEDS BUILD"; fi
     for s in $(services); do
+      if pinned "$s"; then
+        digest=$(lock_field "$s" image); digest=${digest##*@}
+        if gcloud artifacts docker images describe "$registry/schematic/$s@$digest" >/dev/null 2>&1; then
+          echo "$s $(lock_field "$s" version) copied"; else echo "$s $(lock_field "$s" version) NEEDS COPY"; fi
+        continue
+      fi
       fp=$(fingerprint "$s")
       if built "$registry/schematic/$s" "$fp"; then echo "$s $fp built"; else echo "$s $fp NEEDS BUILD"; fi
     done
@@ -305,6 +364,7 @@ case "${1:-}" in
     ensure_build_image
     unchanged=()
     for s in $(services); do
+      if pinned "$s"; then copy_release "$s"; continue; fi
       fp=$(fingerprint "$s")
       if built "$registry/schematic/$s" "$fp"; then echo "== $s unchanged ($fp)"; unchanged+=("$s"); else build_service "$s"; fi
     done
@@ -322,6 +382,6 @@ case "${1:-}" in
       done
     fi ;;
   "") echo "usage: images/build.sh build-image | all | changed | fingerprint | operator | operator-ref | build-image-ref | digests | <service>..." >&2; exit 2 ;;
-  *) ensure_build_image; for s in "$@"; do build_service "$s"; done ;;
+  *) ensure_build_image; for s in "$@"; do if pinned "$s"; then copy_release "$s"; else build_service "$s"; fi; done ;;
 esac
 wait_builds

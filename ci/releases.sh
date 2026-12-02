@@ -23,7 +23,9 @@
 #
 #   ci/releases.sh set        # the set this checkout applies: fleet.lock's services
 #   ci/releases.sh deployed   # the deployed set; nothing before the first apply
-#   ci/releases.sh plan       # every service's main release record read and checked (the releases job)
+#   ci/releases.sh plan       # every service's main release record read and checked, releases.yaml written (the releases job)
+#   ci/releases.sh lock       # the fleet relocked at those releases, as a patch, RELEASES_PATCH (the releases job)
+#   ci/releases.sh use PATCH  # that relock applied to this checkout (every job that builds or renders)
 #   ci/releases.sh guard      # refuses unless `set` is no older than `deployed`, every service (apply)
 #   ci/releases.sh record     # `set` as the deployed set (apply, once applied)
 #   ci/releases.sh heads      # the heads run's (#112, ci/heads.sh): `tacplus <commit>`, tacplus's main
@@ -45,27 +47,48 @@
 # release; and (D4, consumers checked against tacplus's release before deploy,
 # not in tacplus's merge path) on a record built with another tacplus than
 # tacplus's own main release, whose record is read for its commit alone: it
-# has no image. A service with no main release yet stays on its
-# tag. Until `tacplus fleet build` can lock a service at a release's commit
-# and image (tacplus-dev/tacplus#981), the plan rolls nothing: the lock's
-# contracts are its tags', and a main image beside them would run main's code
-# against them.
+# has no image. A service with no main release yet stays on its tag, unless a
+# main release of it is deployed: that would be a step back, and it holds.
+#
+# `plan` names the releases to roll to in releases.yaml, beside fleet.yaml, as
+# `tacplus fleet build` reads it (tacplus-dev/tacplus#981, from tacplus 2.8).
+# `lock` then runs `tacplus fleet build`: each release is locked at its commit,
+# its contracts, depends and build/proto read there, its image the record's by
+# digest (`pinned: true`); swapping only the image would run main's code
+# against its tag's contracts. Every other service stays at the commit
+# fleet.lock holds. It checks the new lock (ci/fleet_lock_test.sh: each pinned
+# service at its record) and builds every Go service at its locked commit
+# against the fleet's compiler (ci/closure_test.sh, D4), and writes what the
+# relock changed as one patch, RELEASES_PATCH: every later job applies that
+# patch (`use`), never reads a record, so a record that moves while the
+# pipeline runs cannot split diff from apply. A compiler that cannot lock a
+# main release (images/pins.yaml's tacplus_commit without tacplus#981) rolls
+# nothing and says so: dev stays on its tags. A relock that fails holds the
+# fleet.
 #
 # The records are read with the job's own token (CI_JOB_TOKEN; tacplus-dev/build
 # admits this project, tacplus-dev/looper#262), in a header file, never on a
 # command line. Ancestry is read from the services' public repositories.
 #
 #   RELEASE_RECORDS   the generic packages of tacplus-dev/build (default: tacplus-dev/build, by its path)
-#   RELEASE_REGISTRY  where the release images are (default us-docker.pkg.dev/jody1-328023/tacplus)
+#   RELEASE_REGISTRY  where the release images are (default us-central1-docker.pkg.dev/tacplus-ci/releases,
+#                     tacplus-dev/cloud#115 and #120)
+#   RELEASES_PATCH    where `lock` writes the relock (default releases.patch, beside fleet.yaml)
+#   TACPLUS_REPO      tacplus's repository, where `lock` reads whether the fleet's compiler has tacplus#981
+#   TACPLUS_RELEASES_YAML_SINCE  that commit (default 824392a3, tacplus#981's)
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 records=${RELEASE_RECORDS:-${CI_API_V4_URL:-https://gitlab.com/api/v4}/projects/tacplus-dev%2Fbuild/packages/generic}
-registry=${RELEASE_REGISTRY:-us-docker.pkg.dev/jody1-328023/tacplus}
+registry=${RELEASE_REGISTRY:-us-central1-docker.pkg.dev/tacplus-ci/releases}
+patch_out=${RELEASES_PATCH:-$here/releases.patch}
+tacplus_repo=${TACPLUS_REPO:-https://github.com/tacplus-dev/tacplus.git}
+# The tacplus commit that taught `tacplus fleet build` releases.yaml (tacplus-dev/tacplus#981; v2.8.0 has it).
+releases_yaml_since=${TACPLUS_RELEASES_YAML_SINCE:-824392a3c0ef8acbad57bf02848942f7b448d613}
 configmap=seatrials-releases
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-usage() { echo "usage: ci/releases.sh set | deployed | plan | guard | record | heads" >&2; exit 2; }
+usage() { echo "usage: ci/releases.sh set | deployed | plan | lock | use PATCH | guard | record | heads" >&2; exit 2; }
 
 # lock_services: "<service> <repo> <commit> <version>" a line, fleet.lock's services in order.
 lock_services() {
@@ -179,7 +202,10 @@ plan() {
     r=$(repo_name "$repo")
     rc=0; fetch "$r" "$tmp/record-$s" || rc=$?
     case $rc in
-      1) echo "$s: no main release (release-$r/main/record): stays on v$version"; continue ;;
+      1) oc="" ov=""
+         read -r _ oc ov < <(awk -v s="$s" '$1 == s' <<<"$dep") || true
+         forward "$s" "$repo" "$oc" "$ov" "$commit" "$version" || { held=1; continue; }
+         echo "$s: no main release (release-$r/main/record): stays on v$version"; continue ;;
       2) echo "$s: refused: the record cannot be read" >&2; held=1; continue ;;
     esac
     commit_new=$(check_record "$r" "$tmp/record-$s" 2>"$tmp/why") ||
@@ -221,10 +247,80 @@ plan() {
     echo "dev stays where it is: nothing new deploys until every record above is read, well formed and no older than what is deployed" >&2
     return 1
   fi
-  for s in ${candidates[@]+"${candidates[@]}"}; do
-    echo "$s: main-$(field "$tmp/record-$s" commit | cut -c1-12), $(field "$tmp/record-$s" image): rolls once the lock can follow it (tacplus-dev/tacplus#981); until then dev stays on its tag"
-  done
+  rm -f "$here/releases.yaml"
+  if [ ${#candidates[@]} -gt 0 ]; then
+    { echo "# Written by ci/releases.sh plan from the main release records (#82): regenerate, do not edit."
+      echo "releases:"
+      for s in "${candidates[@]}"; do
+        printf '  - name: %s\n    commit: %s\n    image: %s\n' "$s" "$(field "$tmp/record-$s" commit)" "$(field "$tmp/record-$s" image)"
+      done; } > "$here/releases.yaml"
+    for s in "${candidates[@]}"; do
+      echo "$s: main-$(field "$tmp/record-$s" commit | cut -c1-12), $(field "$tmp/record-$s" image): rolls (releases.yaml)"
+    done
+  fi
   echo "the main releases are checked"
+}
+
+# compiler_locks_releases: 0 when the fleet's compiler (images/pins.yaml's
+# tacplus_commit) has tacplus-dev/tacplus#981, so `tacplus fleet build` reads
+# releases.yaml; 1 when it has not; 2 when it cannot tell.
+compiler_locks_releases() {
+  local c
+  c=$(sed -n 's/^tacplus_commit: *//p' "$here/images/pins.yaml")
+  [[ "$c" =~ ^[0-9a-f]{40}$ ]] || { echo "images/pins.yaml has no tacplus_commit" >&2; return 2; }
+  ancestor "$tacplus_repo" "$releases_yaml_since" "$c"
+}
+
+# lock: the fleet relocked at releases.yaml's releases, checked, and what that
+# changed written to RELEASES_PATCH (empty when nothing rolls).
+lock() {
+  local rc name commit image got
+  : > "$patch_out"
+  if [ ! -s "$here/releases.yaml" ]; then
+    echo "no main release to roll to: dev deploys fleet.lock as it is"; return 0
+  fi
+  rc=0; compiler_locks_releases || rc=$?
+  case $rc in
+    0) ;;
+    1) echo "the fleet's tacplus ($(sed -n 's/^tacplus_commit: *//p' "$here/images/pins.yaml" | cut -c1-12), images/pins.yaml) cannot lock a main release (tacplus-dev/tacplus#981, from tacplus 2.8): nothing rolls, dev stays on its tags"
+       rm -f "$here/releases.yaml"; return 0 ;;
+    *) echo "refused: cannot read whether the fleet's tacplus can lock a main release ($tacplus_repo): dev stays where it is" >&2; return 1 ;;
+  esac
+  git -C "$here" show HEAD:fleet.lock > "$tmp/fleet.lock.committed" ||
+    { echo "refused: no committed fleet.lock to relock from" >&2; return 1; }
+  (cd "$here" && env -u CI_JOB_TOKEN tacplus fleet build) ||
+    { echo "refused: tacplus fleet build cannot lock the main releases: dev stays where it is" >&2; return 1; }
+  rc=0
+  while read -r name commit image; do
+    got=$(yq -r ".services[] | select(.name == \"$name\") | [.pinned, .commit, .image] | join(\" \")" "$here/fleet.lock")
+    [ "$got" = "true $commit $image" ] ||
+      { echo "$name: refused: fleet.lock holds [$got], not its release, pinned at $commit, $image" >&2; rc=1; }
+  done < <(yq -r '.releases[] | [.name, .commit, .image] | join(" ")' "$here/releases.yaml")
+  # Every service releases.yaml does not name stays where main's fleet.lock holds it.
+  while read -r name commit; do
+    yq -e ".releases[] | select(.name == \"$name\")" "$here/releases.yaml" >/dev/null 2>&1 && continue
+    got=$(yq -r ".services[] | select(.name == \"$name\") | .commit" "$here/fleet.lock")
+    [ "$got" = "$commit" ] ||
+      { echo "$name: refused: the relock moved it to ${got:0:12}, not fleet.lock's ${commit:0:12}: relock main first" >&2; rc=1; }
+  done < <(yq -r '.services[] | [.name, .commit] | join(" ")' "$tmp/fleet.lock.committed")
+  [ "$rc" = 0 ] || { echo "dev stays where it is: the relock is not the releases'" >&2; return 1; }
+  "$here/ci/fleet_lock_test.sh" && "$here/ci/closure_test.sh" ||
+    { echo "dev stays where it is: the relocked fleet fails its checks above" >&2; return 1; }
+  git -C "$here" add -A &&
+    git -C "$here" diff --cached --binary > "$tmp/patch" && mv "$tmp/patch" "$patch_out" ||
+    { echo "refused: cannot write the relock" >&2; return 1; }
+  echo "the fleet is relocked at its main releases: $(yq -r '[.releases[].name] | join(", ")' "$here/releases.yaml")"
+}
+
+# use PATCH: the relock `lock` wrote, applied to this checkout; nothing when
+# it is empty. A missing one refuses: every job that builds or renders waits
+# for the releases job's.
+use() {
+  local p=${1:-}
+  [ -n "$p" ] && [ -f "$p" ] || { echo "refused: no relock from the releases job (${p:-none given})" >&2; return 1; }
+  if [ ! -s "$p" ]; then echo "fleet.lock as it is: no main release rolls"; return 0; fi
+  git -C "$here" apply --index "$p" || { echo "refused: the relock does not apply to this checkout" >&2; return 1; }
+  echo "fleet.lock at the main releases: $(yq -r '[.services[] | select(.pinned) | .name + " " + .version] | join(", ")' "$here/fleet.lock")"
 }
 
 guard() {
@@ -281,6 +377,8 @@ case "${1:-}" in
   set) set_of_lock ;;
   deployed) deployed ;;
   plan) heads_run "the main releases are its heads, read by ci/heads.sh, not rolled to" || plan ;;
+  lock) lock ;;
+  use) use "${2:-}" ;;
   guard) heads_run "its set is a trial, not checked against the deployed one" || guard ;;
   record) heads_run "its set is a trial, not recorded: the next deploy of the lock puts dev back" || record ;;
   heads) heads ;;

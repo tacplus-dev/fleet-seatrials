@@ -53,7 +53,7 @@ done
 export TACPLUS_REPO=file://$repos/tacplus.git OPERATOR_REPO=file://$repos/operator.git
 
 kernel_commit=$(printf 'k%.0s' {1..40} | tr k 1)
-kernel_image="us-docker.pkg.dev/jody1-328023/tacplus/kernel:main-${kernel_commit:0:12}@sha256:$(printf '%064d' 7)"
+kernel_image="us-central1-docker.pkg.dev/tacplus-ci/releases/kernel:main-${kernel_commit:0:12}@sha256:$(printf '%064d' 7)"
 opa_commit=$(printf '%040d' 2)
 gateway_commit=$(printf '%040d' 3)
 

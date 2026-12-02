@@ -42,6 +42,12 @@ case "$*" in
     svc=${s#*_SERVICE=}; svc=${svc%%,*}
     [ ! -f "$3/.gcloudignore" ] || echo "gcloudignore $svc $(tr '\n' ' ' < "$3/.gcloudignore")" >> "$STUB_LOG"
     echo "build-$svc" ;;
+  # A main release's image by digest (#82): there once add-tag copied it (STUB_COPIED).
+  "artifacts docker images describe "*@sha256:*)
+    [ -e "${STUB_COPIED:-/nonexistent}" ] || { echo "ERROR: (gcloud.artifacts.docker.images.describe) NOT_FOUND: $5" >&2; exit 1; }
+    echo "${5##*@}" ;;
+  "container images add-tag "*) : > "$STUB_COPIED" ;;
+  "auth print-access-token") echo registry-token-value ;;
   # The digest of an image tag STUB_SERVICE_TAGS lists; NOT_FOUND for any other.
   "artifacts docker images describe "*)
     tag=${5##*:}
@@ -54,6 +60,20 @@ case "$*" in
     [ -z "${STUB_LOG_DENIED:-}" ] || { echo "ERROR: (gcloud.builds.log) 403 storage.objects.get denied" >&2; exit 1; }
     for i in $(seq 1 100); do echo "$3 log line $i"; done ;;
   *) echo "unexpected gcloud $*" >&2; exit 3 ;;
+esac
+STUB
+# curl: the release registry (#82). A manifest is an index of STUB_ARCHES' linux
+# images; it logs the URL and the header file it was handed.
+cat > "$work/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+url= hdr=
+while [ $# -gt 0 ]; do case "$1" in -H) case "$2" in @*) hdr=$(cat "${2#@}") ;; esac; shift ;; -*) ;; *) url=$1 ;; esac; shift; done
+echo "curl $url $hdr" >> "$STUB_LOG"
+case "$url" in
+  */manifests/*) [ -z "${STUB_MANIFEST_FAILS:-}" ] || exit 22
+    printf '{"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[%s]}' \
+      "$(for a in ${STUB_ARCHES:-arm64}; do printf '{"platform":{"os":"linux","architecture":"%s"}},' "$a"; done | sed 's/,$//')" ;;
+  *) exit 22 ;;
 esac
 STUB
 chmod +x "$work/bin/"*
@@ -409,6 +429,57 @@ out=$(STUB_SERVICE_TAGS="${service_fps#* }" platforms_run "platforms: [arm64]" d
   { [[ "$out" == *"no $(awk '/^    - name: / { print $3; exit }' "$here/../fleet.lock") image fp-"* ]] &&
       echo "ok   digests fails, naming the service, when an image is not built" ||
     { echo "FAIL digests with an image unbuilt: [$out]"; failures=$((failures + 1)); }; }
+
+# A service fleet.lock pins at a main release (#82; ci/releases.sh lock) is
+# never built: its release image, checked to have the fleet's platforms, is
+# copied by digest into the fleet's registry once, and digests names it by that
+# digest. The tree's lock with kernel pinned, as tacplus fleet build writes it.
+release=us-central1-docker.pkg.dev/tacplus-ci/releases/kernel:main-0123456789ab@sha256:$(printf '%064d' 5)
+pinned_run() { # ARGS... -> build.sh's output, kernel pinned; the calls in $work/log
+  local tree=$work/tree
+  platforms_run "platforms: [arm64]" fingerprint > /dev/null
+  awk -v img="$release" '{ print } /^    - name: / { cur = $3 } cur == "kernel" && $1 == "commit:" { print "      image: " img; print "      pinned: true" }' \
+    "$here/../fleet.lock" | sed '/^    - name: kernel$/,/^    - name: /s/^      version: .*/      version: main-0123456789ab/' > "$tree/fleet.lock"
+  : > "$work/log"
+  env PATH="$work/bin:$PATH" STUB_LOG="$work/log" STUB_COPIED="$work/copied" "$tree/images/build.sh" "$@" 2>&1
+}
+for cmd in changed all kernel; do
+  rm -f "$work/copied"
+  out=$(pinned_run "$cmd"); status=$?
+  check "$cmd, kernel pinned: it is not built" "$status $(built_services | tr ' ' '\n' | grep -cx kernel)" "0 0"
+  check "$cmd, kernel pinned: its release image is copied by digest, tagged by its version" \
+    "$(grep '^container images add-tag ' "$work/log")" \
+    "container images add-tag ${release%%:main-*}@${release##*@} us-central1-docker.pkg.dev/tacplus-dev/seatrials/schematic/kernel:main-0123456789ab --quiet"
+  [[ "$out" == *"kernel (main-0123456789ab, main release): copied by digest"* ]] && echo "ok   $cmd, kernel pinned: it says so" ||
+    { echo "FAIL $cmd, kernel pinned: [$out]"; failures=$((failures + 1)); }
+done
+check "the release's platforms are read with the account's token, in a header file" \
+  "$(grep -c "^curl https://us-central1-docker.pkg.dev/v2/tacplus-ci/releases/kernel/manifests/sha256:$(printf '%064d' 5) Authorization: Bearer registry-token-value$" "$work/log")" 1
+out=$(pinned_run changed)
+check "changed, the release already copied: nothing copied" "$(grep -c '^container images add-tag ' "$work/log")" 0
+[[ "$out" == *"kernel unchanged (main-0123456789ab, main release)"* ]] && echo "ok   it says the release is there" ||
+  { echo "FAIL the release already copied: [$out]"; failures=$((failures + 1)); }
+rm -f "$work/copied"
+out=$(STUB_ARCHES=amd64 pinned_run changed 2>&1) &&
+  { echo "FAIL a release with no arm64 image is copied: [$out]"; failures=$((failures + 1)); } ||
+  { [[ "$out" == *"kernel: the main release image"*"has no arm64 image (it has: amd64)"* ]] && [ ! -e "$work/copied" ] &&
+      echo "ok   a release with no arm64 image is refused, nothing copied" ||
+    { echo "FAIL a release with no arm64 image: [$out]"; failures=$((failures + 1)); }; }
+out=$(STUB_MANIFEST_FAILS=1 pinned_run changed 2>&1) &&
+  { echo "FAIL a release it cannot read is copied: [$out]"; failures=$((failures + 1)); } ||
+  { [[ "$out" == *"kernel: cannot read the main release image"*"tacplus-dev/cloud#115"* ]] &&
+      echo "ok   a release it cannot read is refused, naming the read it needs" ||
+    { echo "FAIL a release it cannot read: [$out]"; failures=$((failures + 1)); }; }
+rm -f "$work/copied"
+check "fingerprint: a pinned release not yet copied" "$(pinned_run fingerprint | awk '$1 == "kernel"')" "kernel main-0123456789ab NEEDS COPY"
+: > "$work/copied"
+out=$(STUB_SERVICE_TAGS="$service_fps" pinned_run digests)
+check "digests: a pinned service by its release's digest" "$(grep '^  kernel: ' <<<"$out")" "  kernel: sha256:$(printf '%064d' 5)"
+rm -f "$work/copied"
+out=$(STUB_SERVICE_TAGS="$service_fps" pinned_run digests 2>&1) &&
+  { echo "FAIL digests passes with a release not copied: [$out]"; failures=$((failures + 1)); } ||
+  { [[ "$out" == *"no kernel image sha256:$(printf '%064d' 5), its main release"* ]] && echo "ok   digests fails on a release not copied" ||
+    { echo "FAIL digests with a release not copied: [$out]"; failures=$((failures + 1)); }; }
 
 # A registry's transient 5xx or 429 on a push is retried with backoff (#74):
 # one 502 on eventbus's :local manifest PUT failed a whole deploy. The image

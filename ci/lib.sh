@@ -25,6 +25,13 @@ ci_github() {
   unset CI_JOB_TOKEN
 }
 
+# ci_releases: this checkout at the main releases the releases job relocked the
+# fleet at (#82, ci/releases.sh lock): its releases.patch, an artifact, applied
+# to fleet.lock, build/proto and the rest; nothing when it is empty.
+ci_releases() {
+  "$fleet/ci/releases.sh" use "${CI_PROJECT_DIR:?}/releases.patch"
+}
+
 # ci_gcp: gcloud as the deploy service account, through GitLab OIDC and
 # Workload Identity Federation: the job's ID token (id_tokens GCP_ID_TOKEN) is
 # exchanged for a short-lived Google token. No key file exists anywhere.

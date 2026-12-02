@@ -13,6 +13,14 @@
 #             fails); D4, a record naming another tacplus than tacplus's
 #             release holds it too, tacplus's record read for its commit
 #             alone (it has no image); the job token is sent, in a header file
+#             a service with no main release while one of it is deployed holds
+#             it too; the releases to roll to are written to releases.yaml
+#   lock      the fleet relocked at releases.yaml's releases (a stub tacplus),
+#             only when the compiler has tacplus#981; each release pinned at
+#             its commit and image, every other service where it was, the
+#             relocked fleet's checks passed, written as one patch; anything
+#             else holds the fleet
+#   use       that patch applied to a checkout; an empty one changes nothing
 #   guard     the set about to be applied is never behind the deployed one:
 #             a lower tag, a tag after a main release, an older or diverged
 #             main release refused; a newer or the same one passes
@@ -132,7 +140,7 @@ EOF
 chmod +x "$work/bin/curl" "$work/bin/kubectl"
 export PATH=$work/bin:$PATH STUB_LOG=$work/log STUB_RECORDS=$work/records STUB_STATE=$work/state
 export RELEASE_RECORDS=https://gitlab.example/api/v4/projects/1/packages/generic
-export RELEASE_REGISTRY=us-docker.pkg.dev/jody1-328023/tacplus
+export RELEASE_REGISTRY=us-central1-docker.pkg.dev/tacplus-ci/releases
 export CI_JOB_TOKEN=job-token-value
 mkdir -p "$STUB_STATE"
 
@@ -185,7 +193,13 @@ out=$(run plan); rc=$?
 check "plan: a valid main release passes" "$rc" 0
 has "plan: it names the release" "$out" "kernel: main-${c3[kernel]:0:12}"
 has "plan: D4, the record's tacplus is tacplus's release" "$out" "built with tacplus ${tacplus_commit:0:12}, tacplus's main release"
-has "plan: the roll waits on the lock (tacplus#981)" "$out" "tacplus-dev/tacplus#981"
+has "plan: the release rolls" "$out" "kernel: main-${c3[kernel]:0:12}, $RELEASE_REGISTRY/kernel:main-${c3[kernel]:0:12}@$(digest 7): rolls (releases.yaml)"
+check "plan: releases.yaml names the release, as tacplus fleet build reads it" \
+  "$(yq -o=json -I=0 '.releases' "$tree/releases.yaml")" \
+  "[{\"name\":\"kernel\",\"commit\":\"${c3[kernel]}\",\"image\":\"$RELEASE_REGISTRY/kernel:main-${c3[kernel]:0:12}@$(digest 7)\"}]"
+reset
+run plan >/dev/null
+[ ! -e "$tree/releases.yaml" ] && ok "plan: no release to roll to, no releases.yaml" || fail "plan: a releases.yaml with nothing to roll to"
 
 # plan: D4 reads tacplus's record for its commit alone: tacplus is the
 # compiler, its release has no image (tacplus-dev/looper#302, #103), and an
@@ -271,6 +285,8 @@ reset; record tacplus "$tacplus_commit"
 printf 'kernel %s main-%s\n' "$(printf 'f%.0s' {1..40})" ffffffffffff > "$STUB_STATE/set"
 record kernel "${c3[kernel]}" "tacplus $tacplus_commit $(digest 3)"
 holds "a deployed commit whose ancestry it cannot read" "cannot read"
+reset; deployed_main kernel "${c2[kernel]}"
+holds "no main release while one is deployed" "kernel: refused: v0.1.0 after main-${c2[kernel]:0:12}"
 
 # guard: the set this checkout applies against the deployed one.
 guard() { # NAME WANT-RC [WANT-IN-OUTPUT]
@@ -333,6 +349,102 @@ for c in plan guard record; do
   has "heads run: $c says why it checks nothing" "$out" "the heads run"
 done
 check "heads run: the deployed set is unchanged" "$(cat "$STUB_STATE/set")" "kernel ${c3[kernel]} main-${c3[kernel]:0:12}"
+
+# lock: the tree as a checkout, fleet.lock committed; tacplus's repository with
+# the commit that taught fleet build releases.yaml (since) and one before it
+# (before); a stub tacplus that pins what releases.yaml names (or, with
+# STUB_TACPLUS=fails|unpinned|moves, does not); the relocked fleet's checks
+# stubbed (STUB_CHECK_FAILS names the one that fails).
+tp=$work/repos/tacplus.git
+git init -q -b main "$tp"
+git -C "$tp" config uploadpack.allowFilter true
+git -C "$tp" config uploadpack.allowAnySHA1InWant true
+git -C "$tp" commit -q --allow-empty -m before; tp_before=$(git -C "$tp" rev-parse HEAD)
+git -C "$tp" commit -q --allow-empty -m since; tp_since=$(git -C "$tp" rev-parse HEAD)
+export TACPLUS_REPO=file://$tp TACPLUS_RELEASES_YAML_SINCE=$tp_since
+for t in fleet_lock_test closure_test; do
+  cat > "$tree/ci/$t.sh" <<EOF
+#!/usr/bin/env bash
+echo "$t \$(yq -r '[.services[] | select(.pinned) | .name] | join(",")' fleet.lock)" >> "\$STUB_LOG"
+[ "\${STUB_CHECK_FAILS:-}" != $t ]
+EOF
+  chmod +x "$tree/ci/$t.sh"
+done
+cat > "$work/bin/tacplus" <<'EOF'
+#!/usr/bin/env bash
+echo "tacplus $* token=${CI_JOB_TOKEN:-none}" >> "$STUB_LOG"
+[ "$*" = "fleet build" ] || exit 3
+case "${STUB_TACPLUS:-}" in fails) echo "fleet build: no" >&2; exit 1 ;; esac
+while read -r n c i; do
+  [ "${STUB_TACPLUS:-}" != unpinned ] || continue
+  yq -i "(.services[] | select(.name == \"$n\")) |= (.commit = \"$c\" | .version = \"main-${c:0:12}\" | .image = \"$i\" | .pinned = true)" fleet.lock
+done < <(yq -r '.releases[] | [.name, .commit, .image] | join(" ")' releases.yaml)
+[ "${STUB_TACPLUS:-}" != moves ] || yq -i "(.services[] | select(.name == \"pigeonhost\")).commit = \"$STUB_MOVE_TO\"" fleet.lock
+mkdir -p build/proto && echo "proto at $(yq -r '[.services[].commit] | join(" ")' fleet.lock)" > build/proto/merged.proto
+EOF
+chmod +x "$work/bin/tacplus"
+printf 'releases.patch\n' > "$tree/.gitignore"
+mv "$tree/releases.yaml" "$work/planned.yaml" 2>/dev/null || true
+git -C "$tree" init -q -b main && git -C "$tree" add -A && git -C "$tree" commit -q -m tree
+pins() { sed -i "s/^tacplus_commit: .*/tacplus_commit: $1/" "$tree/images/pins.yaml"; git -C "$tree" commit -q -am pins; }
+clean() { git -C "$tree" reset -q --hard && git -C "$tree" clean -qfd; }
+relock() { # a clean tree, kernel's release c3 planned; then ci/releases.sh lock
+  clean
+  reset; record tacplus "$tacplus_commit"; record kernel "${c3[kernel]}" "tacplus $tacplus_commit $(digest 3)"
+  run plan >/dev/null || fail "lock: its plan fails"
+  run lock
+}
+refuses() { # NAME WANT-IN-OUTPUT VAR=VALUE...
+  local name=$1 want=$2 out rc; shift 2
+  out=$(export "$@"; relock); rc=$?
+  check "lock holds the fleet: $name" "$rc" 1
+  has "lock says why: $name" "$out" "$want"
+}
+pins "$tp_since"
+out=$(relock); rc=$?
+check "lock: a compiler with tacplus#981 relocks at the release" "$rc" 0
+has "lock: it names what rolls" "$out" "relocked at its main releases: kernel"
+has "lock: fleet build runs, with no job token" "$(cat "$STUB_LOG")" "tacplus fleet build token=none"
+has "lock: the relocked fleet's lock is checked, the release pinned" "$(cat "$STUB_LOG")" "fleet_lock_test kernel"
+has "lock: every Go service built at its locked commit (D4)" "$(cat "$STUB_LOG")" "closure_test kernel"
+patch=$work/relock.patch
+cp "$tree/releases.patch" "$patch"
+has "lock: the patch carries the lock at the release" "$(grep '^+' "$patch")" "commit: ${c3[kernel]}"
+has "lock: the patch carries build/proto as it was relocked" "$(cat "$patch")" "+proto at ${c3[kernel]} ${c1[pigeon]}"
+has "lock: the patch carries releases.yaml" "$(cat "$patch")" "+++ b/releases.yaml"
+if grep -q 'releases.patch' "$patch"; then fail "lock: the patch holds itself"; else ok "lock: the patch is not in itself"; fi
+
+# use: the patch applied to a fresh checkout of the same commit.
+checkout() { co=$work/checkout-$1; git clone -q "$tree" "$co"; }
+checkout 1
+out=$(cd "$co" && ci/releases.sh use "$patch" 2>&1); rc=$?
+check "use: the relock applies" "$rc" 0
+has "use: it names the services at main releases" "$out" "kernel main-${c3[kernel]:0:12}"
+check "use: fleet.lock is the relocked one" "$(cd "$co" && ci/releases.sh set | head -n1)" "kernel ${c3[kernel]} main-${c3[kernel]:0:12}"
+check "use: build/proto is the relocked one" "$(cat "$co/build/proto/merged.proto")" "proto at ${c3[kernel]} ${c1[pigeon]}"
+checkout 2
+: > "$work/empty.patch"
+out=$(cd "$co" && ci/releases.sh use "$work/empty.patch" 2>&1); rc=$?
+check "use: an empty relock changes nothing" "$rc:$(git -C "$co" status --porcelain)" "0:"
+out=$(cd "$co" && ci/releases.sh use "$work/none.patch" 2>&1); rc=$?
+check "use: no relock refuses" "$rc" 1
+
+refuses "fleet build fails" "tacplus fleet build cannot lock the main releases" STUB_TACPLUS=fails
+refuses "a release fleet build did not pin" "kernel: refused: fleet.lock holds" STUB_TACPLUS=unpinned
+refuses "another service moved" "pigeonhost: refused: the relock moved it to ${c2[pigeon]:0:12}" STUB_TACPLUS=moves "STUB_MOVE_TO=${c2[pigeon]}"
+refuses "the relocked lock fails its check" "the relocked fleet fails its checks" STUB_CHECK_FAILS=fleet_lock_test
+refuses "a Go service fails to build at its locked commit (D4)" "the relocked fleet fails its checks" STUB_CHECK_FAILS=closure_test
+
+pins "$tp_before"
+refuses "the compiler's history cannot be read" "cannot read whether the fleet's tacplus can lock" "TACPLUS_REPO=file://$work/repos/none.git"
+out=$(relock); rc=$?
+check "lock: a compiler before tacplus#981 rolls nothing, and passes" "$rc" 0
+has "lock: it says why nothing rolls" "$out" "cannot lock a main release (tacplus-dev/tacplus#981"
+check "lock: and writes an empty relock" "$(wc -c < "$tree/releases.patch" | tr -d ' ')" 0
+if grep -q "tacplus fleet build" "$STUB_LOG"; then fail "lock: fleet build ran on a compiler without tacplus#981"; else ok "lock: no fleet build on a compiler without tacplus#981"; fi
+clean; reset; run plan >/dev/null
+out=$(run lock); rc=$?
+check "lock: no release to roll to passes, with an empty relock" "$rc:$(wc -c < "$tree/releases.patch" | tr -d ' ')" 0:0
 
 # usage
 out=$(run); rc=$?
