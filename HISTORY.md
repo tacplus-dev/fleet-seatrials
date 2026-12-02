@@ -66,3 +66,5 @@ Append-only: add entries at the end, never edit or remove one (CI enforces it). 
 - 2026-11-29 looper issue The functional suite's RPC items get their runs: 15 items still wait on #14 (closed) with no run (#88)
 - 2026-11-29 looper issue client-steps: tenant cred --replace /tenants/alpha ci-alpha refused, 'cred_pair entitlements exceed the tenant's ceiling' (so beta is never created) (#92)
 - 2026-11-30 looper issue client-steps: ping as a tenant credential is refused, 'route field tenant is empty; it must name the target tenant id' (the client never sets the tid) (#95)
+- 2026-12-02 looper issue main is red, no change caused it: full red on main-green f8e1175 too (#111)
+- 2026-12-02 looper issue ci/tools.sh cannot build the client: coop@0.2 now resolves to v0.2.3, which needs tacplus 2.7 (the fleet pins 2.6.16) (#113)
