@@ -13,8 +13,9 @@ header: |
   SPDX-License-Identifier: Apache-2.0
 # The services whose client-facing surfaces proto/clients/seatrials.proto calls
 # (kernel, tenantecho, doppelganger), then the contracts theirs depend on: the
-# compiler fetches each from the registry at the line fleet.yaml runs, its newest
-# patch tag, never a contract's main (#14). tacplus takes a name's first entry,
+# compiler fetches each from the registry at the line fleet.yaml runs, never a
+# contract's main (#14), and ci/client-generate.sh serves it the line's patch
+# fleet.lock locks, not its newest (#113). tacplus takes a name's first entry,
 # so naming the whole closure here pins the transitive ones too; a line moved in
 # fleet.yaml moves here with it (ci/client_test.sh). gateway: its gateway.Mint,
 # the client-reachable (spec.token_minter) {proxy: true}, is what the identity

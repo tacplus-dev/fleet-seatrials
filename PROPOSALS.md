@@ -5,6 +5,14 @@ the looper then marks it `promoted` or `declined` here with the date.
 
 ## Open
 - **<title>** (<date>, <issue/run link>): <what and why>
+- **A contract's patch release should not raise its tacplus floor** (2026-12-02, #113): coop v0.2.3 and llmproxy
+  v0.2.6 set `tacplus: "2.7"` within lines that were on 2.6, so every consumer pinning `coop@0.2` or `llmproxy@0.2`
+  on a 2.6 compiler broke with no change of its own (here: `ci/tools.sh` could not build the client, and every land
+  was red). tacplus 2.6.16 refuses a patch pin in `depends` (`name@X.Y.Z`), so #113 generates the client through
+  `ci/client-generate.sh`, which serves each contract from a mirror holding only `fleet.lock`'s tag. The rule to ask
+  for, platform-wide (tacplus docs/VERSIONING.md): a floor rise is a minor release; and tacplus could resolve a
+  client's `depends` against a fleet lock itself (or skip a patch whose floor the running compiler does not meet),
+  which would retire `ci/client-generate.sh`.
 - **The gateway routes `/minter.Minter/*` to a service "minter" no fleet runs** (2026-11-29, #90): tacplus's
   `restdispatch` plan (`collectProxyAuthDisabledRoutes`, `pkg/internal/common/restdispatch/plan.go` at v2.6.16)
   gives each self-authenticating S2S method a gateway proxy route whose service is its proto package, so the sys
@@ -130,6 +138,14 @@ the looper then marks it `promoted` or `declined` here with the date.
   latest release and ships the same Guava. Nightly scan, 2026-11-20 (#59): 26.8.2-3 is rebuilt on OpenJDK
   1:21.0.13.1.2, which fixes CVE-2026-114938 to 114942 (26.8.1-2's JDK failed the gates on them), not CVE-2026-91403;
   it also has sqlite-libs CVE-2026-119374 and 119379, with no fix, which the policy does not fail on.
+  2026-12-01 (#111): CVE-2026-119379 is HIGH now and fixed by Red Hat (sqlite-3.34.1-12.el9_9, 2026-11-30), and
+  haproxy:3.4.7-alpine's OpenSSL has CVE-2026-124709 (fixed in Alpine openssl 3.5.9-r2; 3.4.9-alpine, the latest,
+  still has 3.5.9-r1): both accepted until 2026-12-15 by the hub for Jody. Re-checked then: 26.8.2-3 is still the
+  latest Keycloak, so the four entries above still have no image to move to and still expire on 2026-12-06,
+  each to be decided again by then. 2026-12-02 (#113): the same haproxy's OpenSSL also has CVE-2026-107494 (a QUIC
+  denial of service, fixed only in Alpine openssl 3.5.10-r0), accepted until 2026-12-15 the same way. The first
+  Keycloak on sqlite-libs 3.34.1-12.el9_9 or later, and the first haproxy 3.4.x-alpine on openssl 3.5.10-r0 or
+  later, each drop their entries.
 - **Scan the fleet's own service images** (2026-11-07, #41): the security job scans the images this repository
   deploys from pinned manifests (`test-idp/*.yaml`), not the service images `images/build.sh` builds and the
   operator renders (`deploy/bootstrap/services/*.yaml` name them by a `:local` tag, not a digest). Scanning them

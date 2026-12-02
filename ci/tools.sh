@@ -8,7 +8,7 @@
 #   bin/tacplus              the fleet's tacplus, images/pins.yaml tacplus_commit
 #   bin/schematic-operator   deploy/build-operator.sh with that tacplus
 #   bin/seatrials            the client (client/), generated with that tacplus from the contracts of the
-#                            fleet's release lines and built: the init-secrets job makes the root pair with
+#                            fleet's release lines, as fleet.lock locks them (#113), and built: the init-secrets job makes the root pair with
 #                            it, the client-steps job administers the tenants with it (#77)
 #   bin/yq, bin/govulncheck  built from pinned module versions, each refused unless its module's hash
 #                            (h1:, a SHA-256 of its content) is the pinned one
@@ -118,17 +118,18 @@ go_drop
 TACPLUS="$here/bin/tacplus" "$here/deploy/build-operator.sh"
 go_drop
 
+# yq before the client: ci/client-generate.sh reads fleet.lock with it.
+go_install github.com/mikefarah/yq/v4 github.com/mikefarah/yq/v4 "$yq_version" "$yq_h1"
+
 # The client, as ci/client_test.sh builds it, from a copy: tacplus build writes into the tree it builds.
+# ci/client-generate.sh generates it from the contracts fleet.lock locks (#113).
 src=$(mktemp -d)
 cp -R "$here/client" "$src/"
-# No CI job token: tacplus would send it to github.com as a GitLab credential (#14).
-( cd "$src/client" && env -u CI_JOB_TOKEN "$here/bin/tacplus" build &&
-  CGO_ENABLED=0 go build -trimpath -o "$here/bin/seatrials" ./cmd/seatrials ) > "$tmp/client.log" 2>&1 ||
+( PATH=$here/bin:$PATH TACPLUS=$here/bin/tacplus "$here/ci/client-generate.sh" "$src/client" &&
+  cd "$src/client" && CGO_ENABLED=0 go build -trimpath -o "$here/bin/seatrials" ./cmd/seatrials ) > "$tmp/client.log" 2>&1 ||
   { tail -40 "$tmp/client.log" >&2; die "cannot build the client"; }
 chmod -R u+w "$src"; rm -rf "$src"
 go_drop
-
-go_install github.com/mikefarah/yq/v4 github.com/mikefarah/yq/v4 "$yq_version" "$yq_h1"
 go_build_fixed opa github.com/open-policy-agent/opa github.com/open-policy-agent/opa "$opa_version" "$opa_h1" ""
 go_build_fixed gitleaks github.com/zricethezav/gitleaks/v8 github.com/zricethezav/gitleaks/v8 "$gitleaks_version" "$gitleaks_h1" \
   "-X github.com/zricethezav/gitleaks/v8/version.Version=$gitleaks_version" "$compress_fix" "$brotli_fix" "$xz_fix"

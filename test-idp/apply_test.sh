@@ -82,7 +82,7 @@ if apply; then
     ok "they are added to test-idp-seeds in tacplus-dev" || fail "versions add: $(grep versions "$work/log/cmdline")"
   [ "$(cat "$work/secrets/keycloak-admin/password")" = "$(derived TEST_IDP_SEED="$seed" admin)" ] &&
     ok "the admin's password is derived from the stored seed" || fail "keycloak-admin is not derived from the stored seed"
-  grep -q "$(derived TEST_IDP_CLIENT_SEED="$client" client/google/tacplus-dev)" "$work/secrets/keycloak-realms/google.json" &&
+  grep -qF -e "$(derived TEST_IDP_CLIENT_SEED="$client" client/google/tacplus-dev)" "$work/secrets/keycloak-realms/google.json" &&
     ok "the realms' client secrets are derived from the stored client seed" || fail "keycloak-realms is not derived from the stored client seed"
   [ "$(stat -c %a "$work/secrets/keycloak-admin/password" "$work/secrets/keycloak-realms/"*.json | sort -u)" = 600 ] &&
     ok "the derived files are mode 0600" || fail "modes: $(stat -c '%a %n' "$work/secrets/keycloak-admin/password" "$work/secrets/keycloak-realms/"*.json)"
