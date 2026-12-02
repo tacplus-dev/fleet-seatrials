@@ -15,7 +15,9 @@
 # Runs when started from the web or the API, or on a schedule (daily: the
 # certificate's check and renewal, then the whole deploy, #35;
 # docs/deploy-pipeline.md); never on a push to this project, which only carries this
-# file. Nothing is passed as a pipeline variable.
+# file. Nothing is passed as a pipeline variable. A schedule whose description starts
+# with `heads` runs the heads run (#112, ci/heads.sh): fleet-plan writes FLEET_HEADS
+# into the child pipeline, as it writes FLEET_COMMIT.
 stages: [plan, deploy]
 
 variables:
@@ -138,9 +140,16 @@ fleet-plan:
         { echo "FLEET_DEPLOY_COMMIT is not a full commit hash: [$FLEET_DEPLOY_COMMIT]" >&2; exit 1; }
       github_fetch src "${FLEET_DEPLOY_COMMIT:-refs/heads/main}"
       commit=$(git -C src rev-parse HEAD)
-      sed "s/^  FLEET_COMMIT: \"\"\$/  FLEET_COMMIT: \"$commit\"/" src/ci/deploy.gitlab-ci.yml > deploy.yml
+      # The heads run (#112): a schedule described `heads…`.
+      heads=""
+      case "${CI_PIPELINE_SCHEDULE_DESCRIPTION:-}" in heads*) heads=1 ;; esac
+      sed -e "s/^  FLEET_COMMIT: \"\"\$/  FLEET_COMMIT: \"$commit\"/" -e "s/^  FLEET_HEADS: \"\"\$/  FLEET_HEADS: \"$heads\"/" \
+        src/ci/deploy.gitlab-ci.yml > deploy.yml
       grep -q "^  FLEET_COMMIT: \"$commit\"\$" deploy.yml || { echo "ci/deploy.gitlab-ci.yml has no FLEET_COMMIT to set" >&2; exit 1; }
-      echo "deploying fleet-seatrials $commit: $(git -C src log -1 --format=%s)"
+      # A commit from before the heads run (FLEET_DEPLOY_COMMIT) has no FLEET_HEADS: it deploys, but never as one.
+      [ -z "$heads" ] || grep -q "^  FLEET_HEADS: \"1\"\$" deploy.yml ||
+        { echo "ci/deploy.gitlab-ci.yml at $commit has no FLEET_HEADS: it cannot run the heads run" >&2; exit 1; }
+      echo "deploying fleet-seatrials $commit: $(git -C src log -1 --format=%s)${heads:+, the heads run (#112)}"
   artifacts:
     paths: [deploy.yml]
     expire_in: 1 week

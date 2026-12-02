@@ -5,7 +5,9 @@
 # The deploy pipeline's tools, built natively on the runner from pinned
 # sources, into bin/ (the tools job's artifact; none holds a secret):
 #
-#   bin/tacplus              the fleet's tacplus, images/pins.yaml tacplus_commit
+#   bin/tacplus              the fleet's tacplus, images/pins.yaml tacplus_commit, stamped its tacplus_version
+#                            (in the heads run, FLEET_HEADS=1, tacplus's main release, which then locks the
+#                            heads: ci/heads.sh lock, #112)
 #   bin/schematic-operator   deploy/build-operator.sh with that tacplus
 #   bin/seatrials            the client (client/), generated with that tacplus from the contracts of the
 #                            fleet's release lines, as fleet.lock locks them (#113), and built: the init-secrets job makes the root pair with
@@ -104,16 +106,21 @@ go_build_fixed() {
 
 # tacplus, built as images/tacplus-build.Dockerfile builds it.
 commit=$(sed -n 's/^tacplus_commit: *//p' "$here/images/pins.yaml")
+version=$(sed -n 's/^tacplus_version: *//p' "$here/images/pins.yaml")
 src=$(mktemp -d)
 git clone -q https://github.com/tacplus-dev/tacplus.git "$src" && git -C "$src" checkout -q "$commit"
 pkg=github.com/tacplus-dev/tacplus/pkg/buildinfo
 ( cd "$src" && go generate ./pkg/internal/proto/spec/... \
   && CGO_ENABLED=0 go build -trimpath \
-     -ldflags="-w -s -X $pkg.Version=v2.6.16-seatrials -X $pkg.GitSha=$commit -X $pkg.BuildID=$commit -X $pkg.ProjectPath=tacplus-dev/tacplus" \
+     -ldflags="-w -s -X $pkg.Version=$version -X $pkg.GitSha=$commit -X $pkg.BuildID=$commit -X $pkg.ProjectPath=tacplus-dev/tacplus" \
      -o "$here/bin/tacplus" . )
 rm -rf "$src"
 go_drop
 "$here/bin/tacplus" version
+
+# The heads run (#112): the heads locked with this tacplus, tacplus's main release, so the operator and the
+# client below are built against them.
+[ "${FLEET_HEADS:-}" != 1 ] || "$here/ci/heads.sh" lock || die "cannot lock the heads (ci/heads.sh lock)"
 
 TACPLUS="$here/bin/tacplus" "$here/deploy/build-operator.sh"
 go_drop

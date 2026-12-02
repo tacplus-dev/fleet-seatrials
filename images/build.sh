@@ -13,8 +13,10 @@
 #   images/build.sh fingerprint        # print each service's fingerprint and whether it is built
 #   images/build.sh operator           # the fleet's operator image (`all` and `changed` build it too)
 #   images/build.sh operator-ref       # print the operator image of this checkout, by digest; fail if unbuilt
+#   images/build.sh build-image-ref    # print the build image of this checkout, by digest; fail if unbuilt
 #   images/build.sh digests            # print the operator's images.yaml: each service's image by digest
 #   WAIT=1 images/build.sh changed     # and wait for every build submitted; fail if one fails
+#   IMAGES_FAILED_DIR=d WAIT=1 ...     # and write each failed build's log to d/<service>.log (#112)
 #
 # Service builds are submitted asynchronously and run in parallel. With WAIT=1
 # (the deploy pipeline's images stage) the script then waits for each one and
@@ -37,8 +39,9 @@
 # with its current fingerprint.
 #
 # The image the service builds run in, ci/tacplus-build, is tagged the same
-# way: fp-<hash> over the tacplus and launcher commits (images/pins.yaml) and
-# the content of tacplus-build.Dockerfile and tacplus-build.cloudbuild.yaml.
+# way: fp-<hash> over the tacplus and launcher commits and tacplus's stamp
+# (images/pins.yaml) and the content of tacplus-build.Dockerfile and
+# tacplus-build.cloudbuild.yaml.
 # It is tacplus's build image of the fleet's line with the fleet's tacplus,
 # built in it from tacplus's source at tacplus_commit: tacplus publishes no
 # tacplus image since 2.4 (tacplus-dev/tacplus#193; #65), and its build image
@@ -66,6 +69,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 registry=${REGISTRY:-us-central1-docker.pkg.dev/tacplus-dev/seatrials}
 tacplus_repo=https://github.com/tacplus-dev/tacplus.git
 tacplus_commit=$(sed -n 's/^tacplus_commit: *//p' "$here/images/pins.yaml")
+tacplus_version=$(sed -n 's/^tacplus_version: *//p' "$here/images/pins.yaml")
 launcher_commit=$(sed -n 's/^launcher_commit: *//p' "$here/images/pins.yaml")
 operator_commit=$(sed -n 's/^operator_commit: *//p' "$here/images/pins.yaml")
 fleet_commit=$(git -C "$here" rev-parse --short=12 HEAD)
@@ -87,6 +91,7 @@ for p in $platforms; do
   case "$p" in amd64|arm64) ;; *) echo "images/pins.yaml: unknown platform $p (amd64, arm64)" >&2; exit 1 ;; esac
 done
 [ -n "$platforms" ] || { echo "images/pins.yaml: platforms is missing or empty: e.g. platforms: [arm64]" >&2; exit 1; }
+[ -n "$tacplus_version" ] || { echo "images/pins.yaml: tacplus_version is missing: the stamp tacplus is built with" >&2; exit 1; }
 [ -d "$here/build/proto" ] || { echo "build/proto missing: run tacplus fleet build first" >&2; exit 1; }
 
 lock_field() { # service field -> value, from fleet.lock's flat per-service block
@@ -108,18 +113,19 @@ fingerprint() {
 }
 
 # build_fingerprint -> sha256 (12 hex) over the build image's inputs: the
-# tacplus and launcher commits and the files it is built from, one per line.
+# tacplus and launcher commits, tacplus's stamp and the files it is built from,
+# one per line.
 build_fingerprint() {
-  printf 'tacplus %s\nlauncher %s\ndockerfile %s\ncloudbuild %s\n' "$tacplus_commit" "$launcher_commit" \
+  printf 'tacplus %s %s\nlauncher %s\ndockerfile %s\ncloudbuild %s\n' "$tacplus_commit" "$tacplus_version" "$launcher_commit" \
     "$(shasum -a 256 < "$here/images/tacplus-build.Dockerfile" | cut -c1-64)" \
     "$(shasum -a 256 < "$here/images/tacplus-build.cloudbuild.yaml" | cut -c1-64)" | shasum -a 256 | cut -c1-12
 }
 
 # operator_fingerprint -> sha256 (12 hex) over what the operator image is
-# built from: the tacplus and operator commits, build/proto (every file's path
-# and content) and the platforms, one per line.
+# built from: the tacplus commit and stamp, the operator commit, build/proto
+# (every file's path and content) and the platforms, one per line.
 operator_fingerprint() {
-  printf 'tacplus %s\noperator %s\nproto %s\nplatforms %s\n' "$tacplus_commit" "$operator_commit" \
+  printf 'tacplus %s %s\noperator %s\nproto %s\nplatforms %s\n' "$tacplus_commit" "$tacplus_version" "$operator_commit" \
     "$(cd "$here/build/proto" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-64)" \
     "$platforms" | shasum -a 256 | cut -c1-12
 }
@@ -141,7 +147,7 @@ build_build_image() {
     && git -C "$here/images/launcher" checkout -q "$launcher_commit"
   rm -rf "$here/images/tacplus/.git" "$here/images/launcher/.git"
   gcloud builds submit "$here/images" --config "$here/images/tacplus-build.cloudbuild.yaml" "${staging[@]}" \
-    --substitutions "_REGISTRY=$registry,_TACPLUS_COMMIT=$tacplus_commit,_FINGERPRINT=$build_fp" --quiet
+    --substitutions "_REGISTRY=$registry,_TACPLUS_COMMIT=$tacplus_commit,_TACPLUS_VERSION=$tacplus_version,_FINGERPRINT=$build_fp" --quiet
   rm -rf "$here/images/tacplus" "$here/images/launcher"
 }
 
@@ -209,17 +215,18 @@ build_operator() {
   submit operator "$src" go "$operator_commit" "$(operator_fingerprint)" "_MAIN=./cmd/cavalier-operator,_GO_GENERATE=./pkg/bootstrap"
 }
 
-# operator_ref: the operator image of this checkout's fingerprint, <registry>/schematic/operator@<digest>;
-# fails, saying so, when the registry has none.
-operator_ref() {
-  local fp digest
-  fp=$(operator_fingerprint)
-  digest=$(gcloud artifacts docker images describe "$registry/schematic/operator:fp-$fp" --format 'value(image_summary.digest)' 2>&1) &&
+# image_ref WHAT IMAGE FINGERPRINT BUILDER: IMAGE's tag fp-FINGERPRINT by digest, <IMAGE>@<digest>; fails,
+# saying so and that BUILDER builds it, when the registry has none.
+image_ref() {
+  local digest
+  digest=$(gcloud artifacts docker images describe "$2:fp-$3" --format 'value(image_summary.digest)' 2>&1) &&
     [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] ||
-    { echo "no operator image fp-$fp in $registry/schematic/operator (images/build.sh operator builds it): $digest" >&2; exit 1; }
-  echo "$registry/schematic/operator@$digest"
+    { echo "no $1 image fp-$3 in $2 ($4 builds it): $digest" >&2; exit 1; }
+  echo "$2@$digest"
 }
 
+# operator_ref: the operator image of this checkout's fingerprint, <registry>/schematic/operator@<digest>.
+operator_ref() { image_ref operator "$registry/schematic/operator" "$(operator_fingerprint)" "images/build.sh operator"; }
 # digests: the operator's images.yaml (an operator Config carrying only image_digests) on stdout: each service of
 # the lock by the digest of its image of this fingerprint, fp-<hash>. The operator then renders each one as
 # <registry>/schematic/<service>@<digest>, so a new image changes its pod template and the pods roll; by :local
@@ -260,7 +267,14 @@ wait_builds() {
       case "$status" in QUEUED|PENDING|WORKING|"") sleep "${WAIT_INTERVAL:-30}" ;; *) break ;; esac
     done
     echo "== $name: $status ($id)"
-    [ "$status" = SUCCESS ] || { failed=1; failed_log "$name" "$id"; }
+    [ "$status" = SUCCESS ] && continue
+    failed=1
+    if [ -n "${IMAGES_FAILED_DIR:-}" ]; then
+      mkdir -p "$IMAGES_FAILED_DIR"
+      failed_log "$name" "$id" | tee >(sed -e '1d' -e "s/^$name| //" > "$IMAGES_FAILED_DIR/$name.log")
+    else
+      failed_log "$name" "$id"
+    fi
   done < "$submitted"
   [ "$failed" = 0 ] || { echo "image builds failed: see the logs above" >&2; exit 1; }
 }
@@ -276,6 +290,8 @@ case "${1:-}" in
   all) ensure_build_image; for s in $(services); do build_service "$s"; done; build_operator ;;
   operator) ensure_build_image; build_operator ;;
   operator-ref) operator_ref ;;
+  # The build image by digest: what the heads run records as the tacplus it built with (#112).
+  build-image-ref) image_ref build "$build_image" "$build_fp" "images/build.sh build-image" ;;
   digests) digests ;;
   fingerprint)
     if built "$build_image" "$build_fp"; then echo "tacplus-build $build_fp built"; else echo "tacplus-build $build_fp NEEDS BUILD"; fi
@@ -305,7 +321,7 @@ case "${1:-}" in
         build_service "$s"
       done
     fi ;;
-  "") echo "usage: images/build.sh build-image | all | changed | fingerprint | operator | operator-ref | digests | <service>..." >&2; exit 2 ;;
+  "") echo "usage: images/build.sh build-image | all | changed | fingerprint | operator | operator-ref | build-image-ref | digests | <service>..." >&2; exit 2 ;;
   *) ensure_build_image; for s in "$@"; do build_service "$s"; done ;;
 esac
 wait_builds

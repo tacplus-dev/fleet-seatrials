@@ -176,6 +176,50 @@ for j in releases cert generate diff apply test; do
 done
 [ -n "$(job apply .)" ] || fail "no apply job rendered"
 
+# --- the heads run (#112) ---
+# A schedule whose description starts with `heads` runs the heads run: fleet-plan writes FLEET_HEADS into the
+# child pipeline as it writes FLEET_COMMIT (no pipeline variable); any other pipeline, the daily one too, has none.
+plan() { # SCHEDULE-DESCRIPTION -> FLEET_HEADS of the deploy.yml fleet-plan writes, or why it wrote none
+  local d; d=$(mktemp -d)
+  ( cd "$d" && CI_PIPELINE_SCHEDULE_DESCRIPTION=$1 here=$here bash -c '
+      github_fetch() { mkdir -p "$1/ci" && cp "$here/ci/deploy.gitlab-ci.yml" "$1/ci/" && git -C "$1" init -q &&
+        git -C "$1" add . && git -C "$1" -c user.name=t -c user.email=t@t commit -qm "the fleet"; }
+      '"$(yq '.fleet-plan.script[1]' "$here/ci/gitlab-project.gitlab-ci.yml")" ) > "$d/out" 2>&1 &&
+    yq '.variables.FLEET_HEADS + " " + (.variables.FLEET_COMMIT | length | tostring)' "$d/deploy.yml" || cat "$d/out"
+  rm -rf "$d"
+}
+[ "$(yq '.variables.FLEET_HEADS' "$here/ci/deploy.gitlab-ci.yml")" = "" ] &&
+  ok "the child pipeline's FLEET_HEADS is empty, for fleet-plan to write" || fail "ci/deploy.gitlab-ci.yml's FLEET_HEADS is not empty"
+check_plan() { [ "$(plan "$1")" = "$2" ] && ok "$3" || fail "$3: got [$(plan "$1")], want [$2]"; }
+check_plan "heads, daily" "1 40" "a schedule described heads… is the heads run (FLEET_HEADS 1), at the commit fleet-plan resolved"
+check_plan "daily" " 40" "any other schedule is not the heads run"
+check_plan "" " 40" "a pipeline started by hand is not the heads run"
+for j in images generate diff apply test; do
+  check "$j puts the heads in the checkout in the heads run (ci_heads), after ci/lib.sh" \
+    ".\"$j\".script | join(\"\\n\") | test(\"source ci/lib.sh && ci_heads &&\")"
+  check "$j has the tools job's artifacts (the heads' overlay)" \
+    "[.\"$j\".needs[] | if type == \"object\" then select(.artifacts != false) | .job else . end] | index(\"tools\") != null"
+done
+check "tools resolves the heads, with the job token, before ci_github drops it, then builds the tools" \
+  '.tools.script | join("\n") | test("ci/heads.sh resolve[^\\n]*\\n[^\\n]*ci_github && ci/tools.sh")'
+check "tools keeps the heads (heads/), whatever happened" '.tools.artifacts.when == "always" and (.tools.artifacts.paths | index("heads/") != null)'
+check "images keeps each failed build's log and the build image for the report" \
+  '(.images.script | join("\n") | test("IMAGES_FAILED_DIR=\\$CI_PROJECT_DIR/heads/images") and test("build-image-ref > \"\\$CI_PROJECT_DIR/heads/build-image\"")) and
+   .images.artifacts.when == "always" and (.images.artifacts.paths | index("heads/images/") != null and index("heads/build-image") != null)'
+check "test keeps the suite's results for the report (E2E_RESULTS)" \
+  '(.test.script | join("\n") | test("E2E_RESULTS=\\$CI_PROJECT_DIR/e2e.json")) and (.test.artifacts.paths | index("e2e.json") != null)'
+check "heads-report runs in the heads run alone, whatever happened before it" \
+  '([."heads-report".rules[] | select(.if == "$FLEET_HEADS == \"1\"" and .when == "always")] | length == 1) and (."heads-report".rules | length == 1)'
+check "heads-report has the tools', the images' and the test's artifacts" \
+  '[."heads-report".needs[] | select(.artifacts != false) | .job] | sort == ["images", "test", "tools"]'
+check "heads-report writes the report and publishes it" \
+  '."heads-report".script | join("\n") | test("ci/heads.sh report && ci/heads.sh publish")'
+check "heads-report keeps the report and the line" \
+  '."heads-report".artifacts.when == "always" and (."heads-report".artifacts.paths | sort == ["heads/line", "heads/report.json"])'
+check "heads-report fails the pipeline only when it cannot report: it holds nothing else" '."heads-report".allow_failure == false'
+check "no job but heads-report is the heads run's alone" \
+  '[to_entries[] | select(.value.rules != null and (.value.rules | tostring | test("FLEET_HEADS"))) | .key] == ["heads-report"]'
+
 # --- a failed step stops the job (#62) ---
 # Under set -e a failure inside an && list, save its last command, does not
 # stop the shell: the job would run on without the setup the list made. So a

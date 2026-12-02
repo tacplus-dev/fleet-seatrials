@@ -84,6 +84,14 @@ out=$(env PATH="$work/bin:$PATH" STUB_LOG="$work/log" WAIT_INTERVAL=0 WAIT=1 STU
 [[ "$out" == *gateway*FAILURE* ]] && echo "ok   the failed build is named" ||
   { echo "FAIL the failed build is not named: [$out]"; failures=$((failures + 1)); }
 
+# IMAGES_FAILED_DIR: each failed build's log in <service>.log there, for the heads run's report (#112).
+rm -rf "$work/failed"
+env PATH="$work/bin:$PATH" STUB_LOG=/dev/null WAIT_INTERVAL=0 WAIT=1 STUB_FAIL=gateway IMAGES_FAILED_DIR="$work/failed" \
+  "$here/build.sh" changed > /dev/null 2>&1
+check "IMAGES_FAILED_DIR: the failed build's log, it alone" \
+  "$(ls "$work/failed" 2>&1 | xargs) $(wc -l < "$work/failed/gateway.log" | tr -d ' ') $(tail -n1 "$work/failed/gateway.log")" \
+  "gateway.log 80 build-gateway log line 100"
+
 # A failed build's cause is in the job's trace (#67): the last 80 lines of its
 # log, each under the service's name, and no log of a build that succeeded. A
 # log the account cannot read says so and still fails the run on the build.
@@ -179,7 +187,8 @@ fp_build=$(build_fp)
 check "the build image fingerprint is stable" "$(build_fp)" "$fp_build"
 for change in "tacplus-build.Dockerfile|\$a # changed" "tacplus-build.cloudbuild.yaml|\$a # changed" \
               "pins.yaml|s/^launcher_commit: .*/launcher_commit: 0000000000000000000000000000000000000000/" \
-              "pins.yaml|s/^tacplus_commit: .*/tacplus_commit: 0000000000000000000000000000000000000000/"; do
+              "pins.yaml|s/^tacplus_commit: .*/tacplus_commit: 0000000000000000000000000000000000000000/" \
+              "pins.yaml|s/^tacplus_version: .*/tacplus_version: v9.9.9-seatrials-heads/"; do
   fp=$(edit_tree "${change%%|*}" "${change#*|}")
   [ -n "$fp" ] && [ "$fp" != "$fp_build" ] && echo "ok   ${change%%|*} (${change#*|}) changes the build image fingerprint" ||
     { echo "FAIL ${change%%|*} (${change#*|}) leaves the build image fingerprint [$fp]"; failures=$((failures + 1)); }
@@ -247,9 +256,14 @@ check "build-image: the build image is given the pinned commit" \
 check "build-image: no tacplus image is built or asked for" "$(grep -c 'tacplus\.cloudbuild\.yaml\|ci/tacplus:' "$work/log")" 0
 check "the build image builds tacplus from that source, stamped" \
   "$(grep -c -- '-X $pkg.Version=${TACPLUS_VERSION} -X $pkg.GitSha=${TACPLUS_COMMIT}' "$here/tacplus-build.Dockerfile") $(grep -c '^COPY tacplus/ ' "$here/tacplus-build.Dockerfile")" "1 1"
-check "its stamp is ci/tools.sh's" \
-  "$(sed -n 's/.*--build-arg=TACPLUS_VERSION=\(v[0-9.]*-seatrials\)$/\1/p' "$here/tacplus-build.cloudbuild.yaml")" \
-  "$(grep -o 'Version=v[0-9.]*-seatrials' "$here/../ci/tools.sh" | cut -d= -f2)"
+# Its stamp is pins.yaml's tacplus_version, as ci/tools.sh's is: the heads run (#112) stamps tacplus main's.
+check "its stamp is _TACPLUS_VERSION" \
+  "$(grep -c -- '--build-arg=TACPLUS_VERSION=${_TACPLUS_VERSION}$' "$here/tacplus-build.cloudbuild.yaml")" 1
+check "build-image: the build image is given pins.yaml's tacplus_version" \
+  "$(grep -m1 'tacplus-build.cloudbuild.yaml' "$work/log" | tr ',' '\n' | sed -n 's/^_TACPLUS_VERSION=//p' | cut -d' ' -f1)" \
+  "$(sed -n 's/^tacplus_version: *//p' "$here/pins.yaml")"
+check "ci/tools.sh stamps bin/tacplus with pins.yaml's tacplus_version" \
+  "$(grep -c '^version=$(sed -n '"'"'s/^tacplus_version: \*//p'"'"' "$here/images/pins.yaml")$' "$here/../ci/tools.sh") $(grep -c -- '-X $pkg.Version=$version ' "$here/../ci/tools.sh") $(grep -c 'Version=v[0-9]' "$here/../ci/tools.sh")" "1 1 0"
 check "its commit is _TACPLUS_COMMIT" \
   "$(grep -c -- '--build-arg=TACPLUS_COMMIT=${_TACPLUS_COMMIT}$' "$here/tacplus-build.cloudbuild.yaml")" 1
 out=$(platforms_run "platforms: [arm64]" tacplus) &&
@@ -259,6 +273,14 @@ out=$(platforms_run "platforms: [arm64]" tacplus) &&
 for f in tacplus.cloudbuild.yaml tacplus.Dockerfile; do
   check "images/$f is gone" "$([ -e "$here/$f" ] && echo present || echo gone)" gone
 done
+# build-image-ref: the build image of this checkout by digest, the heads run's record of the tacplus it ran (#112).
+check "build-image-ref: the build image by digest" \
+  "$(STUB_SERVICE_TAGS="fp-$fp_build" platforms_run "platforms: [arm64]" build-image-ref)" \
+  "us-central1-docker.pkg.dev/tacplus-dev/seatrials/ci/tacplus-build@sha256:$(printf '%064d' 7)"
+out=$(platforms_run "platforms: [arm64]" build-image-ref) &&
+  { echo "FAIL build-image-ref, unbuilt: passed [$out]"; failures=$((failures + 1)); } ||
+  { [[ "$out" == *"no build image fp-$fp_build"* ]] && echo "ok   build-image-ref fails on an unbuilt build image, saying so" ||
+    { echo "FAIL build-image-ref, unbuilt: [$out]"; failures=$((failures + 1)); }; }
 check "fingerprint says the build image is built" \
   "$(STUB_BUILD_TAGS="fp-$fp_build" platforms_run "platforms: [arm64]" fingerprint | awk '$1 == "tacplus-build" { print $3 }')" built
 check "the service fingerprint is unchanged by the build image" "$fp_kernel" "$fp_arm64"
@@ -349,7 +371,8 @@ check "operator: the operator alone, after the build image" "$(submits) / $(buil
 check "operator: its upload leaves out .git alone, never what the checkout's .gitignore names" \
   "$(grep -m1 '^gcloudignore operator ' "$work/log")" "gcloudignore operator .git "
 for change in "pins.yaml|s/^operator_commit: .*/operator_commit: 0000000000000000000000000000000000000000/" \
-              "pins.yaml|s/^tacplus_commit: .*/tacplus_commit: 0000000000000000000000000000000000000000/"; do
+              "pins.yaml|s/^tacplus_commit: .*/tacplus_commit: 0000000000000000000000000000000000000000/" \
+              "pins.yaml|s/^tacplus_version: .*/tacplus_version: v9.9.9-seatrials-heads/"; do
   tree=$work/tree2; rm -rf "$tree"; cp -R "$work/tree" "$tree"; sed -i "${change#*|}" "$tree/images/pins.yaml"
   fp=$(env PATH="$work/bin:$PATH" STUB_LOG=/dev/null "$tree/images/build.sh" fingerprint 2>&1 | awk '$1 == "operator" { print $2 }')
   [ -n "$fp" ] && [ "$fp" != "$fp_operator" ] && echo "ok   ${change#*|} changes the operator's fingerprint" ||

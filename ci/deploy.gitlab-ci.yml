@@ -34,6 +34,13 @@
 #   test      the functional end-to-end suite (deploy/e2e.yaml), its report as the job's JUnit report; its RPC
 #             items as the fleet's root credential (#88)
 #
+# The heads run (#112, ci/heads.sh; FLEET_HEADS 1, from a schedule described `heads…`): the same
+# pipeline on every component's head. tools reads the heads (tacplus's, the operator's and every
+# service's main release) and locks them together (releases.yaml); images, generate, diff, apply and
+# test take that lock (ci_heads); releases, guard and record leave the deployed set alone; and
+# heads-report, after test whatever happened, writes the day's line and an issue a failing case, on
+# its owner, for the looper to file (tacplus-dev/looper#342). Integration red holds no merge.
+#
 # Manual, because none of them is approval of the fleet: signin-secrets (a rotated secret),
 # test-idp (the test IdP's one-time setup), init-secrets (a deployment's first run: its key
 # material and root credential generated into Secret Manager), client-steps (after apply:
@@ -107,6 +114,8 @@ variables:
   # The commit being deployed: the parent pipeline writes it here (pipeline
   # variables are forbidden in the group).
   FLEET_COMMIT: ""
+  # "1" in the heads run (#112): the parent pipeline writes it here, for a schedule described `heads…`.
+  FLEET_HEADS: ""
 
 # This repository is private: every job that fetches it (fleet-plan, and each
 # job of the child pipeline) reads it with a token of the keyless
@@ -226,10 +235,17 @@ tools:
   # placed where that fits (the runner allows up to 4Gi).
   variables:
     KUBERNETES_MEMORY_REQUEST: "4Gi"
+  # In the heads run (#112) the heads are read first, with the job token, which ci_github drops: tacplus's
+  # main release is the tacplus ci/tools.sh builds, and it locks the heads with it (ci/heads.sh lock) before
+  # it builds the operator and the client against them. heads/ is every later job's lock, and the report's.
   script:
-    - cd src && source ci/lib.sh && ci_github && ci/tools.sh
+    - |
+      cd src && source ci/lib.sh || exit
+      if [ "${FLEET_HEADS:-}" = 1 ]; then ci/heads.sh resolve; fi
+      ci_github && ci/tools.sh
   artifacts:
-    paths: [src/bin/]
+    when: always
+    paths: [src/bin/, heads/]
     expire_in: 1 day
 
 checks:
@@ -290,12 +306,21 @@ cert:
     reports:
       dotenv: cert.env
 
+# In the heads run (#112), each failed build's log and the build image by digest (tacplus's main release, as
+# the fleet built it) go to the report.
 images:
   stage: images
-  needs: [checks, security]
+  needs: [tools, checks, security]
   script:
-    - cd src && source ci/lib.sh && ci_github && ci_gcp && WAIT=1 images/build.sh changed
+    - |
+      cd src && source ci/lib.sh && ci_heads && ci_github && ci_gcp || exit
+      IMAGES_FAILED_DIR=$CI_PROJECT_DIR/heads/images WAIT=1 images/build.sh changed
+      if [ "${FLEET_HEADS:-}" = 1 ]; then mkdir -p "$CI_PROJECT_DIR/heads" && images/build.sh build-image-ref > "$CI_PROJECT_DIR/heads/build-image"; fi
   timeout: 2h
+  artifacts:
+    when: always
+    paths: [heads/images/, heads/build-image]
+    expire_in: 1 day
 
 # A job's setup is an && list; one followed by more lines ends with `|| exit`:
 # set -e does not stop at a failure inside an && list, save its last command,
@@ -307,7 +332,7 @@ generate:
   environment: { name: seatrials, action: prepare }
   script:
     - |
-      cd src && source ci/lib.sh && ci_gcp && ci_crypto && ci_cert || exit
+      cd src && source ci/lib.sh && ci_heads && ci_gcp && ci_crypto && ci_cert || exit
       export SCHEMATIC_OPERATOR_DIR=$PWD/deploy/bootstrap
       export SCHEMATIC_LOCAL_IMAGES=$REGISTRY
       bin/schematic-operator generate
@@ -319,7 +344,7 @@ diff:
   environment: { name: seatrials, action: prepare }
   script:
     - |
-      cd src && source ci/lib.sh && ci_gcp && ci_crypto && ci_cert && ci_kube || exit
+      cd src && source ci/lib.sh && ci_heads && ci_gcp && ci_crypto && ci_cert && ci_kube || exit
       # A claim that never bound cannot be diffed against a render that asks another size of it ("spec is
       # immutable after creation ... for bound claims", pipeline 3122317467): it is made again first.
       deploy/unattachable-volumes.sh
@@ -351,7 +376,7 @@ apply:
   resource_group: seatrials
   script:
     - |
-      cd src && source ci/lib.sh && ci_github && ci_gcp && ci_crypto && ci_cert && ci_kube || exit
+      cd src && source ci/lib.sh && ci_heads && ci_github && ci_gcp && ci_crypto && ci_cert && ci_kube || exit
       ci/releases.sh guard
       deploy/unattachable-volumes.sh
       deploy/diff.sh
@@ -429,17 +454,40 @@ test:
   resource_group: seatrials
   script:
     - |
-      cd src && source ci/lib.sh && ci_gcp && ci_crypto && ci_cert && ci_crypto root && ci_kube && ci_test_idp_seeds optional || exit
+      cd src && source ci/lib.sh && ci_heads && ci_gcp && ci_crypto && ci_cert && ci_crypto root && ci_kube && ci_test_idp_seeds optional || exit
       export SCHEMATIC_OPERATOR_DIR=$PWD/deploy/bootstrap
       export SCHEMATIC_LOCAL_IMAGES=$REGISTRY
       bin/schematic-operator generate >/dev/null
-      E2E_CONFIGS=$PWD/deploy/bootstrap/configs E2E_JUNIT=$CI_PROJECT_DIR/e2e.xml deploy/e2e.sh
+      E2E_CONFIGS=$PWD/deploy/bootstrap/configs E2E_JUNIT=$CI_PROJECT_DIR/e2e.xml E2E_RESULTS=$CI_PROJECT_DIR/e2e.json deploy/e2e.sh
   # The functional suite's report (deploy/e2e.yaml), the evidence: GitLab's
-  # test report, every item by name, a waiting one as skipped.
+  # test report, every item by name, a waiting one as skipped; and each item's
+  # result with its owner, for the heads run's report (#112).
   artifacts:
     when: always
+    paths: [e2e.json]
     reports:
       junit: e2e.xml
+
+# The heads run's report (#112, ci/heads.sh): after test, whatever happened before it, from what the run
+# left (the heads, the lock, the failed builds, the suite's results): the day's line, last in the log, and
+# report.json, an issue a failing case on its owner and one to close a case that passes, which the looper
+# files (tacplus-dev/looper#342). Published in this project's generic package seatrials-heads (<date>,
+# latest) with the job token. It passes whatever the suite says: integration red holds no merge.
+heads-report:
+  stage: test
+  needs:
+    - { job: tools, artifacts: true }
+    - { job: images, artifacts: true }
+    - { job: test, artifacts: true }
+  rules:
+    - if: $FLEET_HEADS == "1"
+      when: always
+  script:
+    - cd src && E2E_RESULTS=$CI_PROJECT_DIR/e2e.json ci/heads.sh report && ci/heads.sh publish
+  artifacts:
+    when: always
+    paths: [heads/report.json, heads/line]
+    expire_in: 30 days
 
 # The test IdP's jobs run as test-idp-deploy, which reaches the namespace
 # tac-test-idp of the dev cluster (tacplus-dev/cluster's deployments.yaml), the
