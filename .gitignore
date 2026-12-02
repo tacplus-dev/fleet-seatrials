@@ -10,3 +10,4 @@ images/launcher/
 images/tacplus/
 __pycache__/
 security/
+releases.patch

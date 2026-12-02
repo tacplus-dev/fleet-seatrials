@@ -77,7 +77,16 @@ check "nothing is built or applied before the security job passes" \
 
 # --- dev rolls to each green main release, never back (#82) ---
 check "releases reads and checks the main release records (ci/releases.sh plan), as the deploy account in the cluster" \
-  '.releases.script | join("\n") | test("ci_gcp && ci_kube && ci/releases.sh plan")'
+  '.releases.script | join("\n") | test("ci_gcp && ci_kube \\|\\| exit\n *ci/releases.sh plan\n")'
+check "releases then relocks the fleet at them (ci/releases.sh lock), into releases.patch" \
+  '.releases.script | join("\n") | test("ci/releases.sh plan\n *RELEASES_PATCH=\\$CI_PROJECT_DIR/releases.patch ci/releases.sh lock")'
+check "releases hands releases.patch on as its artifact" '.releases.artifacts.paths | index("releases.patch") != null'
+for j in images generate diff apply test; do
+  check "$j waits for releases and takes its relock" \
+    "[.$j.needs[] | if type == \"object\" then select(.artifacts != false) | .job else . end] | index(\"releases\") != null"
+  check "$j applies the relock first (ci_releases), so it builds or renders the fleet at its releases" \
+    ".$j.script | join(\"\\n\") | test(\"source ci/lib.sh && ci_releases && \")"
+done
 check "releases is not manual and a failed releases fails the pipeline" \
   '.releases.when == "on_success" and .releases.allow_failure == false'
 check "generate waits for releases, so a record in doubt deploys nothing new" \

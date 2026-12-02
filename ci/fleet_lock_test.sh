@@ -10,6 +10,10 @@
 # give it, a release of fleet.yaml's line. Every locked commit carries what
 # images/build.sh builds its image from, its tacplus.yaml and its Dockerfile:
 # redo v0.1.5 had none, and the first deploy's images job failed on it (#68).
+# A service the deploy pipeline relocked at its main release (#82, ci/releases.sh
+# lock: `pinned: true`) is at its record instead: the commit and image
+# releases.yaml names, its version main-<12 hex> of that commit, its image that
+# commit's by digest.
 # Needs bash, git (it reads the tags and the commits from GitHub) and yq.
 #
 #   ci/fleet_lock_test.sh
@@ -45,11 +49,18 @@ while read -r name stated; do
   repo=$(yq ".services[] | select(.name == \"$name\") | .repo" "$lock")
   commit=$(yq ".services[] | select(.name == \"$name\") | .commit" "$lock")
   image=$(yq ".services[] | select(.name == \"$name\") | .image // \"\"" "$lock")
-  [[ "$version" == "$stated".* ]] || { fail "$name: locked $version, not in its line $stated"; continue; }
-  [ -z "$image" ] || fail "$name: locked with the image $image, under images: source"
-  tagged=$(tag_commit "$repo" "v$version")
-  [ -n "$tagged" ] && [ "$tagged" = "$commit" ] && ok "$name: v$version at its tag's commit ${commit:0:12}" \
-    || fail "$name: locked at '$commit', v$version of $repo is '$tagged'"
+  if [ "$(yq ".services[] | select(.name == \"$name\") | .pinned // false" "$lock")" = true ]; then
+    record=$(yq ".releases[]? | select(.name == \"$name\") | .commit + \" \" + .image" "$here/releases.yaml" 2>/dev/null)
+    [ "$version" = "main-${commit:0:12}" ] && [[ "$image" =~ /$(basename "${repo%.git}"):main-${commit:0:12}@sha256:[0-9a-f]{64}$ ]] &&
+      [ "$record" = "$commit $image" ] && ok "$name: $version at its record, $image" ||
+      { fail "$name: pinned at $version ($commit, $image), not its record in releases.yaml [$record]"; continue; }
+  else
+    [[ "$version" == "$stated".* ]] || { fail "$name: locked $version, not in its line $stated"; continue; }
+    [ -z "$image" ] || fail "$name: locked with the image $image, under images: source"
+    tagged=$(tag_commit "$repo" "v$version")
+    [ -n "$tagged" ] && [ "$tagged" = "$commit" ] && ok "$name: v$version at its tag's commit ${commit:0:12}" \
+      || fail "$name: locked at '$commit', v$version of $repo is '$tagged'"
+  fi
   # What images/build.sh builds the image from: the service's tacplus.yaml and its Dockerfile.
   dir=$tmp/$name
   if git init -q "$dir" && git -C "$dir" fetch -q --depth 1 "$repo" "$commit" 2>/dev/null; then

@@ -17,13 +17,16 @@
 #   releases  every service's main release record read and checked (#82, ci/releases.sh): one
 #             that cannot be read, is malformed, is older than what is deployed or was built
 #             with another tacplus than tacplus's own main release (D4) holds the fleet where
-#             it is; generate waits for it
+#             it is; then the fleet relocked at those releases (tacplus fleet build, releases.yaml),
+#             checked, every Go service built at its locked commit, as releases.patch, which
+#             every job that builds or renders applies (ci_releases); they all wait for it
 #   cert      the pipeline owns the certificate (#35, ci/cert.sh): checks the current version
 #             of the secret tls-seatrials and, when lego says so (missing, expired, or due by
 #             ARI or the last third of its lifetime), obtains a new one by ACME DNS-01 as a new
 #             version; hands the version on to every job that renders
 #   images    images/build.sh changed on Cloud Build, waiting for every build: the services' and
-#             the fleet's operator's (#76)
+#             the fleet's operator's (#76); a service at its main release is not built, its
+#             release image copied by digest (#82)
 #   generate  schematic-operator generate with the fleet's key material and that certificate
 #             version (the gateway's, CERT_CHAIN); the routing policy checked
 #   diff      what an apply would change, by object name; records the render's digest
@@ -263,14 +266,25 @@ security:
 # the cluster. A record it cannot read, a malformed one, one behind or
 # diverged from the deployed release, or one built with another tacplus than
 # tacplus's main release fails it, and generate waits for it: dev stays where
-# it is. A service with no main release stays on its tag; none rolls until the
-# lock can follow a release (tacplus-dev/tacplus#981).
+# it is. A service with no main release stays on its tag. Then it relocks the
+# fleet at the releases (ci/releases.sh lock: tacplus fleet build reading
+# releases.yaml, tacplus-dev/tacplus#981), checks the new lock and builds every
+# Go service at its locked commit against the fleet's compiler (D4), and hands
+# what the relock changed on as releases.patch: images, generate, diff, apply
+# and test apply it (ci_releases) and never read a record, so a record that
+# moves while the pipeline runs cannot split diff from apply.
 releases:
   stage: releases
   needs: [tools, checks]
   environment: { name: seatrials, action: prepare }
   script:
-    - cd src && source ci/lib.sh && ci_gcp && ci_kube && ci/releases.sh plan
+    - |
+      cd src && source ci/lib.sh && ci_gcp && ci_kube || exit
+      ci/releases.sh plan
+      RELEASES_PATCH=$CI_PROJECT_DIR/releases.patch ci/releases.sh lock
+  artifacts:
+    paths: [releases.patch]
+    expire_in: 1 day
 
 # The certificate (#35; tacplus-dev/roadmap decisions/certificates-by-pipeline-2026-11-03.md):
 # ci/cert.sh checks the current version and has lego obtain or renew it, as
@@ -292,9 +306,9 @@ cert:
 
 images:
   stage: images
-  needs: [checks, security]
+  needs: [checks, security, releases]
   script:
-    - cd src && source ci/lib.sh && ci_github && ci_gcp && WAIT=1 images/build.sh changed
+    - cd src && source ci/lib.sh && ci_releases && ci_github && ci_gcp && WAIT=1 images/build.sh changed
   timeout: 2h
 
 # A job's setup is an && list; one followed by more lines ends with `|| exit`:
@@ -307,7 +321,7 @@ generate:
   environment: { name: seatrials, action: prepare }
   script:
     - |
-      cd src && source ci/lib.sh && ci_gcp && ci_crypto && ci_cert || exit
+      cd src && source ci/lib.sh && ci_releases && ci_gcp && ci_crypto && ci_cert || exit
       export SCHEMATIC_OPERATOR_DIR=$PWD/deploy/bootstrap
       export SCHEMATIC_LOCAL_IMAGES=$REGISTRY
       bin/schematic-operator generate
@@ -315,11 +329,11 @@ generate:
 
 diff:
   stage: diff
-  needs: [tools, cert, images, generate]
+  needs: [tools, releases, cert, images, generate]
   environment: { name: seatrials, action: prepare }
   script:
     - |
-      cd src && source ci/lib.sh && ci_gcp && ci_crypto && ci_cert && ci_kube || exit
+      cd src && source ci/lib.sh && ci_releases && ci_gcp && ci_crypto && ci_cert && ci_kube || exit
       # A claim that never bound cannot be diffed against a render that asks another size of it ("spec is
       # immutable after creation ... for bound claims", pipeline 3122317467): it is made again first.
       deploy/unattachable-volumes.sh
@@ -346,12 +360,12 @@ diff:
 # size in the place of one that never bound; after, for a StatefulSet's.
 apply:
   stage: apply
-  needs: [tools, cert, diff]
+  needs: [tools, releases, cert, diff]
   environment: { name: seatrials, action: start }
   resource_group: seatrials
   script:
     - |
-      cd src && source ci/lib.sh && ci_github && ci_gcp && ci_crypto && ci_cert && ci_kube || exit
+      cd src && source ci/lib.sh && ci_releases && ci_github && ci_gcp && ci_crypto && ci_cert && ci_kube || exit
       ci/releases.sh guard
       deploy/unattachable-volumes.sh
       deploy/diff.sh
@@ -424,12 +438,12 @@ client-steps:
 # (e2e-T, in place of its earlier one) and delete kernel's pods, so the job runs one at a time with apply.
 test:
   stage: test
-  needs: [tools, cert, apply]
+  needs: [tools, releases, cert, apply]
   environment: { name: seatrials, action: verify }
   resource_group: seatrials
   script:
     - |
-      cd src && source ci/lib.sh && ci_gcp && ci_crypto && ci_cert && ci_crypto root && ci_kube && ci_test_idp_seeds optional || exit
+      cd src && source ci/lib.sh && ci_releases && ci_gcp && ci_crypto && ci_cert && ci_crypto root && ci_kube && ci_test_idp_seeds optional || exit
       export SCHEMATIC_OPERATOR_DIR=$PWD/deploy/bootstrap
       export SCHEMATIC_LOCAL_IMAGES=$REGISTRY
       bin/schematic-operator generate >/dev/null

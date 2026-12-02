@@ -127,7 +127,7 @@ repository's main release by digest and records it in tacplus-dev/build's generi
 repo <repo>
 branch main
 commit <40 hex>
-image us-docker.pkg.dev/jody1-328023/tacplus/<repo>:main-<commit, 12 hex>@sha256:<64 hex>
+image us-central1-docker.pkg.dev/tacplus-ci/releases/<repo>:main-<commit, 12 hex>@sha256:<64 hex>
 tacplus <40 hex> <image by digest>      the tacplus it was built with (tacplus-dev/looper#262)
 run <the pipeline>
 at <UTC time>
@@ -152,7 +152,8 @@ version is a tag's (`0.1.7`) or a main release's (`main-<12 hex>`). The **deploy
     job, naming the record and why. `generate` waits for it, so the whole fleet stays where it is and the failure
     is seen. The whole fleet holds, not only the one service, because a partial roll would mix contracts that no
     lock has checked.
-  - **No release yet.** A service with no main release (404) stays on its tag. GitLab also answers 404 for a
+  - **No release yet.** A service with no main release (404) stays on its tag, unless a main release of it is
+    deployed: going back to a tag is refused. GitLab also answers 404 for a
     package of a project the token may not read. So until tacplus-dev/build admits this project
     (tacplus-dev/looper#262), every service reads as having no main release.
 - **`apply`**, inside the resource group `seatrials`, refuses a set older than the deployed one before it applies
@@ -161,17 +162,31 @@ version is a tag's (`0.1.7`) or a main release's (`main-<12 hex>`). The **deploy
   overlap can't put an older set on after a newer one, whichever finishes last. This sits on top of the record's
   own ordering: the release build never moves a record back.
 
-**What doesn't roll yet:** the lock. The operator renders the fleet's contracts (`build/proto`, the generated config)
-from `fleet.lock`, which `tacplus fleet build` resolves at each line's newest tag. Running a main image beside them
-would run main's code against the tag's contracts. So until `tacplus fleet build` can lock a service at a release's
-commit and image (tacplus-dev/tacplus#981), `releases` checks every record and names the release each service would
-roll to, but dev deploys its tags.
+**The roll.** The operator renders the fleet's contracts (`build/proto`, the generated config) from `fleet.lock`, so
+running a main image beside a tag's lock would run main's code against the tag's contracts. The roll relocks instead:
 
-The roll will then generate the lock from the records. It will copy each release image by digest into
-`us-central1-docker.pkg.dev/tacplus-dev/seatrials/schematic/<service>`, which needs the deploy account to read the
-release registry (tacplus-dev/cloud#115). The operator then renders it by digest (`image_digests`,
-`deploy/bootstrap/images.yaml`). A green main release will start this pipeline (tacplus-dev/looper#262), with the
-daily schedule as the catch-up.
+- `plan` writes the releases it checked to `releases.yaml`, beside `fleet.yaml`: each service's `name`, `commit` and
+  `image`, as `tacplus fleet build` reads them (tacplus-dev/tacplus#981, from tacplus 2.8).
+- `releases` then runs `ci/releases.sh lock`. `tacplus fleet build` locks each named service at its commit: its
+  contract, `depends`, `contribute`, `inputs_digest` and `build/proto` are read there, its `image` is the record's by
+  digest, its `version` is `main-<12 hex>` and it is `pinned: true`. Every other service must stay at the commit
+  main's `fleet.lock` holds (a new tag is a relock on main first). The new lock is checked by
+  `ci/fleet_lock_test.sh` (a pinned service at its record) and `ci/closure_test.sh` builds every Go service at its
+  locked commit against the fleet's compiler (D4). What the relock changed is one patch, `releases.patch`, the job's
+  artifact. A relock that fails, or a check that fails, holds the fleet.
+- `images`, `generate`, `diff`, `apply` and `test` apply that patch first (`ci_releases`, `ci/releases.sh use`) and
+  never read a record, so a record that moves while the pipeline runs can't split `diff` from `apply`.
+- `images` builds no image for a pinned service. `images/build.sh` checks that its release image has every platform
+  in `images/pins.yaml` (`arm64`), then copies it by digest into
+  `us-central1-docker.pkg.dev/tacplus-dev/seatrials/schematic/<service>` (tagged `main-<12 hex>`), once. That needs
+  the deploy account to read the release registry, `us-central1-docker.pkg.dev/tacplus-ci/releases`
+  (tacplus-dev/cloud#115). `images/build.sh digests` names it by that digest in `image_digests`
+  (`deploy/bootstrap/images.yaml`), so the operator renders it by digest.
+- A compiler without tacplus#981 (`images/pins.yaml`'s `tacplus_commit` is not a descendant of tacplus `824392a3`;
+  the fleet is on 2.6.16 until its move to 2.8, #73) can't lock a main release: `lock` says so, rolls nothing and
+  passes, and dev deploys its tags.
+
+A green main release starts this pipeline (tacplus-dev/looper#262), with the daily schedule as the catch-up.
 
 There is no rollback by redeploy: a bad main release is undone by a newer one (a revert on main, then the next
 release). Production is not this repository. It rolls from its protected release branch's record
