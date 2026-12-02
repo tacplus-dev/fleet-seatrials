@@ -1,0 +1,1 @@
+- 2026-12-02 looper issue client-steps fails: 'ping served by spiffe://tacplus.dev/tenants/741kqltx/services/tenantecho, not alpha's' though 741kqltx is alpha's tid (#124)
