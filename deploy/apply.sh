@@ -40,6 +40,9 @@ ns=$(deploy/namespaces.sh platform)
 deployment=$(yq '.deployment // ""' deploy/bootstrap/operator.yaml)
 [ -n "$deployment" ] || { echo "deploy/bootstrap/operator.yaml names no deployment: the operator is installed only in a deployment's namespace" >&2; exit 1; }
 bin/schematic-operator generate
+# By digest, as deploy/diff.sh renders: each service's image of the lock's fingerprint (images/build.sh digests),
+# so a new image changes its pod template and the pods roll (#73, #99). The chart's operator renders with it too.
+images/build.sh digests > deploy/bootstrap/images.yaml
 digest=sha256:$(bin/schematic-operator apply --dry-run | sha256sum | cut -d' ' -f1)
 if [ "$digest" != "$RENDER_DIGEST" ]; then
   echo "refused: this render is $digest, not $RENDER_DIGEST, the one diff showed; run the pipeline again" >&2
@@ -52,9 +55,9 @@ trap 'rm -rf "$tmp"' EXIT
 commit=$(sed -n 's/^operator_commit: *//p' images/pins.yaml)
 git clone -q https://github.com/tacplus-dev/operator.git "$tmp/operator" && git -C "$tmp/operator" checkout -q "$commit"
 # The config directory but what the chart mounts on its own (operator.yaml,
-# crypto.yaml) and what the operator generates there (configs/), as the
-# chart's config.bundle: a base64 tar.gz, the same bytes for the same files.
-find deploy/bootstrap -mindepth 1 -maxdepth 1 ! -name operator.yaml ! -name crypto.yaml ! -name configs \
+# crypto.yaml, images.yaml) and what the operator generates there (configs/), as
+# the chart's config.bundle: a base64 tar.gz, the same bytes for the same files.
+find deploy/bootstrap -mindepth 1 -maxdepth 1 ! -name operator.yaml ! -name crypto.yaml ! -name images.yaml ! -name configs \
   -printf '%f\n' | LC_ALL=C sort > "$tmp/bundle.list"
 tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C deploy/bootstrap -cf - -T "$tmp/bundle.list" |
   gzip -n | base64 -w0 > "$tmp/bundle.b64"
@@ -65,7 +68,7 @@ helm upgrade --install schematic-operator "$tmp/operator/helm" --namespace "$ns"
   --set-string operator.deployment="$deployment" --set-string operator.image="$image" \
   --set-string operator.imagePullSecret= --set-string operator.localImages="$SCHEMATIC_LOCAL_IMAGES" \
   --set-file config.settings=deploy/bootstrap/operator.yaml --set-file config.crypto=deploy/bootstrap/crypto.yaml \
-  --set-file config.bundle="$tmp/bundle.b64" ||
+  --set-file config.images=deploy/bootstrap/images.yaml --set-file config.bundle="$tmp/bundle.b64" ||
   { echo "the operator did not come up in $ns:" >&2
     kubectl logs -n "$ns" deployment/schematic-operator --all-containers --tail=80 2>&1 | sed 's/^/operator| /' >&2
     exit 1; }
