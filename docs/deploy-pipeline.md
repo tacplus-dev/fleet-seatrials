@@ -190,8 +190,13 @@ as that account, and it never makes the `TenantNamespace`s (#76). [`deploy/apply
    `operator_commit`), the release `schematic-operator` in `tac-seatrials`, as the deploy account, with `helm` (`bin/helm`, which `ci/tools.sh` builds):
    in-cluster mode for the deployment `seatrials`, the fleet's own operator image by digest
    (`images/build.sh operator-ref`), the registry the render names (`localImages`), and the generated config
-   directory, `deploy/bootstrap`: `operator.yaml`, `crypto.yaml`, and the rest (`services/`, `tenants/`) as the
-   chart's bundle. These are the inputs `diff`'s render was made from, so the operator renders the same.
+   directory, `deploy/bootstrap`: `operator.yaml`, `crypto.yaml`, `images.yaml`, and the rest (`services/`,
+   `tenants/`) as the chart's bundle. These are the inputs `diff`'s render was made from, so the operator renders
+   the same. `images.yaml` (`images/build.sh digests`, which `diff` and `apply` both write before they render) pins
+   each service's image by the digest of its `fp-<fingerprint>` tag, the image built from the lock, so the render
+   names `schematic/<service>@sha256:…`: a new image changes the pod template and the pods roll. By `:local`
+   alone the template never changed, and a new image never reached a running pod (deploy AE ran gateway 0.2.0 on a
+   lock of 0.3.1: #73, #99). A service whose image is not built refuses the render.
    [`deploy/operator-post-render.sh`](../deploy/operator-post-render.sh) pins the chart's `busybox:latest` init
    container to `operator_init_image`, and adds the operator's Role and RoleBinding in `tac-seatrials`
    ([`deploy/operator-role.yaml`](../deploy/operator-role.yaml): the chart's own Role, each rule within

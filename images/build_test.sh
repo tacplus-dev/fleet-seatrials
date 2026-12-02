@@ -369,6 +369,24 @@ out=$(platforms_run "platforms: [arm64]" operator-ref 2>&1) &&
   { [[ "$out" == *"no operator image fp-$fp_operator"* ]] && echo "ok   operator-ref fails, saying so, when the image is not built" ||
     { echo "FAIL operator-ref with no image: [$out]"; failures=$((failures + 1)); }; }
 
+# digests: the operator's images.yaml, each service of the lock by the digest of
+# its image of this fingerprint (fp-<hash>), never by :local, which names
+# whatever was pushed last and leaves the pod templates as they were, so a new
+# image never rolled (#73, #99: deploy AE ran gateway 0.2.0 on a 0.3.1 lock).
+service_fps=$(platforms_run "platforms: [arm64]" fingerprint | awk '$1 != "tacplus-build" && $1 != "operator" { printf "fp-%s ", $2 }')
+out=$(STUB_SERVICE_TAGS="$service_fps" platforms_run "platforms: [arm64]" digests)
+check "digests: an image_digests entry for every service of the lock, building nothing" \
+  "$(head -1 <<<"$out") $(grep -c "^  [a-z]*: sha256:$(printf '%064d' 7)$" <<<"$out") $(grep -c '^builds submit ' "$work/log")" \
+  "image_digests: $services 0"
+check "digests: gateway's is its image of this fingerprint" \
+  "$(grep -c "^artifacts docker images describe us-central1-docker.pkg.dev/tacplus-dev/seatrials/schematic/gateway:$(grep -o 'fp-[0-9a-f]*' <<<"$service_fps" | sed -n "$(awk '/^    - name: / { n++ } /^    - name: gateway$/ { print n; exit }' "$here/../fleet.lock")p") " "$work/log")" 1
+check "digests: never by :local" "$(grep -c ':local ' "$work/log")" 0
+out=$(STUB_SERVICE_TAGS="${service_fps#* }" platforms_run "platforms: [arm64]" digests 2>&1) &&
+  { echo "FAIL digests passes with a service unbuilt: [$out]"; failures=$((failures + 1)); } ||
+  { [[ "$out" == *"no $(awk '/^    - name: / { print $3; exit }' "$here/../fleet.lock") image fp-"* ]] &&
+      echo "ok   digests fails, naming the service, when an image is not built" ||
+    { echo "FAIL digests with an image unbuilt: [$out]"; failures=$((failures + 1)); }; }
+
 # A registry's transient 5xx or 429 on a push is retried with backoff (#74):
 # one 502 on eventbus's :local manifest PUT failed a whole deploy. The image
 # step's script runs here as Cloud Build would run it, its substitutions made,

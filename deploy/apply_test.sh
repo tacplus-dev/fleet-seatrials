@@ -52,16 +52,24 @@ cat > "$tree/bin/schematic-operator" <<'EOF'
 echo "operator $*" >> "$STUB_LOG"
 case "$*" in
   generate) ;;
-  "apply --dry-run") cat "$STUB_MANIFEST" ;;
+  # It renders with the config directory's images.yaml, logged.
+  "apply --dry-run") echo "images.yaml: $(tr '\n' ' ' < "$SCHEMATIC_OPERATOR_DIR/images.yaml" 2>&1)" >> "$STUB_LOG"; cat "$STUB_MANIFEST" ;;
   *) echo "unexpected operator $*" >&2; exit 3 ;;
 esac
 EOF
 cat > "$tree/images/build.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "images/build.sh $*" >> "$STUB_LOG"
-[ "$*" = operator-ref ] || { echo "unexpected images/build.sh $*" >&2; exit 3; }
-[ -z "${STUB_NO_IMAGE:-}" ] || { echo "no operator image with fingerprint fp-x" >&2; exit 1; }
-echo "$STUB_IMAGE"
+case "$*" in
+  operator-ref)
+    [ -z "${STUB_NO_IMAGE:-}" ] || { echo "no operator image with fingerprint fp-x" >&2; exit 1; }
+    echo "$STUB_IMAGE" ;;
+  # The images.yaml of the services' images, or its refusal while one is not built (STUB_UNBUILT).
+  digests)
+    [ -z "${STUB_UNBUILT:-}" ] || { echo "no gateway image fp-x in the registry" >&2; exit 1; }
+    printf 'image_digests:\n  gateway: sha256:%064d\n' 7 ;;
+  *) echo "unexpected images/build.sh $*" >&2; exit 3 ;;
+esac
 EOF
 cat > "$work/bin/git" <<'EOF'
 #!/usr/bin/env bash
@@ -149,9 +157,14 @@ if applysh "applies the render diff showed, through the operator" applied "$work
   check "in cluster mode for the deployment, by the image's digest, from the fleet's registry, with no pull secret" \
     "$(helm_arg --set-string | sort | xargs)" \
     "operator.deployment=seatrials operator.image=$image operator.imagePullSecret= operator.localImages=us-central1-docker.pkg.dev/tacplus-dev/seatrials"
-  check "its settings and crypto are the generated config directory's" \
+  check "its settings, crypto and images are the generated config directory's" \
     "$(helm_arg --set-file | grep -v '^config.bundle=' | sed "s|$tree/||" | sort | xargs)" \
-    "config.crypto=deploy/bootstrap/crypto.yaml config.settings=deploy/bootstrap/operator.yaml"
+    "config.crypto=deploy/bootstrap/crypto.yaml config.images=deploy/bootstrap/images.yaml config.settings=deploy/bootstrap/operator.yaml"
+  # By digest (#73, #99): what it renders, and what the chart's operator renders, names each service's image of the
+  # lock's fingerprint, so a new image rolls its pods; by :local alone none ever did.
+  check "it renders with images/build.sh digests' images.yaml, and installs that" \
+    "$(grep '^images.yaml: ' "$work/log" | sort -u) $(xargs < "$tree/deploy/bootstrap/images.yaml")" \
+    "images.yaml: image_digests:   gateway: sha256:$(printf '%064d' 7)  image_digests: gateway: sha256:$(printf '%064d' 7)"
   check "the post-renderer pins its init container and adds its Role" "$(helm_arg --post-renderer)" "$tree/deploy/operator-post-render.sh"
   check "the bundle is the rest of the config directory, the generated configs/ left out" \
     "$(base64 -d "$work/bundle" | tar -tzf - | grep -v '/$' | xargs)" "services/kernel.yaml tenants/alpha/oauth.yaml"
@@ -184,6 +197,8 @@ applysh "refuses another kube context" refused "$work/render.yaml" RENDER_DIGEST
 applysh "refuses without the operator's image" refused "$work/render.yaml" RENDER_DIGEST="$want" STUB_NO_IMAGE=1 &&
   { check "nothing installed without the image" "$(grep -c '^helm ' "$work/log")" 0
     [[ "$out" == *"images job"* ]] && ok "the refusal names the images job" || fail "no image: [$out]"; }
+applysh "refuses while a service's image is not built" refused "$work/render.yaml" RENDER_DIGEST="$want" STUB_UNBUILT=1 &&
+  check "nothing installed without every service's image" "$(grep -c '^helm ' "$work/log")" 0
 applysh "fails when the operator does not come up" refused "$work/render.yaml" RENDER_DIGEST="$want" STUB_HELM_FAILS=1 &&
   { [[ "$out" == *"operator| waiting for tenant namespace"* ]] && ok "it shows the operator's log" || fail "helm failed: [$out]"; }
 applysh "fails when the operator applies another render" refused "$work/render.yaml" RENDER_DIGEST="$want" \

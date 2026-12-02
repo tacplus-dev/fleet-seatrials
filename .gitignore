@@ -5,6 +5,7 @@ charts/
 deploy/bootstrap/crypto.yaml
 deploy/bootstrap/ca.pem
 deploy/bootstrap/configs/
+deploy/bootstrap/images.yaml
 images/launcher/
 images/tacplus/
 __pycache__/

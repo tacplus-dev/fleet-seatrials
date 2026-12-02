@@ -35,6 +35,10 @@ want_ctx=gke_${GCP_PROJECT:-tacplus-dev}_${ZONE:-us-central1-a}_${CLUSTER:-dev}
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# The render is by digest: images.yaml names each service's image of the lock's fingerprint, so a new image changes
+# its pod template and the pods roll (by :local alone they never did: deploy AE ran gateway 0.2.0 on a 0.3.1 lock,
+# #73, #99). It fails while the registry lacks one: the images job builds them first.
+"$here/images/build.sh" digests > "$here/deploy/bootstrap/images.yaml"
 (cd "$here" && "$operator" apply --dry-run) > "$tmp/manifest.yaml"
 digest=sha256:$(sha256sum < "$tmp/manifest.yaml" | cut -d' ' -f1)
 echo "render $digest"

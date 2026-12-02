@@ -13,6 +13,7 @@
 #   images/build.sh fingerprint        # print each service's fingerprint and whether it is built
 #   images/build.sh operator           # the fleet's operator image (`all` and `changed` build it too)
 #   images/build.sh operator-ref       # print the operator image of this checkout, by digest; fail if unbuilt
+#   images/build.sh digests            # print the operator's images.yaml: each service's image by digest
 #   WAIT=1 images/build.sh changed     # and wait for every build submitted; fail if one fails
 #
 # Service builds are submitted asynchronously and run in parallel. With WAIT=1
@@ -219,6 +220,24 @@ operator_ref() {
   echo "$registry/schematic/operator@$digest"
 }
 
+# digests: the operator's images.yaml (an operator Config carrying only image_digests) on stdout: each service of
+# the lock by the digest of its image of this fingerprint, fp-<hash>. The operator then renders each one as
+# <registry>/schematic/<service>@<digest>, so a new image changes its pod template and the pods roll; by :local
+# alone the template never changes, and deploy AE (#99) ran gateway 0.2.0 on a lock of 0.3.1 (#73). Never :local,
+# which names whatever any build pushed last. Fails, naming each service the registry has no such image of.
+digests() {
+  local s fp digest missing=0
+  echo "image_digests:"
+  for s in $(services); do
+    fp=$(fingerprint "$s")
+    digest=$(gcloud artifacts docker images describe "$registry/schematic/$s:fp-$fp" --format 'value(image_summary.digest)' 2>&1) &&
+      [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] ||
+      { echo "no $s image fp-$fp in $registry/schematic/$s (images/build.sh changed builds it): $digest" >&2; missing=1; continue; }
+    echo "  $s: $digest"
+  done
+  [ "$missing" = 0 ] || exit 1
+}
+
 # failed_log NAME ID: the last 80 lines of a failed build's log, each under the
 # service's name, so its cause is in the job's trace (#67): the deploy pipeline
 # has no Console. gcloud reads it from the build bucket, where the deploy
@@ -257,6 +276,7 @@ case "${1:-}" in
   all) ensure_build_image; for s in $(services); do build_service "$s"; done; build_operator ;;
   operator) ensure_build_image; build_operator ;;
   operator-ref) operator_ref ;;
+  digests) digests ;;
   fingerprint)
     if built "$build_image" "$build_fp"; then echo "tacplus-build $build_fp built"; else echo "tacplus-build $build_fp NEEDS BUILD"; fi
     for s in $(services); do
@@ -285,7 +305,7 @@ case "${1:-}" in
         build_service "$s"
       done
     fi ;;
-  "") echo "usage: images/build.sh build-image | all | changed | fingerprint | operator | operator-ref | <service>..." >&2; exit 2 ;;
+  "") echo "usage: images/build.sh build-image | all | changed | fingerprint | operator | operator-ref | digests | <service>..." >&2; exit 2 ;;
   *) ensure_build_image; for s in "$@"; do build_service "$s"; done ;;
 esac
 wait_builds

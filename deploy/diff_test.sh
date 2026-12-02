@@ -131,14 +131,24 @@ EOF
 cat > "$work/bin/schematic-operator" <<'EOF'
 #!/usr/bin/env bash
 [ "$*" = "apply --dry-run" ] || { echo "unexpected operator $*" >&2; exit 3; }
+# What it renders with: the config directory's images.yaml, kept as STUB_SEEN.
+[ -z "${STUB_SEEN:-}" ] || cat "$SCHEMATIC_OPERATOR_DIR/images.yaml" > "$STUB_SEEN" 2>&1
 cat "$STUB_MANIFEST"
 EOF
 chmod +x "$work/bin/"*
 # The tree diff.sh runs in: its operator.yaml names a deployment, so its
 # platform namespace is tac-seatrials and its tenant namespaces
 # tac-seatrials-<tid> (deploy/namespaces.sh, #4).
-mkdir -p "$work/dtree/deploy/bootstrap"
+mkdir -p "$work/dtree/deploy/bootstrap" "$work/dtree/images"
 cp "$here/diff.sh" "$here/diff-names.sh" "$here/namespaces.sh" "$work/dtree/deploy/"
+# images/build.sh digests: the images.yaml of the images built, or its refusal while one is not (STUB_UNBUILT).
+cat > "$work/dtree/images/build.sh" <<'EOF'
+#!/usr/bin/env bash
+[ "$*" = digests ] || { echo "unexpected images/build.sh $*" >&2; exit 3; }
+[ -z "${STUB_UNBUILT:-}" ] || { echo "no gateway image fp-x in the registry" >&2; exit 1; }
+printf 'image_digests:\n  gateway: sha256:%064d\n' 7
+EOF
+chmod +x "$work/dtree/images/build.sh"
 printf 'deployment: seatrials\ntenants: [alpha]\ntenant_ids: {alpha: 741kqltx}\n' > "$work/dtree/deploy/bootstrap/operator.yaml"
 le_deploy letsencrypt:a > "$work/with-le.yaml"; printf -- '---\n' >> "$work/with-le.yaml"; cm kernel-config one >> "$work/with-le.yaml"
 cm kernel-config one > "$work/without-le.yaml"
@@ -174,6 +184,13 @@ out=$(env PATH="$work/bin:$PATH" OPERATOR="$work/bin/schematic-operator" STUB_FI
   ok "diff.sh a StatefulSet Kubernetes will not patch is named as a change, and the rest is diffed without it" ||
   fail "diff.sh forbidden StatefulSet: status $status; out=[$out]; diffed $(grep -c . "$work/diffed-set" 2>/dev/null) lines"
 diffsh "a forbidden StatefulSet beside another failure still fails" fail same "$work/with-set.yaml" STUB_FORBIDDEN_SET=kernel STUB_ALSO_FAILS=1
+# The render is by digest (#73, #99): the operator renders with images.yaml, each service's image of the lock's
+# fingerprint, so a new image changes its pod template and rolls; with an image unbuilt there is no render.
+env PATH="$work/bin:$PATH" OPERATOR="$work/bin/schematic-operator" STUB_FIXTURE="$work/same" STUB_MANIFEST="$work/with-le.yaml" \
+  STUB_SEEN="$work/seen" "$work/dtree/deploy/diff.sh" > /dev/null 2>&1
+[ "$(cat "$work/seen" 2>/dev/null)" = "$(printf 'image_digests:\n  gateway: sha256:%064d' 7)" ] &&
+  ok "diff.sh renders with images/build.sh digests' images.yaml" || fail "diff.sh rendered with [$(cat "$work/seen" 2>/dev/null)]"
+diffsh "an image the lock names but the registry lacks fails" fail same "$work/with-le.yaml" STUB_UNBUILT=1
 diffsh "another kube context is refused" fail same "$work/with-le.yaml" STUB_CONTEXT=gke_prod
 diffsh "the old cluster (jody1's seatrials) is refused" fail same "$work/with-le.yaml" \
   STUB_CONTEXT=gke_old-project_us-central1-a_seatrials
