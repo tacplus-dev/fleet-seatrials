@@ -33,7 +33,7 @@ deployed from a laptop or held on one (Jody, 2026-10-29; #17; tacplus-dev/roadma
 | test | `client-steps` | Manual, after `apply`, environment `seatrials`: the README's first-time client steps as the root credential (`ci_crypto root`, as `seatrials-deploy`), [`deploy/client-steps.sh`](../deploy/client-steps.sh): each tenant made once, a fresh pipeline pair `ci-<tenant>` in place of its earlier one, and a ping that tenant's instance serves ([below](#the-root-credential-and-the-client-steps)). |
 | test | `test` | After `apply`: the functional end-to-end suite, [`deploy/e2e.sh`](../deploy/e2e.sh) on [`deploy/e2e.yaml`](../deploy/e2e.yaml) ([below](#the-functional-suite)). Each item is a named test that passes, fails, or waits on the open issues it names. The report is the job's JUnit test report. |
 
-Every pipeline deploys: tools, checks, releases, cert, images, generate, diff, then `apply` and `test`, and `test-idp-signin` once the test IdP is set up. A `diff` that fails stops it before `apply`. A daily schedule runs the same pipeline ([below](#the-daily-schedule)).
+Every pipeline deploys: tools, checks, releases, cert, images, generate, diff, then `apply` and `test`, and `test-idp-signin` once the test IdP is set up. A `diff` that fails stops it before `apply`. A daily schedule runs the same pipeline ([below](#the-daily-schedule)), and a second one runs it on every component's head ([the heads run](#the-heads-run), with its own job `heads-report`).
 
 ### The security job
 
@@ -278,6 +278,65 @@ production), and every gateway serves it with no restart. The schedule lives in 
 this repository: set it up once (Build, Pipeline schedules, New schedule), target branch `main`, daily, for
 example `17 5 * * *` UTC, with no variables. The parent pipeline's `workflow` already admits `schedule`, and
 `ci/pipeline_test.sh` checks that nothing skips `cert` or the apply on one.
+
+### The heads run
+
+Each day a second schedule builds every component's head together, deploys it to seatrials with this same
+pipeline, runs the functional suite, and files each failing case on the component that owns it (#112;
+tacplus-dev/roadmap `decisions/release-cycle-2026-12-01.md`, rule 6: the release is the first tacplus release on
+which this fleet passes end to end, and this is how far that is, every day). [`ci/heads.sh`](../ci/heads.sh) does
+it; [`ci/heads_test.sh`](../ci/heads_test.sh) tests it.
+
+**The heads.** A component's head is its main release: main's head as its own release build published it, the
+record `release-<repo>/main/record` ([above](#dev-rolls-to-each-green-main-release-never-back); `ci/releases.sh
+heads` reads them all).
+
+- **tacplus**: its main release's commit. `ci/tools.sh` builds `bin/tacplus` from it, and `images/build.sh` builds
+  the build image every service is built in from it, recorded by digest (`images/build.sh build-image-ref`). It is
+  stamped `<its newest release tag>-seatrials-heads` (`images/pins.yaml`'s `tacplus_version`), so a service that
+  needs a newer tacplus than the fleet's line is locked, not refused.
+- **every service**: its main release, by commit and image digest, in `releases.yaml`. `tacplus fleet build` locks
+  it at that commit (tacplus-dev/tacplus#981): its contract, `depends`, contributions and `build/proto` are the
+  commit's. The fleet still builds every image itself from the locked commit (`images: source`); the release's
+  image is recorded in the lock. A service with no main release yet stays on its line's tag, and the report says so.
+- **the operator**: its main head (it publishes no release), generated against the heads' `build/proto`.
+
+**How it runs.** A schedule whose description starts with `heads` runs it: `fleet-plan` writes `FLEET_HEADS: "1"`
+into the child pipeline, as it writes `FLEET_COMMIT` (no pipeline variable). Then:
+
+| Job | In the heads run |
+| --- | --- |
+| `tools` | `ci/heads.sh resolve` first, with the job token, before `ci_github` drops it: the records read, `images/pins.yaml` (tacplus's commit and stamp, the operator's commit) and `releases.yaml` written into the overlay `heads/overlay` and the checkout. `ci/tools.sh` builds that tacplus, and `ci/heads.sh lock` runs `tacplus fleet build` with it before the operator and the client are built: `fleet.lock` and `build/proto` into the overlay. `heads/` is the job's artifact, failed or not. |
+| `images`, `generate`, `diff`, `apply`, `test` | `ci_heads` (`ci/heads.sh apply`) puts the overlay in the checkout first: every image, render and check is the heads'. `images` keeps each failed build's log (`heads/images/<service>.log`) and the build image's digest. `test` keeps each case's result, with its owner (`E2E_RESULTS`, `e2e.json`). |
+| `releases`, and `apply`'s guard and record | The heads are a trial, not a set the lock rolls to: `ci/releases.sh` checks and records nothing, saying so. The deployed set stays the lock's, so the next deploy of the lock puts dev back, unrefused. |
+| `checks`, `security`, `cert` | As always, on the repository as it is. |
+| `heads-report` | After `test`, whatever happened before it (`when: always`), in the heads run alone: `ci/heads.sh report`, then `ci/heads.sh publish`. |
+
+**The report.** Each case of the suite passed, failed or waits, on its owner, `deploy/e2e.yaml`'s `owner`
+([the functional suite](#the-functional-suite)). A run that did not reach the suite is a case too: `heads/resolve`
+(the records), `heads/lock` (`tacplus fleet build` of the heads) and `heads/deploy` are this repository's, and
+`build/<service>` (a service's image that did not build, with the end of its build's log) is that service's
+(`build/operator` the operator's). `heads/report.json` holds the line, the counts, the heads, every case, the owners
+with open failures, `file` (an issue per failing case, on its owner: the title `seatrials heads: <case> fails`, the
+label `bug`, and a body with the case, the heads, the pipeline and the end of its log) and `close` (the title of each
+case that passed, whose open issue closes). The day's line is the job's last:
+
+```
+seatrials heads 2026-12-02: 11 passed, 5 failed, 10 waiting; open failures: tacplus-dev/gateway (4), tacplus-dev/operator (1)
+```
+
+`ci/heads.sh publish` puts `report.json` and `line` in this project's generic package `seatrials-heads`, under the
+day's date and under `latest`, with the job's own token, in a header file. The looper reads it there and files it
+(tacplus-dev/looper#342, item 4): an open issue of that title on the owner gets a comment, a missing one is opened, a
+case that passes closes its issue. The hub's daily report takes the line.
+
+**Integration red holds no merge.** Nothing waits on this pipeline: not a component's merges, nor this
+repository's, whose merges are gated by `gates.yaml`'s build alone. `heads-report` passes whatever the suite says;
+it fails only when it cannot write or publish the report.
+
+**Set it up once** (the hub): Build, Pipeline schedules, New schedule, description `heads (#112)`, target branch
+`main`, daily, at another time than the deploy's (for example `47 6 * * *` UTC), no variables. The schedule's owner
+must be able to deploy to `seatrials`, as for the daily schedule.
 
 ## Secrets
 
@@ -648,6 +707,7 @@ Deploy jobs never share a VM with agent jobs. Every job here, `fleet-plan` inclu
    green, and `apply` then deploys by itself.
 7. Add [the daily schedule](#the-daily-schedule): it renews the certificate when due, and its `apply` puts
    main back on any drift.
+8. Add [the heads run](#the-heads-run)'s schedule, described `heads (#112)`.
 
 ## The test IdP
 
@@ -737,7 +797,8 @@ The `test` job runs every platform capability SeaBeam relies on against the depl
 SeaBeam starts once the suite is green on the cluster seatrials deploys to, now `dev` (Jody, 2026-10-31, of the
 `tacplus` cluster it replaced: "I just mean everything
 works"). Each item of [`deploy/e2e.yaml`](../deploy/e2e.yaml) is a named test (`capability/test`) that says
-what it proves. It has either a `run` that passes or fails, or the open issues it `waits_on`. An item that
+what it proves, and its `owner`, the component (`owner/repo`) whose behaviour it checks, on which
+[the heads run](#the-heads-run) files its failure. It has either a `run` that passes or fails, or the open issues it `waits_on`. An item that
 can't run yet is reported as **WAITING**, with those issues and why, and is never left out. In GitLab's test
 report it shows as *skipped*. The suite fails if any item that ran failed. `deploy/e2e.sh --list` lists the
 items, and `deploy/e2e_test.sh` tests the runner.

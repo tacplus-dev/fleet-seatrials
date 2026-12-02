@@ -202,6 +202,13 @@ ci_cert() {
   echo "cert: the secret $CERT_SECRET, version $CERT_VERSION, is the gateway's certificate"
 }
 
+# ci_heads: in the heads run (FLEET_HEADS=1, #112), the heads the tools job resolved and locked are this
+# checkout's (ci/heads.sh apply: images/pins.yaml, releases.yaml, fleet.lock, build/proto); otherwise nothing.
+ci_heads() {
+  [ "${FLEET_HEADS:-}" = 1 ] || return 0
+  "$fleet/ci/heads.sh" apply
+}
+
 # ci_cleanup: removes what the job put in place (after_script; the VM goes too).
 ci_cleanup() {
   rm -rf "$ci_tmp" "$fleet/deploy/bootstrap/crypto.yaml" "$fleet/deploy/bootstrap/ca.pem" \

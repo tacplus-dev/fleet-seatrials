@@ -22,7 +22,8 @@
 # ci_crypto places the fleet's key material from Secret Manager, and it and the
 # init-secrets job refuse a job that still holds a GitLab variable of the old
 # way (#44); `ci_crypto root` places the root credential alone, in the job's
-# SEATRIALS_HOME, for the client-steps job (#77). Needs
+# SEATRIALS_HOME, for the client-steps job (#77). ci_heads puts the heads run's
+# overlay in the checkout, and does nothing outside that run (#112). Needs
 # bash, yq and openssl.
 #
 #   ci/lib_test.sh
@@ -391,6 +392,30 @@ else
   ! grep -q 'init-secrets.sh ran' "$work/out" && grep -q 'the job holds the GitLab variable FLEET_INIT_TOKEN' "$work/out" &&
     ! grep -q glpat-x "$work/out" &&
     ok "init-secrets refuses a job that still holds FLEET_INIT_TOKEN, never printing it" || fail "init-secrets, token: $(cat "$work/out")"
+fi
+
+# --- ci_heads (#112) ----------------------------------------------------------
+
+# The heads run's overlay, put in the checkout by ci/heads.sh apply; outside it, nothing.
+printf '#!/usr/bin/env bash\necho "heads.sh $*"; [ -z "${HEADS_FAIL:-}" ] || { echo "no heads to deploy" >&2; exit 1; }\n' > "$src/ci/heads.sh"
+chmod +x "$src/ci/heads.sh"
+if job -- 'cd src && source ci/lib.sh && ci_heads && echo "next ran"'; then
+  ! grep -q 'heads.sh' "$work/out" && grep -q 'next ran' "$work/out" && ok "ci_heads does nothing outside the heads run" ||
+    fail "ci_heads outside the heads run: $(cat "$work/out")"
+else
+  fail "ci_heads outside the heads run failed: $(cat "$work/out")"
+fi
+if job FLEET_HEADS=1 -- 'cd src && source ci/lib.sh && ci_heads && echo "next ran"'; then
+  grep -qx 'heads.sh apply' "$work/out" && ok "ci_heads puts the heads in the checkout in the heads run (ci/heads.sh apply)" ||
+    fail "ci_heads in the heads run: $(cat "$work/out")"
+else
+  fail "ci_heads in the heads run failed: $(cat "$work/out")"
+fi
+if job FLEET_HEADS=1 HEADS_FAIL=1 -- 'cd src && source ci/lib.sh && ci_heads && echo "next ran"'; then
+  fail "ci_heads passed with no heads: $(cat "$work/out")"
+else
+  ! grep -q 'next ran' "$work/out" && grep -q 'no heads to deploy' "$work/out" && ok "ci_heads fails with no heads, saying so" ||
+    fail "ci_heads with no heads: $(cat "$work/out")"
 fi
 
 [ "$failed" = 0 ] && echo "lib tests passed" || { echo "lib tests failed"; exit 1; }
