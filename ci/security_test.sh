@@ -4,12 +4,13 @@
 #
 # Tests ci/security.sh (#36) on throwaway repositories: a planted secret fails
 # the job, an expired exception fails it, and a clean tree passes; a HIGH or
-# CRITICAL finding with a fix in what ships (the tree's lock files, an image this
-# repository deploys, #41, scanned for its nodes' platform) fails unless an
-# unexpired exception accepts it, one with no fix does not; one in CI tooling (a
-# pinned binary, the CI image) is reported, never failing (#72); a malformed
-# exception and a tool that cannot run fail, except Trivy on the CI image, whose
-# error is reported and passes (#79), while on a deployed image it fails; the JSON report is written either way. gitleaks is the real one, with
+# CRITICAL finding with a fix in what ships (the tree's lock files, the operator's
+# init image, #76) fails unless an unexpired exception accepts it, one with no fix
+# does not; one in tooling (a pinned binary, the CI image, #72, and the test IdP's
+# images, #116, scanned for their nodes' platform) is reported, never failing; a
+# malformed exception and a tool that cannot run fail, except Trivy on a tooling
+# image, whose error is reported and passes (#79), while on a shipped image it
+# fails; the JSON report is written either way. gitleaks is the real one, with
 # this repository's configuration. OSV-Scanner, govulncheck and Trivy are
 # stand-ins on PATH that answer what each case sets in $stub (their real runs
 # need the network and change with each day's databases). Needs git, gitleaks,
@@ -156,9 +157,9 @@ scan "a HIGH vulnerability with no fix does not fail" pass "$r"
 stubs
 r=$(repo image)
 trivy_critical > "$stub/trivy.json"
-scan "a CRITICAL in the CI image with a fix is CI tooling: reported, never failing" pass "$r" "CI tooling (reported, never failing)"
+scan "a CRITICAL in the CI image with a fix is tooling: reported, never failing" pass "$r" "Tooling (reported, never failing)"
 report "the CI image's finding is tooling, not blocking" '.findings | length == 1 and all(.scope == "tooling" and (.blocking | not) and .id == "CVE-2026-0002")'
-scan "the summary lists it, and counts it" pass "$r" "1 CI tooling (reported, never failing)"
+scan "the summary lists it, and counts it" pass "$r" "1 tooling (reported, never failing)"
 scan "the summary lists the finding" pass "$r" "tooling CRITICAL trivy CVE-2026-0002: libssl3@3.0.0 (registry.example.invalid/ci:1"
 exceptions "$r" CVE-2026-0002 2999-01-01
 scan "an exception still accepts a tooling finding" pass "$r" "accepted CVE-2026-0002: trivy CVE-2026-0002"
@@ -187,24 +188,27 @@ spec:
 EOF
 git -C "$r" add -A && git -C "$r" commit -qm idp
 trivy_critical > "$stub/trivy.json"
-scan "a CRITICAL with a fix in an image this repository deploys fails" fail "$r" "FAIL CRITICAL trivy CVE-2026-0002: libssl3@3.0.0 (registry.example.invalid/idp:1@sha256:0000"
-report "the deployed image's finding is shipped and blocking, the CI image's copy tooling" '
-  ([.findings[] | select(.where | contains("(registry.example.invalid/idp:1")) | [.scope, .blocking]] == [["shipped", true]])
+# The test IdP is test tooling, not what tacplus-dev releases (#116): its images'
+# findings are reported, never failing.
+scan "a CRITICAL with a fix in the test IdP's image is tooling: reported, never failing" pass "$r" "tooling CRITICAL trivy CVE-2026-0002: libssl3@3.0.0 (registry.example.invalid/idp:1@sha256:0000"
+report "the test IdP's image's finding is tooling, not blocking, as the CI image's" '
+  ([.findings[] | select(.where | contains("(registry.example.invalid/idp:1")) | [.scope, .blocking]] == [["tooling", false]])
   and ([.findings[] | select(.where | contains("(registry.example.invalid/ci:1:")) | [.scope, .blocking]] == [["tooling", false]])'
 jq -e '.images == ["registry.example.invalid/ci:1", "registry.example.invalid/idp:1@sha256:0000"]' "$work/out/report.json" >/dev/null &&
-  echo "ok   the report names the deployed image beside the CI image" ||
-  fail "the deployed image's report: $(jq -c .images "$work/out/report.json")"
+  echo "ok   the report names the test IdP's image beside the CI image" ||
+  fail "the test IdP's image's report: $(jq -c .images "$work/out/report.json")"
 grep -q -- "--platform linux/s390x .*registry.example.invalid/idp:1@sha256:0000" "$stub/trivy.args" &&
-  echo "ok   the deployed image is scanned for its nodes' platform, not the runner's" ||
-  fail "the deployed image's platform: $(cat "$stub/trivy.args")"
+  echo "ok   the test IdP's image is scanned for its nodes' platform, not the runner's" ||
+  fail "the test IdP's image's platform: $(cat "$stub/trivy.args")"
 exceptions "$r" CVE-2026-0002 2999-01-01
-scan "an exception accepts it in the deployed image too" pass "$r"
+scan "an exception accepts it in the test IdP's image too" pass "$r" "accepted CVE-2026-0002: trivy CVE-2026-0002 libssl3@3.0.0 (registry.example.invalid/idp:1"
 grep -q -- "--timeout 20m" "$stub/trivy.args" &&
   echo "ok   Trivy has 20 minutes for an image" ||
   fail "Trivy's timeout: $(cat "$stub/trivy.args")"
 
-# A Trivy scan that errors out (#79): on the CI image, CI tooling, it is
-# reported and the verdict passes, naming it; on a deployed image it fails.
+# A Trivy scan that errors out (#79): on the CI image or the test IdP's, tooling,
+# it is reported and the verdict passes, naming it; on a shipped image it fails
+# (the operator's init image, below).
 stubs
 echo registry.example.invalid/ci:1 > "$stub/trivy.fail-on"
 scan "a Trivy error on the CI image passes, naming it" pass "$r" "reporting: trivy: the CI image registry.example.invalid/ci:1 could not be scanned: exited 1: .*context deadline exceeded"
@@ -213,7 +217,7 @@ jq -e '.problems == [] and (.reported | length == 1) and (.verdict | test("^pass
   echo "ok   the report lists the CI image's scan error as reported, not a problem" ||
   fail "the CI image's scan error in the report: $(jq -c '{verdict, problems, reported}' "$work/out/report.json")"
 echo registry.example.invalid/idp:1@sha256:0000 > "$stub/trivy.fail-on"
-scan "a Trivy error on a deployed image fails" fail "$r" "trivy: the deployed image registry.example.invalid/idp:1@sha256:0000 could not be scanned: exited 1: .*context deadline exceeded"
+scan "a Trivy error on the test IdP's image passes, naming it" pass "$r" "reporting: trivy: the test IdP's image registry.example.invalid/idp:1@sha256:0000 could not be scanned: exited 1: .*context deadline exceeded"
 
 stubs
 r=$(repo operator-init)
@@ -227,14 +231,22 @@ jq -e '.images == ["registry.example.invalid/ci:1", "registry.example.invalid/bu
   fail "the operator's init image: $(jq -c .images "$work/out/report.json") $(cat "$stub/trivy.args")"
 trivy_critical > "$stub/trivy.json"
 scan "a CRITICAL with a fix in the operator's init image fails" fail "$r" "FAIL CRITICAL trivy CVE-2026-0002: libssl3@3.0.0 (registry.example.invalid/busybox:1@sha256:0001"
+report "the operator's init image's finding is shipped and blocking, the CI image's copy tooling" '
+  ([.findings[] | select(.where | contains("(registry.example.invalid/busybox:1")) | [.scope, .blocking]] == [["shipped", true]])
+  and ([.findings[] | select(.where | contains("(registry.example.invalid/ci:1:")) | [.scope, .blocking]] == [["tooling", false]])'
+stubs
+echo registry.example.invalid/busybox:1@sha256:0001 > "$stub/trivy.fail-on"
+scan "a Trivy error on the operator's init image fails" fail "$r" "trivy: the deployed image registry.example.invalid/busybox:1@sha256:0001 could not be scanned: exited 1: .*context deadline exceeded"
 
 stubs
 r=$(repo both)
-mkdir -p "$r/test-idp"
+mkdir -p "$r/images" "$r/test-idp"
+plat=$(case $(uname -m) in aarch64|arm64) echo arm64 ;; *) echo amd64 ;; esac)
+printf 'operator_init_image: registry.example.invalid/ci:1\nplatforms: [%s]\n' "$plat" > "$r/images/pins.yaml"
 printf 'kind: Pod\nspec:\n  containers:\n    - name: x\n      image: registry.example.invalid/ci:1\n' > "$r/test-idp/x.yaml"
 git -C "$r" add -A && git -C "$r" commit -qm both
 trivy_critical > "$stub/trivy.json"
-scan "an image both the CI image and deployed is shipped: it fails" fail "$r" "FAIL CRITICAL trivy CVE-2026-0002"
+scan "an image both the CI image (and the test IdP's) and deployed is shipped: it fails" fail "$r" "FAIL CRITICAL trivy CVE-2026-0002"
 report "it is scanned once, its finding shipped" '.images == ["registry.example.invalid/ci:1"] and ([.findings[] | .scope] == ["shipped"])'
 echo registry.example.invalid/ci:1 > "$stub/trivy.fail-on"
 scan "a Trivy error on an image both the CI image and deployed fails" fail "$r" "trivy: the deployed image registry.example.invalid/ci:1 could not be scanned"
@@ -242,7 +254,7 @@ scan "a Trivy error on an image both the CI image and deployed fails" fail "$r" 
 stubs
 r=$(repo binary)
 govulncheck_found > "$stub/govulncheck.json"
-scan "a vulnerability govulncheck finds in a pinned binary, with a fix, is CI tooling: it passes" pass "$r" "tooling HIGH govulncheck GO-2026-0003: bin/tool"
+scan "a vulnerability govulncheck finds in a pinned binary, with a fix, is tooling: it passes" pass "$r" "tooling HIGH govulncheck GO-2026-0003: bin/tool"
 report "the binary's finding is tooling, not blocking" '.findings | length == 1 and all(.scope == "tooling" and (.blocking | not))'
 
 stubs
