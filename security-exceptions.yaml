@@ -29,6 +29,19 @@
 #   sqlite-libs 3.34.1-11.el9_8 (Red Hat 9.8, no fix yet)           CVE-2026-119373 119586
 #   java-21-openjdk-headless 1:21.0.13.1.2-1.2.el9 (no fix yet)     CVE-2026-91403
 #
+# And two found 2026-12-01 (#111), accepted until 2026-12-15 by the hub for Jody (his standing rule of 2026-11-20:
+# short, scoped exceptions for blocking findings with no fixed image to pin and no reachable path). Both are fixed
+# upstream, neither in an image yet: when one is, move the pin to it by tag and digest and remove its entry.
+#
+#   sqlite-libs 3.34.1-11.el9_8 in Keycloak 26.8.2-3 (fixed in 3.34.1-12.el9_9)    CVE-2026-119379
+#   libssl3/libcrypto3 3.5.9-r0 in haproxy:3.4.7-alpine (fixed in 3.5.9-r2;
+#   3.4.9-alpine, the latest, still has 3.5.9-r1)                                  CVE-2026-124709
+#
+# And one more in the same haproxy, found 2026-12-02 and accepted until 2026-12-15 the same way (#113). Alpine fixes
+# it only in openssl 3.5.10-r0, which no haproxy image has yet:
+#
+#   libssl3/libcrypto3 3.5.9-r0 in haproxy:3.4.7-alpine (fixed in 3.5.10-r0)     CVE-2026-107494
+#
 # And one Trivy config check, rule-wide (Jody, the hub's triage rules, #57): DS-0026, no HEALTHCHECK in a
 # Dockerfile. Reviewed every six months, not fixed: Kubernetes ignores Docker's HEALTHCHECK. The other Trivy config
 # findings below HIGH on #57 (DS-0013, KSV-0011, KSV-0020, KSV-0021, KSV-0125) stay on the nightly report, with no
@@ -50,6 +63,18 @@ exceptions:
     reason: "java-21-openjdk-headless 1:21.0.13.1.2-1.2.el9 (Red Hat 9.8), the JDK Keycloak runs on, in the test IdP's Keycloak 26.8.2-3 (test-idp/keycloak.yaml, #27): one replica in the namespace test-idp, with test realms, test users and test data only, and not deployed yet (STATE.md); it forwards only the three test realms and their login pages to the internet. Red Hat has no fix yet, and no Keycloak release has one (26.8.2-3, the latest, has the same JDK): the fix is the first Keycloak release rebuilt on a fixed OpenJDK 21, then move the pin to it by tag and digest."
     decided_by: "jodydadescott (tacplus-dev/fleet-seatrials#41, 2026-11-06)"
     expires: 2026-12-06
+  - id: CVE-2026-119379
+    reason: "sqlite-libs 3.34.1-11.el9_8 (Red Hat 9.8) in the test IdP's Keycloak 26.8.2-3 (test-idp/keycloak.yaml, #27): one replica in the namespace test-idp, with test realms, test users and test data only, and not deployed yet (STATE.md); it forwards only the three test realms and their login pages to the internet. A heap overflow in sqlite3changeset_apply(), the session extension: Keycloak's database is H2 (KC_DB dev-file) and nothing in the image applies a changeset from outside, as for CVE-2026-119373 and 119586. Red Hat fixed it in sqlite-3.34.1-12.el9_9 (2026-11-30); no Keycloak release has it yet (26.8.2-3, the latest): the fix is the first Keycloak release rebuilt on it, then move the pin to it by tag and digest and remove this entry."
+    decided_by: "the hub for Jody Scott (his standing rule of 2026-11-20), tacplus-dev/fleet-seatrials#111, 2026-12-01"
+    expires: 2026-12-15
+  - id: CVE-2026-124709
+    reason: "libssl3 and libcrypto3 3.5.9-r0 (OpenSSL, Alpine 3.24) in the test IdP's haproxy:3.4.7-alpine (test-idp/keycloak.yaml, #27): one replica in the namespace test-idp, with test data only, and not deployed yet (STATE.md). A memory-growth denial of service in OpenSSL's QUIC server stream handling (Low, by OpenSSL): this haproxy binds :8443 over TLS (h2, http/1.1) and :8404 only, with no QUIC bind, so the path cannot be reached. Alpine fixed it in openssl 3.5.9-r2; no haproxy image has it yet (3.4.9-alpine, the latest, has 3.5.9-r1): the fix is the first haproxy 3.4.x-alpine on it, then move the pin to it by tag and digest and remove this entry."
+    decided_by: "the hub for Jody Scott (his standing rule of 2026-11-20), tacplus-dev/fleet-seatrials#111, 2026-12-01"
+    expires: 2026-12-15
+  - id: CVE-2026-107494
+    reason: "libssl3 and libcrypto3 3.5.9-r0 (OpenSSL, Alpine 3.24) in the test IdP's haproxy:3.4.7-alpine (test-idp/keycloak.yaml, #27): one replica in the namespace test-idp, with test data only, and not deployed yet (STATE.md). A denial of service from a QUIC peer through OpenSSL's unbounded RETIRE_CONNECTION_ID queue: this haproxy binds :8443 over TLS (h2, http/1.1) and :8404 only, with no QUIC bind, so the path cannot be reached. Alpine fixed it in openssl 3.5.10-r0; no haproxy image has it yet (3.4.9-alpine, the latest, has 3.5.9-r1): the fix is the first haproxy 3.4.x-alpine on it, then move the pin to it by tag and digest and remove this entry."
+    decided_by: "the hub for Jody Scott (his standing rule of 2026-11-20), tacplus-dev/fleet-seatrials#113, 2026-12-02"
+    expires: 2026-12-15
   - id: DS-0026
     reason: "Trivy's no-HEALTHCHECK check, for every Dockerfile in this repository (today images/tacplus-build.Dockerfile, the image the service builds run in on Cloud Build, #57): Kubernetes ignores Docker's HEALTHCHECK, and what this repository runs on a cluster is checked by its liveness and readiness probes (the operator's for the fleet, test-idp/keycloak.yaml's for the test IdP); a build step's image needs none. Every FROM is pinned by digest (images/build_test.sh). Non-blocking (LOW): no gate is bypassed."
     decided_by: "jodydadescott (hub), the triage rules' rule-wide DS-0026 exception (tacplus-dev/fleet-seatrials#57, 2026-11-18)"
