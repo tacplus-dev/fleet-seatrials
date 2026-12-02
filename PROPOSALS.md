@@ -5,6 +5,27 @@ the looper then marks it `promoted` or `declined` here with the date.
 
 ## Open
 - **<title>** (<date>, <issue/run link>): <what and why>
+- **The heads run's attribution is one owner a case** (2026-12-01, #112): `deploy/e2e.yaml` names the component a
+  case checks, and the heads run files its failure there. A case whose cause varies (`platform/pods-ready`: any
+  pod; the four gateway cases of #99, where the operator's Service or certificate could be the cause) lands on that
+  owner, who moves it. Better: a case's `run` names the owner of what it found (the pod's service, the dial's
+  failing side) on a line of its own, and the report takes it over the manifest's.
+- **A suite item for a call that waits** (2026-12-02, #99): only `rpcs/s2s` has a call that stays silent for
+  seconds (PingPigeon's wait on its pigeon), and that is how deploy AF found that gateway 0.3.1's 10 s backend pings
+  break Go servers' 30 s keepalive floor (tacplus-dev/gateway#99). A through-gateway item that holds a unary call
+  open past 40 s, through a test-surface RPC that sleeps (tenantecho), would keep that floor checked apart from
+  pigeons, which can be slow for reasons of their own (a Job's pod start).
+- **The heads run's lock and deploy failures are filed on this repository** (2026-12-01, #112): `heads/lock` (a
+  `tacplus fleet build` of the heads that fails) and `heads/deploy` (generate, diff or apply) go to
+  tacplus-dev/fleet-seatrials, with the lock's log or the pipeline. The lock's error usually names the service
+  whose `depends` or floor does not hold (`"coop" needs tacplus 2.9`): the report could file it on that service.
+- **The heads run's tacplus is a commit, not yet a build by digest** (2026-12-01, #112): tacplus's main release
+  record has a commit and no image (tacplus-dev/looper#302), so the heads run builds tacplus and its build image
+  from that commit and records the build image's digest. When tacplus-dev/tacplus#1154 publishes main builds by
+  digest, take tacplus's own build from it, as `build.lock` will.
+- **The heads run's operator is main's head, not a green release** (2026-12-01, #112): the operator publishes no
+  release (tacplus-dev/operator#6), so the heads run takes `main` as it is. Once it publishes a main release
+  record, read it with the others (`ci/releases.sh heads`).
 - **A contract's patch release should not raise its tacplus floor** (2026-12-02, #113): coop v0.2.3 and llmproxy
   v0.2.6 set `tacplus: "2.7"` within lines that were on 2.6, so every consumer pinning `coop@0.2` or `llmproxy@0.2`
   on a 2.6 compiler broke with no change of its own (here: `ci/tools.sh` could not build the client, and every land
