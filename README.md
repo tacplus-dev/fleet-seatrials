@@ -94,8 +94,9 @@ The cutover's order and the grants still to come are in
   with no person: [test-idp/README.md](test-idp/README.md).
 - `client/` — `seatrials`, the local client: a tacplus client project. It is not generated from build/proto:
   `tacplus build` fetches the contracts it calls (kernel, tenantecho, doppelganger) and theirs from the registry,
-  each at the release line `fleet.yaml` runs (`kernel@0.1`, ...: the line's newest patch tag, which `fleet.lock`
-  also locks until a newer patch is relocked), never at a contract's main (#14). `ci/client_test.sh` holds those
+  each at the release line `fleet.yaml` runs (`kernel@0.1`, ...), never at a contract's main (#14), and
+  `ci/client-generate.sh` resolves each line to the patch `fleet.lock` locks, not to its newest, whose tacplus
+  floor may be past the fleet's compiler (#113: coop v0.2.3 needs 2.7). `ci/client_test.sh` holds those
   lines to `fleet.yaml`'s, and generates, builds and govulnchecks the client with the pinned compiler. It
   authenticates with a credential pair (keygen → the public half goes into the fleet config), gets a kernel
   token through the gateway, administers tenants with the root pair, and runs the two proofs (`ping`, `ask`).
@@ -153,7 +154,7 @@ never restarted no longer applies: there is nothing left to restart. The first t
    tenant's own instance must serve (`served_by` names `tenants/<t>`). It is idempotent: run it again at will.
 
 Nothing here runs on a laptop. `client/` builds as `ci/tools.sh` builds it, into `bin/seatrials`
-(`cd client && tacplus build && go build -o seatrials ./cmd/seatrials`; public TLS, so no `SEATRIALS_CA`), and
+(`ci/client-generate.sh` on a copy of `client/`, then `go build -o seatrials ./cmd/seatrials` in it; public TLS, so no `SEATRIALS_CA`), and
 `SEATRIALS_HOME` is where it keeps keys and tokens (`~/.seatrials` otherwise). The doppelganger proof
 (`context push`, `ask`) needs a tenant credential of its caller's, which only the root credential installs: it
 is the functional suite's, with its RPC items (PROPOSALS.md).

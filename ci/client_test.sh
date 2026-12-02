@@ -3,13 +3,16 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Tests the client (#14): client/tacplus.yaml pins every contract it generates
-# from, its depends and theirs, to the line fleet.yaml runs (name@MAJOR.MINOR,
-# the line's newest patch tag), so the client follows the fleet's releases and
-# never a contract's main, whose tacplus floor may be past the fleet's compiler.
+# from, its depends and theirs, to the line fleet.yaml runs (name@MAJOR.MINOR),
+# so the client follows the fleet's releases and never a contract's main, whose
+# tacplus floor may be past the fleet's compiler; ci/client-generate.sh resolves
+# each line to the patch fleet.lock locks, not to its newest, which may be past
+# it too (#113).
 # tacplus resolves a name once, at its first entry's version, so naming the
 # whole closure in client/tacplus.yaml pins the transitive contracts too. Then
 # the README's client step, on a clean copy of client/ with the compiler
-# ci/tools.sh builds: `tacplus build && go build -o seatrials ./cmd/seatrials`,
+# ci/tools.sh builds: `tacplus build` (by ci/client-generate.sh) and
+# `go build -o seatrials ./cmd/seatrials`,
 # its Go tests, and govulncheck over the generated client, with ci/tools.sh's Go
 # toolchain.
 # Needs bash, git (it reads the contracts from GitHub), yq, go, and tacplus and
@@ -83,8 +86,7 @@ else
   export PATH=$goroot/bin:$PATH GOTOOLCHAIN=local GOCACHE=$tmp/go-build GOMODCACHE=$tmp/go-mod
   mkdir -p "$tmp/client"
   git -C "$here" archive HEAD client | tar -x -C "$tmp"
-  # No CI job token: tacplus would send it to github.com as a GitLab credential, and the registry clone fails.
-  if (cd "$tmp/client" && env -u CI_JOB_TOKEN "$TACPLUS" build > "$tmp/generate.log" 2>&1); then
+  if TACPLUS=$TACPLUS "$here/ci/client-generate.sh" "$tmp/client" > "$tmp/generate.log" 2>&1; then
     ok "the client generates with $("$TACPLUS" version 2>/dev/null | head -1)"
     # The identity manager mints each service's token through the gateway's
     # client-reachable front, gateway.Mint ((spec.token_minter) {proxy: true}),
@@ -110,7 +112,7 @@ else
       fail "govulncheck ./... in client/:"; sed 's/^/  /' "$tmp/vuln.log" | tail -60
     fi
   else
-    fail "the client generates (cd client && tacplus build):"; sed 's/^/  /' "$tmp/generate.log" | tail -40
+    fail "the client generates (ci/client-generate.sh, tacplus build):"; sed 's/^/  /' "$tmp/generate.log" | tail -40
   fi
 fi
 [ "$failed" = 0 ] && echo "client: all passed" || { echo "client: failed"; exit 1; }
