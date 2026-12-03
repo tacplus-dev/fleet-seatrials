@@ -5,6 +5,37 @@ the looper then marks it `promoted` or `declined` here with the date.
 
 ## Open
 - **<title>** (<date>, <issue/run link>): <what and why>
+- **Relock eventbus and llmproxy onto their launcher-probe fixes** (2026-12-02, #131): eventbus v0.1.4 and llmproxy
+  v0.2.5 take launcher v0.1.0, whose probe is plaintext without `HEALTH_CA`, and point `HEALTH_PORT` at TLS 8443,
+  so the launcher kills them every `HEALTH_TIMEOUT`; deploy AF (the first to roll pods by digest, #73) put them on
+  these images and both crash-loop. eventbus's fix is on `release/0.1`, untagged (tacplus-dev/eventbus#62, v0.1.5);
+  llmproxy has none on any tag; its fix ships as v0.2.9, on tacplus 2.8, so it comes with the move to 2.8 (#115;
+  tacplus-dev/llmproxy#113), and until then the deployment can set `HEALTH_PORT=8444` on llmproxy. Once each is tagged,
+  relock it and drop its line from `ci/fleet_lock_test.sh`'s `probe_known` (the test fails on a stale line).
+- **The operator names a pull secret the fleet never makes** (2026-12-02, #131): every platform pod carries
+  `imagePullSecrets: gitlab-registry` (operator `helm/values.yaml`, `pkg/helm/generator.go`), a Secret the chart makes
+  only with `registryToken`, which the fleet does not set (its images are in Artifact Registry, read by the nodes'
+  account). Kubelet pulls anyway and logs `FailedToRetrieveImagePullSecret` on every pod, noise that read as a cause
+  in #131. Ask the operator to name the secret only when it makes one.
+- **A launcher smoke check before a relock** (2026-12-02, #131): `ci/fleet_lock_test.sh` reads each locked
+  Dockerfile's `HEALTH_PORT`/`HEALTH_CA` statically; it cannot see a probe that fails for another reason. Running each
+  image under its launcher past one `HEALTH_INTERVAL` (needs a container runtime the gates do not have) would.
+- **The heads run's attribution is one owner a case** (2026-12-01, #112): `deploy/e2e.yaml` names the component a
+  case checks, and the heads run files its failure there. A case whose cause varies (`platform/pods-ready`: any
+  pod; the four gateway cases of #99, where the operator's Service or certificate could be the cause) lands on that
+  owner, who moves it. Better: a case's `run` names the owner of what it found (the pod's service, the dial's
+  failing side) on a line of its own, and the report takes it over the manifest's.
+- **The heads run's lock and deploy failures are filed on this repository** (2026-12-01, #112): `heads/lock` (a
+  `tacplus fleet build` of the heads that fails) and `heads/deploy` (generate, diff or apply) go to
+  tacplus-dev/fleet-seatrials, with the lock's log or the pipeline. The lock's error usually names the service
+  whose `depends` or floor does not hold (`"coop" needs tacplus 2.9`): the report could file it on that service.
+- **The heads run's tacplus is a commit, not yet a build by digest** (2026-12-01, #112): tacplus's main release
+  record has a commit and no image (tacplus-dev/looper#302), so the heads run builds tacplus and its build image
+  from that commit and records the build image's digest. When tacplus-dev/tacplus#1154 publishes main builds by
+  digest, take tacplus's own build from it, as `build.lock` will.
+- **The heads run's operator is main's head, not a green release** (2026-12-01, #112): the operator publishes no
+  release (tacplus-dev/operator#6), so the heads run takes `main` as it is. Once it publishes a main release
+  record, read it with the others (`ci/releases.sh heads`).
 - **A contract's patch release should not raise its tacplus floor** (2026-12-02, #113): coop v0.2.3 and llmproxy
   v0.2.6 set `tacplus: "2.7"` within lines that were on 2.6, so every consumer pinning `coop@0.2` or `llmproxy@0.2`
   on a 2.6 compiler broke with no change of its own (here: `ci/tools.sh` could not build the client, and every land
