@@ -5,6 +5,21 @@ the looper then marks it `promoted` or `declined` here with the date.
 
 ## Open
 - **<title>** (<date>, <issue/run link>): <what and why>
+- **Relock eventbus and llmproxy onto their launcher-probe fixes** (2026-12-02, #131): eventbus v0.1.4 and llmproxy
+  v0.2.5 take launcher v0.1.0, whose probe is plaintext without `HEALTH_CA`, and point `HEALTH_PORT` at TLS 8443,
+  so the launcher kills them every `HEALTH_TIMEOUT`; deploy AF (the first to roll pods by digest, #73) put them on
+  these images and both crash-loop. eventbus's fix is on `release/0.1`, untagged (tacplus-dev/eventbus#62, v0.1.5);
+  llmproxy has none on any tag; its fix ships as v0.2.9, on tacplus 2.8, so it comes with the move to 2.8 (#115;
+  tacplus-dev/llmproxy#113), and until then the deployment can set `HEALTH_PORT=8444` on llmproxy. Once each is tagged,
+  relock it and drop its line from `ci/fleet_lock_test.sh`'s `probe_known` (the test fails on a stale line).
+- **The operator names a pull secret the fleet never makes** (2026-12-02, #131): every platform pod carries
+  `imagePullSecrets: gitlab-registry` (operator `helm/values.yaml`, `pkg/helm/generator.go`), a Secret the chart makes
+  only with `registryToken`, which the fleet does not set (its images are in Artifact Registry, read by the nodes'
+  account). Kubelet pulls anyway and logs `FailedToRetrieveImagePullSecret` on every pod, noise that read as a cause
+  in #131. Ask the operator to name the secret only when it makes one.
+- **A launcher smoke check before a relock** (2026-12-02, #131): `ci/fleet_lock_test.sh` reads each locked
+  Dockerfile's `HEALTH_PORT`/`HEALTH_CA` statically; it cannot see a probe that fails for another reason. Running each
+  image under its launcher past one `HEALTH_INTERVAL` (needs a container runtime the gates do not have) would.
 - **The heads run's attribution is one owner a case** (2026-12-01, #112): `deploy/e2e.yaml` names the component a
   case checks, and the heads run files its failure there. A case whose cause varies (`platform/pods-ready`: any
   pod; the four gateway cases of #99, where the operator's Service or certificate could be the cause) lands on that
