@@ -1,0 +1,6 @@
+the local build of fleet-seatrials 7dff466, the gates full on base 2b73313, in the build image it pins, on this looper VM: its full log is /var/lib/looper-cache/work/fleet-seatrials/runs/20261203T011332Z-issue-86/builds/20261203T011429Z-1333721919.log
+it is waiting for a build slot: all 2 of this looper VM's (LOOPER_VM_BUILDS) are taken: cluster#85 27dd223, looper#373 3b1a417
+it took build slot 2 of 2 after 526s waiting
+[2026-12-03T01:33:16Z] waiting for the local build's verdict: running since 10m
+[2026-12-03T01:43:16Z] waiting for the local build's verdict: running since 20m
+verdict: success: the gates full passed
