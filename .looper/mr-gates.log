@@ -1,0 +1,56 @@
+the local build of fleet-seatrials 12af812, the gates full on base 2b73313, in the build image it pins, on this looper VM: its full log is /var/lib/looper-cache/work/fleet-seatrials/runs/20261203T024331Z-issue-117/builds/20261203T024530Z-2850513602.log
+it is waiting for a build slot: all 2 of this looper VM's (LOOPER_VM_BUILDS) are taken: looper#18 fbb7536, eventbus#43 0ea70f6
+[2026-12-03T02:55:31Z] waiting for the local build's verdict: running since 10m
+[2026-12-03T03:05:31Z] waiting for the local build's verdict: running since 20m
+[2026-12-03T03:15:31Z] waiting for the local build's verdict: running since 30m
+[2026-12-03T03:25:31Z] waiting for the local build's verdict: running since 40m
+[2026-12-03T03:35:31Z] waiting for the local build's verdict: running since 50m
+[2026-12-03T03:45:31Z] waiting for the local build's verdict: running since 1h
+[2026-12-03T03:55:31Z] waiting for the local build's verdict: running since 1h10m
+[2026-12-03T04:05:31Z] waiting for the local build's verdict: running since 1h20m
+[2026-12-03T04:15:31Z] waiting for the local build's verdict: running since 1h30m
+[2026-12-03T04:25:31Z] waiting for the local build's verdict: running since 1h40m
+[2026-12-03T04:35:31Z] waiting for the local build's verdict: running since 1h50m
+it took build slot 1 of 2 after 7139s waiting
+verdict: failure: fail: the gates full (gates.yaml) exited 1: pkg/projectfile/projectfile.go:14:2: write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/github.com/!burnt!sushi/toml/@v/v1.6.0.ziphash: no space left on device; cmd/cmd.go:12:2: write /tmp/tmp.yqW5ptr3k3/go-build/3c/3ccf566fec03af06b9550fef2fd51b9d96387597db02154d8c2dd8a450e7744b-d: no space left on device
+its log's end (/var/lib/looper-cache/work/fleet-seatrials/runs/20261203T024331Z-issue-117/builds/20261203T024530Z-2850513602.log has it all):
+-> unzip /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/github.com/spf13/cobra/@v/v1.10.2.zip: write /tmp/tmp.yqW5ptr3k3/go-mod/github.com/spf13/cobra@v1.10.2/completions_test.go: no space left on device
+go: downloading golang.org/x/tools v0.49.0
+go: writing go.mod cache: write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/github.com/spf13/pflag/@v/v1.0.10.mod24796807.tmp: no space left on device
+go: writing go.mod cache: write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/github.com/spf13/cobra/@v/v1.10.2.mod161138821.tmp: no space left on device
+go: writing go.mod cache: mkdir /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/github.com/pmezard: no space left on device
+go: writing go.mod cache: mkdir /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/github.com/inconshreveable: no space left on device
+go: writing go.mod cache: mkdir /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/go.uber.org/multierr/@v: no space left on device
+go: writing go.mod cache: mkdir /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/github.com/stretchr: no space left on device
+go: writing go.mod cache: mkdir /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/golang.org/x/sync: no space left on device
+go: writing go.mod cache: write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/go.uber.org/zap/@v/v1.27.1.mod945369545.tmp: no space left on device
+go: writing go.mod cache: mkdir /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/golang.org/x/sys: no space left on device
+go: writing go.mod cache: write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/golang.org/x/tools/@v/v0.49.0.mod437734228.tmp: no space left on device
+go: writing go.mod cache: mkdir /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/google.golang.org/grpc: no space left on device
+go: writing go.mod cache: mkdir /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/github.com/cpuguy83/go-md2man/v2: no space left on device
+go: writing go.mod cache: mkdir /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/github.com/creack: no space left on device
+go: writing go.mod cache: write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/github.com/kr/pretty/@v/v0.2.1.mod428658249.tmp: no space left on device
+go: writing go.mod cache: mkdir /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/github.com/pkg: no space left on device
+/usr/local/go/src/internal/reflectlite/type.go:10:2: package internal/abi is not in std (/usr/local/go/src/internal/abi)
+/usr/local/go/src/internal/unsafeheader/unsafeheader.go:13:2: package unsafe is not in std (/usr/local/go/src/unsafe)
+/usr/local/go/src/runtime/metrics.go:10:2: package internal/godebugs is not in std (/usr/local/go/src/internal/godebugs)
+/usr/local/go/src/runtime/atomic_pointer.go:8:2: package internal/goexperiment is not in std (/usr/local/go/src/internal/goexperiment)
+cmd/cmd.go:10:2: unzip /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/github.com/spf13/cobra/@v/v1.10.2.zip: write /tmp/tmp.yqW5ptr3k3/go-mod/github.com/spf13/cobra@v1.10.2/completions_test.go: no space left on device
+/usr/local/go/src/encoding/json/v2_decode.go:21:2: package encoding/json/v2 is not in std (/usr/local/go/src/encoding/json/v2)
+pkg/formatter/formatter.go:15:2: write /tmp/tmp.yqW5ptr3k3/go-build/3c/3ccf566fec03af06b9550fef2fd51b9d96387597db02154d8c2dd8a450e7744b-d: no space left on device
+target/proto/spec/sys/errors.pb.go:18:2: google.golang.org/protobuf@v1.36.11: read "https://proxy.golang.org/google.golang.org/protobuf/@v/v1.36.11.zip": write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/google.golang.org/protobuf/@v/v1.36.11.zip983432058.tmp: no space left on device
+target/proto/spec/sys/errors.pb.go:19:2: google.golang.org/protobuf@v1.36.11: read "https://proxy.golang.org/google.golang.org/protobuf/@v/v1.36.11.zip": write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/google.golang.org/protobuf/@v/v1.36.11.zip983432058.tmp: no space left on device
+target/proto/spec/sys/spec.pb.go:24:2: google.golang.org/protobuf@v1.36.11: read "https://proxy.golang.org/google.golang.org/protobuf/@v/v1.36.11.zip": write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/google.golang.org/protobuf/@v/v1.36.11.zip983432058.tmp: no space left on device
+target/proto/spec/sys/errors.pb.go:20:2: google.golang.org/protobuf@v1.36.11: read "https://proxy.golang.org/google.golang.org/protobuf/@v/v1.36.11.zip": write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/google.golang.org/protobuf/@v/v1.36.11.zip983432058.tmp: no space left on device
+pkg/internal/common/parser/descriptor.go:21:2: google.golang.org/protobuf@v1.36.11: read "https://proxy.golang.org/google.golang.org/protobuf/@v/v1.36.11.zip": write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/google.golang.org/protobuf/@v/v1.36.11.zip983432058.tmp: no space left on device
+pkg/internal/common/parser/descriptor.go:22:2: google.golang.org/protobuf@v1.36.11: read "https://proxy.golang.org/google.golang.org/protobuf/@v/v1.36.11.zip": write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/google.golang.org/protobuf/@v/v1.36.11.zip983432058.tmp: no space left on device
+pkg/internal/common/parser/descriptor.go:24:2: google.golang.org/protobuf@v1.36.11: read "https://proxy.golang.org/google.golang.org/protobuf/@v/v1.36.11.zip": write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/google.golang.org/protobuf/@v/v1.36.11.zip983432058.tmp: no space left on device
+pkg/internal/common/registry/registry.go:18:2: google.golang.org/protobuf@v1.36.11: read "https://proxy.golang.org/google.golang.org/protobuf/@v/v1.36.11.zip": write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/google.golang.org/protobuf/@v/v1.36.11.zip983432058.tmp: no space left on device
+pkg/internal/go/types/extraction_gen.go:14:2: golang.org/x/tools@v0.49.0: read "https://proxy.golang.org/golang.org/x/tools/@v/v0.49.0.zip": write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/golang.org/x/tools/@v/v0.49.0.zip489199898.tmp: no space left on device
+/usr/local/go/src/crypto/tls/key_agreement.go:9:2: package crypto/ecdh is not in std (/usr/local/go/src/crypto/ecdh)
+/usr/local/go/src/crypto/tls/auth.go:10:2: package crypto/ecdsa is not in std (/usr/local/go/src/crypto/ecdsa)
+/usr/local/go/src/crypto/x509/constraints.go:10:2: package net is not in std (/usr/local/go/src/net)
+pkg/projectfile/projectfile.go:14:2: write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/github.com/!burnt!sushi/toml/@v/v1.6.0.ziphash: no space left on device
+cmd/cmd.go:12:2: write /tmp/tmp.yqW5ptr3k3/go-build/3c/3ccf566fec03af06b9550fef2fd51b9d96387597db02154d8c2dd8a450e7744b-d: no space left on device
+[2026-12-03T04:44:35Z] verdict: FAIL: the gates full (gates.yaml) exited 1: pkg/projectfile/projectfile.go:14:2: write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/github.com/!burnt!sushi/toml/@v/v1.6.0.ziphash: no space left on device; cmd/cmd.go:12:2: write /tmp/tmp.yqW5ptr3k3/go-build/3c/3ccf566fec03af06b9550fef2fd51b9d96387597db02154d8c2dd8a450e7744b-d: no space left on device
+verdict: failure: fail: the gates full (gates.yaml) exited 1: pkg/projectfile/projectfile.go:14:2: write /tmp/tmp.yqW5ptr3k3/go-mod/cache/download/github.com/!burnt!sushi/toml/@v/v1.6.0.ziphash: no space left on device; cmd/cmd.go:12:2: write /tmp/tmp.yqW5ptr3k3/go-build/3c/3ccf566fec03af06b9550fef2fd51b9d96387597db02154d8c2dd8a450e7744b-d: no space left on device
