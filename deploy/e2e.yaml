@@ -138,12 +138,24 @@ tests:
     what: each redo durability level keeps what it promises
     waits_on: [tacplus-dev/tenantecho#19]
 
-  # The event trace (tacplus#265): start a trace with the fleet CLI, log in with
-  # --trace through the test IdP, and see gateway, kernel and oauth events in
-  # order; another user's trace_id is ignored; nothing is retained after expiry.
+  # The event trace (tacplus#265; #132). A trace token is kernel-signed (aud trace, a 22-character base64url
+  # trace id, its scope, the requester, exp ≤ 1h): kernel issues it (kernel#113), attaching a request needs it
+  # only, watching (eventbus's WatchTrace, eventbus#63) needs it and a trace role covering its scope, and the
+  # gateway takes it as ?trace_id= (gateway#101). The fleet CLI's `trace` and --trace / TACPLUS_TRACE_ID, and
+  # field 200's generated validation, are tacplus's (tacplus#265). Each item gets its run once the halves it
+  # calls are defined.
   - name: trace/two-terminal
-    what: a login with --trace shows gateway, kernel and oauth events in order, ignores another user's trace_id, and keeps nothing after expiry
-    waits_on: [tacplus-dev/tacplus#265]
+    what: a tenant trace role holder requests a trace token and watches; a user of the same tenant logs in through the test IdP with TACPLUS_TRACE_ID (or --trace), and the watcher sees gateway, kernel and oauth events in order
+    waits_on: [tacplus-dev/tacplus#265, tacplus-dev/kernel#113, tacplus-dev/eventbus#63, tacplus-dev/gateway#101]
+  - name: trace/query-parameter
+    what: a REST call with ?trace_id=<token> produces events for its watcher and none for another watcher; a ?trace_id= whose trace differs from the body's field 200 is refused (400); the gateway's logs never hold the parameter
+    waits_on: [tacplus-dev/kernel#113, tacplus-dev/eventbus#63, tacplus-dev/gateway#101]
+  - name: trace/malformed-and-foreign
+    what: a trace id of the wrong length, with an invalid character or of low entropy is refused (INVALID_ARGUMENT naming trace_id, never echoing it); a valid token of another tenant shows a tenant-scoped watcher only the crossed-context marker
+    waits_on: [tacplus-dev/tacplus#265, tacplus-dev/kernel#113, tacplus-dev/eventbus#63, tacplus-dev/gateway#101]
+  - name: trace/nothing-retained
+    what: after a trace's token expires nothing about it remains (no retention on its event-bus topic, no log line of the fleet holding its id)
+    waits_on: [tacplus-dev/kernel#113, tacplus-dev/eventbus#63]
 
   # Last: it deletes kernel's pods, so sign-in is down on the fleet until kernel is Ready again, which it waits for.
   - name: kernel/restart-keeps-data

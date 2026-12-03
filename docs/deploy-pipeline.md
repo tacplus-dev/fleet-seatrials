@@ -751,7 +751,7 @@ items, and `deploy/e2e_test.sh` tests the runner.
 | Records: Get, InsertIfAbsent, ReplaceIfUnchanged, Apply across maps, Watch resume | `records/*` | Stratum's record plane is S2S only: wait on tenantecho's test surface (tacplus-dev/tenantecho#19) |
 | The member port with two tenants' members; streams ended at token expiry | `members/two-tenants`, `streams/end-at-token-expiry` | Wait on tacplus-dev/tenantecho#19 (and #92, for two tenants) |
 | Redo durability levels; a kernel restart without losing data | `redo/durability-levels`, `kernel/restart-keeps-data` | `kernel/restart-keeps-data` runs, last: a sub-tenant made as root, kernel's pods deleted, the sub-tenant listed with its tid once kernel is back. `redo` waits on tacplus-dev/tenantecho#19, and then on the deploy account's right to delete a tenant's Stratum pods (PROPOSALS.md) |
-| The two-terminal event trace | `trace/two-terminal` | Waits on tacplus-dev/tacplus#265 |
+| The event trace (#132): the two-terminal scenario, `?trace_id=`, malformed and foreign ids, nothing retained | `trace/two-terminal`, `query-parameter`, `malformed-and-foreign`, `nothing-retained` | Wait on the halves they call, none defined yet: the trace token (tacplus-dev/kernel#113), `WatchTrace` on it (tacplus-dev/eventbus#63), the gateway's `?trace_id=` (tacplus-dev/gateway#101), and the fleet CLI's `trace` and field 200's validation (tacplus-dev/tacplus#265) |
 
 The sign-in items use the test IdP only: there is no Entra test tenant or Google Cloud Identity account (Jody,
 2026-11-01). They need both of its seeds in the `test` job, which reads them from the secret `test-idp-seeds`

@@ -425,7 +425,11 @@ the looper then marks it `promoted` or `declined` here with the date.
     pings as a test-IdP user (ada@alpha.test, bo@beta.test) need either `testidp.py` calling
     `tenantecho.TenantEcho/Ping` as JSON with the session, which waits on the gateway's JSON route for a
     tenant-owned service (the 2026-11-03 entry above), or `seatrials` taking a session token.
-  - **`trace/two-terminal`** needs `eventbus.TraceSession` in the client and the CLI's trace (tacplus#265).
+  - **The trace items** (#132 since 2026-12-03: `trace/two-terminal`, `query-parameter`,
+    `malformed-and-foreign`, `nothing-retained`) need the trace token's request (kernel#113), `WatchTrace` on it
+    (eventbus#63), the gateway's `?trace_id=` (gateway#101) and the fleet CLI's `trace` (tacplus#265). None of
+    those interfaces is defined yet. Once they are: `fleet.yaml`'s lines moved and relocked, the client
+    regenerated, and a run for each item.
   - **`tenants/pods-ready`** still names tacplus-dev/deploymentproxy#39 and tacplus-dev/cluster#70, both closed
     now. Its `ready` check decides, but the item should name what it still waits on (#85).
 - **A person's tenant credential, installed by the pipeline** (2026-11-24, #77): the root credential is the

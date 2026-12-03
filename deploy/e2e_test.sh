@@ -135,7 +135,8 @@ else
     tenants/create tenants/routing-by-route-field tenants/cross-tenant-user-refused tenants/cross-tenant-service-refused \
     rpcs/through-gateway rpcs/s2s \
     records/get records/insert-if-absent records/replace-if-unchanged records/apply-across-maps records/watch-resume \
-    members/two-tenants streams/end-at-token-expiry redo/durability-levels kernel/restart-keeps-data trace/two-terminal; do
+    members/two-tenants streams/end-at-token-expiry redo/durability-levels kernel/restart-keeps-data \
+    trace/two-terminal trace/query-parameter trace/malformed-and-foreign trace/nothing-retained; do
     grep -qx "$want" <<<"$out" || { echo "FAIL deploy/e2e.yaml has no item $want"; failures=$((failures + 1)); }
   done
 fi
