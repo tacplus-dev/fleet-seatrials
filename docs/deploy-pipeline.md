@@ -359,7 +359,7 @@ number, the suite's report and the security report (gitleaks' findings redacted)
 | The ACME account | Secret Manager `acme-account-seatrials` | `cert` | `cert` |
 | The test IdP's seeds | Secret Manager `test-idp-seeds` | `test-idp` ([the test IdP](#the-test-idp)) | the test IdP's jobs; seatrials' own, optional |
 | Google's client secret | Secret Manager `google-signin-seatrials` | Jody, in the Console ([the Google sign-in client](#the-google-sign-in-client)) | `apply`, `signin-secrets` (`ci_google_signin`), as `seatrials-deploy` |
-| Microsoft's and Apple's sign-in secrets | the GitLab project's variables below | Jody, in the GitLab UI | `apply`, `signin-secrets` |
+| Apple's sign-in key | the GitLab project's variable below | Jody, in the GitLab UI | `apply`, `signin-secrets` |
 
 No GitLab variable holds the CA or the crypto file (#44): `ci_crypto` and the `init-secrets` job refuse a job
 that still holds `FLEET_CRYPTO_YAML` (or a part such as `FLEET_CRYPTO_YAML_2`), `FLEET_CA_PEM` or
@@ -372,7 +372,6 @@ The project's variables:
 | `TACPLUS_READER_APP_ID` | plain | all | The `tacplus-reader` GitHub App's id. Not a secret ([below](#github-the-tacplus-reader-app-no-stored-token)). |
 | `TACPLUS_READER_INSTALLATION_ID` | plain | all | Its installation on tacplus-dev. Not a secret. |
 | `GCP_WIF_PROVIDER` | plain, protected | all | `projects/1038314073791/locations/global/workloadIdentityPools/gitlab-com/providers/tacplus-dev-fleet-seatrials`, tacplus-dev/cloud's provider for this project's protected `main` ([below](#gcp-workload-identity-federation-no-key-files)). |
-| `FLEET_MICROSOFT_CLIENT_SECRET` | masked | `seatrials*` | The Entra client secret **value** of `seatrials-web` (`deploy/signin-secrets.sh` refuses a Secret ID). |
 | `FLEET_APPLE_KEY_P8` | file | `seatrials*` | The Sign in with Apple key `AuthKey_79HZUJ4VGR.p8` (key "tacplus seatrials siwa 2", 2026-11-28). |
 | `FLEET_DEPLOY_COMMIT` | plain | optional | A full commit hash to deploy instead of main's head. |
 
@@ -380,8 +379,10 @@ The `seatrials*` scope reaches the environment `seatrials`. The test IdP's seeds
 the Secret Manager secret `test-idp-seeds` ([the test IdP](#the-test-idp)). Nor is Google's client secret: it is
 the Secret Manager secret `google-signin-seatrials` ([the Google sign-in client](#the-google-sign-in-client)).
 `FLEET_GOOGLE_CLIENT_SECRET` is no longer read (`signin-secrets.sh` says so while it exists): delete it.
+Microsoft has no secret ([its federated credential](#the-microsoft-federated-credential)):
+`FLEET_MICROSOFT_CLIENT_SECRET` is no longer read either (`signin-secrets.sh` says so while it exists), and is
+deleted once Microsoft sign-in works without it.
 `deploy/signin-secrets.sh` keeps the cluster's current value of any sign-in secret whose variable is unset.
-Until all three are in GitLab, the secrets already on the cluster stay in place.
 
 ### Generated secrets: the init-secrets job
 
@@ -450,18 +451,55 @@ is committed in place of the old.
 
 **Third-party secrets** are entered once per deployment, keyless where the provider allows. Apple's `.p8` is
 entered once (`FLEET_APPLE_KEY_P8`), and oauth mints the client-secret JWT from it for each request, so no Apple
-secret expires. Google's client secret is added once, in Secret Manager ([below](#the-google-sign-in-client)). Microsoft without a secret (Entra federated credentials)
-needs oauth to authenticate to Entra with a client assertion, which it can't do yet (PROPOSALS.md). Until then,
-the secret is rotated by hand, as below.
+secret expires. Google's client secret is added once, in Secret Manager ([below](#the-google-sign-in-client)).
+Microsoft has no secret at all ([below](#the-microsoft-federated-credential)).
 
-**Rotating the Microsoft secret** (every 6 months; the current one expires around 2027-04-27, #6):
+### The Microsoft federated credential
 
-1. Create a new client secret on `seatrials-web` in Entra.
-2. Paste its value into `FLEET_MICROSOFT_CLIENT_SECRET` in the GitLab project.
-3. Run `signin-secrets`, then check that a Microsoft sign-in works.
-4. Remove the old secret in Entra.
+Microsoft sign-in has no client secret, so nothing expires and nothing is rotated (#86, tacplus-dev/oauth#41;
+Jody, 2026-11-28). The Microsoft provider in `services/oauth.yaml` has `client_auth: CLIENT_AUTH_FEDERATED`:
+for each token exchange, oauth has kernel mint a client assertion (`MintExternalServiceToken`, RFC 7523
+`jwt-bearer`) with `sub` its own identity and `aud` `api://AzureADTokenExchange`, and sends it to Entra's token
+endpoint in place of a secret. Kernel mints it only because oauth's delegate in `services/kernel.yaml` lists
+that audience in `external_audiences` (as llmproxy's lists Anthropic's); without it, oauth answers "Microsoft
+sign-in is not available". `deploy/signin-secrets.sh` writes Microsoft with no `client_secret`, dropping the one
+an earlier override held, and turns it off while no other secret keys oauth's sign-in state (Google's client
+secret or the Apple key: oauth refuses a provider list that leaves nothing to key it).
 
-Doing all of this inside the pipeline is the next step (PROPOSALS.md).
+Entra trusts the assertion through a **federated identity credential** on the app registration `seatrials-web`
+(directory jodyseabeam.onmicrosoft.com), set up once per deployment: in Entra, *App registrations* →
+`seatrials-web` → *Certificates & secrets* → *Federated credentials* → *Add credential* → *Other issuer*, or
+`az ad app federated-credential create --id deee63f8-1d3b-46c8-aa3a-f7b2d7eb3f85 --parameters credential.json`:
+
+- **issuer**: the deployment's kernel issuer, exactly the `iss` kernel puts on the tokens
+  `MintExternalServiceToken` mints (for seatrials `https://seatrials.tacplus.dev`, the issuer Anthropic's
+  federation already trusts). Entra fetches its `/.well-known/openid-configuration` and its `jwks_uri`, which
+  must answer publicly (tacplus-dev/kernel#27);
+- **subject**: oauth's identity as kernel stamps it in `sub`, its SPIFFE ID in the fleet's trust domain
+  (`spiffe_prefix`, #16): `spiffe://tacplus.dev/system/services/oauth`, as llmproxy's is
+  `spiffe://tacplus.dev/system/services/llmproxy`. Entra matches it exactly, so read it off a minted token
+  before saving the credential, and change the credential with the trust domain;
+- **audience**: `api://AzureADTokenExchange`, Entra's default and the provider's default
+  `client_assertion_audience`.
+
+`credential.json`:
+
+```json
+{
+  "name": "seatrials-oauth",
+  "issuer": "https://seatrials.tacplus.dev",
+  "subject": "spiffe://tacplus.dev/system/services/oauth",
+  "audiences": ["api://AzureADTokenExchange"],
+  "description": "oauth of the seatrials deployment signs in to Entra with kernel's client assertion (#86)"
+}
+```
+
+Then run `signin-secrets`, and check that `signin/providers-listed` lists Microsoft and that a Microsoft sign-in
+works with no `FLEET_MICROSOFT_CLIENT_SECRET`. Only then the hub deletes that variable and the client secret on
+`seatrials-web` in Entra (which expires around 2027-04-27 otherwise, #6): this replaces the six-monthly rotation.
+Microsoft documents RS256 as the only algorithm it tests for federated credentials, and kernel signs external
+tokens ES256: if Entra refuses the assertion (an `AADSTS` error naming the signature or key), RS256 for this
+audience is tacplus-dev/kernel#27's.
 
 ### The Google sign-in client
 

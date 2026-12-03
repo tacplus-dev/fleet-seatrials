@@ -27,7 +27,7 @@ depends:
   - tenantecho@0.2
   - doppelganger@0.2
   - opa@0.3
-  - oauth@0.1
+  - oauth@0.2
   - coop@0.2
   - eventbus@0.1
   - llmproxy@0.2
