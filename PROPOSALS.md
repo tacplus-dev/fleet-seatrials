@@ -5,6 +5,13 @@ the looper then marks it `promoted` or `declined` here with the date.
 
 ## Open
 - **<title>** (<date>, <issue/run link>): <what and why>
+- **Move `_BUILDKIT` and `_BINFMT` once upstream clears their HIGHs** (2026-12-02, #117): `ci/security.sh` now
+  scans `images/service.cloudbuild.yaml`'s builder images as tooling; moby/buildkit v0.35.1 (alpine 3.24.4's
+  busybox and openssl, `buildkit-cni-bridge` on Go 1.25.7) and tonistiigi/binfmt qemu-v10.2.3 (`binfmt` on Go
+  1.26.4) carry HIGH findings, and both were the newest releases on 2026-12-02, so no fixed one could be pinned.
+  Move each, by tag and digest (`images/build_test.sh`), to the first release whose scan clears them; the nightly
+  relock (#93) can carry it. Rebuilding `buildkit-cni-bridge` on a current Go ourselves is the other choice #117
+  named, not taken: the images are tooling, reported and never failing.
 - **The heads run's attribution is one owner a case** (2026-12-01, #112): `deploy/e2e.yaml` names the component a
   case checks, and the heads run files its failure there. A case whose cause varies (`platform/pods-ready`: any
   pod; the four gateway cases of #99, where the operator's Service or certificate could be the cause) lands on that

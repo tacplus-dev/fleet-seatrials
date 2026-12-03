@@ -11,7 +11,9 @@
 #   gitleaks      the history and the tree at HEAD, with .gitleaks.toml and .gitleaksignore
 #   Trivy         the CI image the jobs run in (every `image:` of ci/*.gitlab-ci.yml), for this platform,
 #                 the test IdP's images (#41: every container of test-idp/*.yaml), for the architecture
-#                 its nodeSelector picks, and the operator chart's init container (images/pins.yaml
+#                 its nodeSelector picks, Cloud Build's builder images (#117: every substitution of
+#                 images/*.cloudbuild.yaml pinned by digest, _BINFMT and _BUILDKIT), for its amd64
+#                 workers, and the operator chart's init container (images/pins.yaml
 #                 operator_init_image, #76), for each of images/pins.yaml's platforms
 #
 # The policy, looper-scan's (tacplus-dev/looper#225, #72): a land fails only on what ships. Each
@@ -19,8 +21,8 @@
 #
 #   shipped   OSV-Scanner on the tree, gitleaks, and Trivy on the image this repository ships into the
 #             fleet (the operator's init image); an image both shipped and tooling is shipped
-#   tooling   govulncheck on bin/, Trivy on the CI images, and Trivy on the test IdP's images (#116: test
-#             tooling, not what tacplus-dev releases; tacplus-dev/roadmap
+#   tooling   govulncheck on bin/, Trivy on the CI images, on Cloud Build's builder images (#117), and
+#             on the test IdP's images (#116: test tooling, not what tacplus-dev releases; tacplus-dev/roadmap
 #             decisions/security-gates-ship-only-2026-11-23.md, release-cycle-2026-12-01.md rule 7):
 #             reported, and filed by the nightly scan, never failing
 #
@@ -29,7 +31,7 @@
 # (by its id or an alias; an entry accepts a tooling finding too). An entry has
 # exactly id, reason, decided_by and expires (YYYY-MM-DD); one that has expired,
 # or says less or more, fails, and so does a tool that cannot run, on a tooling
-# target too, except Trivy on a tooling image (a CI image, the test IdP's): a scan
+# target too, except Trivy on a tooling image (a CI image, a builder image, the test IdP's): a scan
 # of it that errors out (#79) is reported, never failing, while a shipped image
 # that cannot be scanned still fails. The JSON report, every finding with its scope and whether
 # it fails or is accepted, is $SECURITY_OUT/report.json (the job's artifact; raw/ has each tool's own).
@@ -37,7 +39,7 @@
 #   ci/security.sh [REPO]   # needs git, jq, yq and the pinned scanners (ci/tools.sh builds them into bin/)
 #
 # SECURITY_OUT (default REPO/security), SECURITY_BIN (default REPO/bin) and
-# SECURITY_IMAGES (default the CI images above, one per line; the deployed ones are scanned either way)
+# SECURITY_IMAGES (default the CI images above, one per line; the builder and deployed ones are scanned either way)
 # override what it reads and writes.
 set -uo pipefail
 repo=$(cd "${1:-$(dirname "$0")/..}" && pwd)
@@ -162,13 +164,14 @@ shipped() {
   done
   images+=("$1") platforms+=("$2") scopes+=(shipped) kinds+=("the deployed image")
 }
-# testidp IMAGE PLATFORM: an image of the test IdP, test tooling (#116); one already listed keeps its scope.
-testidp() {
+# tooling IMAGE PLATFORM KIND: an image the CI runs but tacplus-dev does not release (the test IdP's,
+# #116; Cloud Build's builder images, #117); one already listed keeps its scope.
+tooling() {
   local k
   for k in "${!images[@]}"; do
     [ "${images[k]} ${platforms[k]}" != "$1 $2" ] || return 0
   done
-  images+=("$1") platforms+=("$2") scopes+=(tooling) kinds+=("the test IdP's image")
+  images+=("$1") platforms+=("$2") scopes+=(tooling) kinds+=("$3")
 }
 # The test IdP's: every container of test-idp/*.yaml (its Keycloak and haproxy), for the
 # architecture its pod's nodeSelector picks, else this platform's.
@@ -178,10 +181,24 @@ if [ -e "${deployed[0]}" ]; then
             | (.containers + (.initContainers // []))[] | .image + " " + $a' "${deployed[@]}" > "$work/deployed" 2>"$work/deployed.err"; then
     while read -r i a; do
       [ -n "$i" ] || continue
-      testidp "$i" "linux/${a:-${platform#linux/}}"
+      tooling "$i" "linux/${a:-${platform#linux/}}" "the test IdP's image"
     done < <(LC_ALL=C sort -u "$work/deployed")
   else
     problem "test-idp/*.yaml: its images could not be read: $(grep -m1 . "$work/deployed.err")"
+  fi
+fi
+# Cloud Build's builder images (#117): every substitution of images/*.cloudbuild.yaml pinned by
+# digest (service.cloudbuild.yaml's _BINFMT and _BUILDKIT), for the platform its workers run them on:
+# options.machineType is an E2, amd64.
+builders=("$tree"/images/*.cloudbuild.yaml)
+if [ -e "${builders[0]}" ]; then
+  if yq -N '.substitutions // {} | .[] | select(tag == "!!str" and test("@sha256:[0-9a-f]+$"))' "${builders[@]}" \
+       > "$work/builders" 2>"$work/builders.err"; then
+    while IFS= read -r i; do
+      [ -z "$i" ] || tooling "$i" linux/amd64 "Cloud Build's builder image"
+    done < <(LC_ALL=C sort -u "$work/builders")
+  else
+    problem "images/*.cloudbuild.yaml: its builder images could not be read: $(grep -m1 . "$work/builders.err")"
   fi
 fi
 # The operator chart's init container (deploy/operator-post-render.sh pins it, #76), on the platforms the

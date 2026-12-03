@@ -219,6 +219,35 @@ jq -e '.problems == [] and (.reported | length == 1) and (.verdict | test("^pass
 echo registry.example.invalid/idp:1@sha256:0000 > "$stub/trivy.fail-on"
 scan "a Trivy error on the test IdP's image passes, naming it" pass "$r" "reporting: trivy: the test IdP's image registry.example.invalid/idp:1@sha256:0000 could not be scanned: exited 1: .*context deadline exceeded"
 
+# Cloud Build's builder images (#117): every substitution of images/*.cloudbuild.yaml
+# pinned by digest (_BUILDKIT, _BINFMT), tooling, scanned for Cloud Build's amd64 workers.
+stubs
+r=$(repo cloudbuild)
+mkdir -p "$r/images"
+cat > "$r/images/service.cloudbuild.yaml" <<'EOF'
+substitutions:
+  _REGISTRY: registry.example.invalid/seatrials
+  _TACPLUS_IMAGE: registry.example.invalid/seatrials/ci/tacplus-build:seatrials
+  _BINFMT: registry.example.invalid/binfmt:qemu-1@sha256:0003
+  _BUILDKIT: registry.example.invalid/buildkit:v1@sha256:0004
+steps:
+  - name: gcr.io/cloud-builders/docker
+EOF
+git -C "$r" add -A && git -C "$r" commit -qm cloudbuild
+trivy_critical > "$stub/trivy.json"
+scan "a CRITICAL with a fix in a Cloud Build builder image is tooling: reported, never failing" pass "$r" "tooling CRITICAL trivy CVE-2026-0002: libssl3@3.0.0 (registry.example.invalid/buildkit:v1@sha256:0004"
+report "the builder images' findings are tooling, not blocking" '
+  [.findings[] | select(.where | test("\\(registry.example.invalid/(binfmt|buildkit):")) | [.scope, .blocking]] == [["tooling", false], ["tooling", false]]'
+jq -e '.images == ["registry.example.invalid/ci:1", "registry.example.invalid/binfmt:qemu-1@sha256:0003", "registry.example.invalid/buildkit:v1@sha256:0004"]' \
+  "$work/out/report.json" >/dev/null &&
+  grep -q -- "--platform linux/amd64 .*registry.example.invalid/binfmt:qemu-1@sha256:0003" "$stub/trivy.args" &&
+  grep -q -- "--platform linux/amd64 .*registry.example.invalid/buildkit:v1@sha256:0004" "$stub/trivy.args" &&
+  echo "ok   _BINFMT and _BUILDKIT are scanned, for Cloud Build's amd64 workers; the unpinned substitutions are not" ||
+  fail "the builder images: $(jq -c .images "$work/out/report.json") $(cat "$stub/trivy.args")"
+stubs
+echo registry.example.invalid/buildkit:v1@sha256:0004 > "$stub/trivy.fail-on"
+scan "a Trivy error on a Cloud Build builder image passes, naming it" pass "$r" "reporting: trivy: Cloud Build's builder image registry.example.invalid/buildkit:v1@sha256:0004 could not be scanned"
+
 stubs
 r=$(repo operator-init)
 mkdir -p "$r/images"
