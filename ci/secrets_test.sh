@@ -65,7 +65,7 @@ scan "that key, removed from the tree, passes" pass "$r"
 
 r=$(repo fixture)
 mkdir -p "$r/deploy"
-echo 'run "refused" refuse FLEET_MICROSOFT_CLIENT_SECRET=abcdefghijABCDEFGHIJ0123456789abcdefghijABCDEFGHIJ0123456789x' \
+echo 'value=abc8Q~Zx0_yv.Tq-1rLmNoPqRsTuVwXyZ0123456   # 40 characters, the shape Entra issued' \
   > "$r/deploy/signin-secrets_test.sh"
 git -C "$r" add -A && git -C "$r" commit -qm fixture
 scan "the sign-in test's fixtures pass" pass "$r"

@@ -365,9 +365,9 @@ apply:
 
 # Re-installs the sign-in secrets from the project variables (the Test
 # providers' from the test IdP's seeds, when it may read them; Google's from the
-# secret google-signin-seatrials, #46), nothing else: a rotated secret (the
-# Microsoft one every 6 months, #6) is a variable updated in the project, or a
-# version added in Secret Manager, and this job run.
+# secret google-signin-seatrials, #46), nothing else: a rotated secret is a
+# variable updated in the project, or a version added in Secret Manager, and
+# this job run. Microsoft has none: it is federated (#86).
 signin-secrets:
   stage: apply
   needs: [tools]

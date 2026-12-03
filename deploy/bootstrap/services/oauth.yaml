@@ -9,11 +9,12 @@ scopes:
 # Anyone with a Google, Microsoft or Apple account may sign in, and the test
 # IdP's test users (below); whether they are entitled to anything is tenant
 # membership, not the provider, so no provider lists domains. Client secrets are NOT here: Google's (from the
-# Secret Manager secret google-signin-seatrials, #46) and Microsoft's ride the
+# Secret Manager secret google-signin-seatrials, #46) rides the
 # kernel-config-override ConfigMap (ConfigOverride path
 # configs.oauth_config.providers, which replaces this whole list, so every
 # provider must be in it — deploy/signin-secrets.sh keeps the two in step), and
 # Apple's .p8 key rides the oauth-pipeline-secrets Secret. Git holds neither.
+# Microsoft has no secret: it is federated (#86).
 providers:
   - enable: true
     name: Google
@@ -35,13 +36,19 @@ providers:
   # (jody@seabeam.net, 2026-10-26): any Entra directory plus personal accounts,
   # redirect URI https://seatrials.tacplus.dev/, optional ID-token claims email
   # and xms_edov. issuer is the common endpoint (discovery, JWKS); a token's own
-  # iss names its directory, checked against issuer_template.
+  # iss names its directory, checked against issuer_template. No client secret
+  # (#86, oauth#41): oauth authenticates with a client assertion kernel mints per
+  # token exchange (aud api://AzureADTokenExchange, the default
+  # client_assertion_audience, which oauth's delegate in kernel.yaml lists in
+  # external_audiences), trusted by the federated identity credential on
+  # seatrials-web (docs/deploy-pipeline.md, The Microsoft federated credential).
   - enable: true
     name: Microsoft
     issuer: https://login.microsoftonline.com/common/v2.0
     issuer_template: https://login.microsoftonline.com/{tid}/v2.0
     email_verified_claim: xms_edov
     client_id: deee63f8-1d3b-46c8-aa3a-f7b2d7eb3f85
+    client_auth: CLIENT_AUTH_FEDERATED
     allowed_redirect_uri_prefixes:
       - https://seatrials.tacplus.dev/
     scopes:

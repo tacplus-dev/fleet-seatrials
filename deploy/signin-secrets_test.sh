@@ -5,10 +5,13 @@
 # Tests deploy/signin-secrets.sh against stub kubectl, yq and curl. The secrets
 # come from the deploy pipeline's GitLab variables and, Google's, from a version
 # of the Secret Manager secret google-signin-seatrials (#46), never from a file
-# or clipboard on a laptop: a Microsoft value that is not an Entra secret value,
-# or any secret with whitespace in it, is refused (non-zero, saying why, never
-# echoing it) and nothing is written to the cluster; well-formed ones are
-# written; an unset one keeps the cluster's current secret; the Apple key
+# or clipboard on a laptop: a secret with whitespace in it is refused (non-zero,
+# saying why, never echoing it) and nothing is written to the cluster;
+# well-formed ones are written; an unset one keeps the cluster's current secret.
+# Microsoft is federated (#86, oauth#41): it is written with no client secret,
+# even one the cluster holds, the old GitLab variable is no longer read, and it
+# is on only while another provider's secret or the Apple key keys oauth's
+# sign-in state, since oauth refuses a config that leaves nothing to. The Apple key
 # restarts oauth only when it differs from the one in place; the test IdP's
 # providers get the secrets derived from their seed and are on only while their
 # realm answers. Google's version is the client JSON the Console downloads or a
@@ -48,7 +51,7 @@ EOF
 cat > "$work/bin/yq" <<EOF
 #!/usr/bin/env bash
 case "\$*" in *operator.yaml*) exec "$real_yq" "\$@" ;; esac
-echo '[{"name":"Google","issuer":"https://accounts.google.com","client_id":"g","allowed_redirect_uri_prefixes":["https://seatrials.tacplus.dev/"],"enable":true},{"name":"Microsoft","client_id":"m","enable":true},{"name":"Apple","client_id":"a","enable":true,"apple":{"key_id":"k"}},{"name":"Test Google","issuer":"https://idp.test.tacplus.dev:8443/realms/google","client_id":"tacplus-dev","enable":true}]'
+echo '[{"name":"Google","issuer":"https://accounts.google.com","client_id":"g","allowed_redirect_uri_prefixes":["https://seatrials.tacplus.dev/"],"enable":true},{"name":"Microsoft","client_id":"m","client_auth":"CLIENT_AUTH_FEDERATED","enable":true},{"name":"Apple","client_id":"a","enable":true,"apple":{"key_id":"k"}},{"name":"Test Google","issuer":"https://idp.test.tacplus.dev:8443/realms/google","client_id":"tacplus-dev","enable":true}]'
 EOF
 # Google's token endpoint (deploy/google-client.sh): takes the secret unless
 # STUB_GOOGLE=reject, or does not answer with STUB_GOOGLE=down. The test IdP's
@@ -114,26 +117,22 @@ provider() { jq -r --arg n "$1" ".configs.oauth_config.providers[] | select(.nam
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else fail "$1: got [$2], want [$3]"; fi; }
 
 platform=$("$here/namespaces.sh" platform)
-value=abc8Q~Zx0_yv.Tq-1rLmNoPqRsTuVwXyZ0123456   # 40 characters, the shape Entra issues today
-run "well-formed Microsoft value is written" write FLEET_MICROSOFT_CLIENT_SECRET="$value" &&
-  check "the Microsoft value is the variable's" "$(provider Microsoft client_secret)" "$value"
-run "a GUID (the Secret ID) is refused" refuse FLEET_MICROSOFT_CLIENT_SECRET=3f2b8c1e-9a4d-4e7b-8c2f-1a2b3c4d5e6f
-run "an upper-case GUID is refused" refuse FLEET_MICROSOFT_CLIENT_SECRET=3F2B8C1E-9A4D-4E7B-8C2F-1A2B3C4D5E6F
-run "a value with a space is refused" refuse FLEET_MICROSOFT_CLIENT_SECRET="abc8Q~Zx0_yv.Tq-1rLmN PqRsTuVwXyZ0123456"
-run "a value with a tab is refused" refuse FLEET_MICROSOFT_CLIENT_SECRET="abc8Q~Zx0_yv.Tq-1rLmN	PqRsTuVwXyZ0123456"
-run "a value with a newline is refused" refuse FLEET_MICROSOFT_CLIENT_SECRET="$value"$'\n'
-run "a value starting with ~ is refused" refuse FLEET_MICROSOFT_CLIENT_SECRET="~/Downloads/abcdefghijklmnopqrstuvwxyz0123"
-run "a value starting with / is refused" refuse FLEET_MICROSOFT_CLIENT_SECRET="/abc8Q~Zx0_yv.Tq-1rLmNoPqRsTuVwXyZ012345"
-run "a value starting with . is refused" refuse FLEET_MICROSOFT_CLIENT_SECRET=".abc8Q~Zx0_yv.Tq-1rLmNoPqRsTuVwXyZ012345"
-run "29 characters is refused" refuse FLEET_MICROSOFT_CLIENT_SECRET=abcdefghijABCDEFGHIJ012345678
-run "61 characters is refused" refuse \
-  FLEET_MICROSOFT_CLIENT_SECRET=abcdefghijABCDEFGHIJ0123456789abcdefghijABCDEFGHIJ0123456789x
-run "a character outside [A-Za-z0-9_.~-] is refused" refuse \
-  FLEET_MICROSOFT_CLIENT_SECRET="abc8Q~Zx0_yv.Tq-1rLmNoPqRsTuVwXyZ01234+6"
+# Microsoft signs in with a federated credential (#86): no client secret, not
+# even the one the cluster's override still holds, and the variable that held
+# it is not read.
+run "Microsoft is written federated, with no secret" write &&
+  check "Microsoft has no client secret" "$(provider Microsoft client_secret)" null &&
+  check "Microsoft keeps client_auth" "$(provider Microsoft client_auth)" CLIENT_AUTH_FEDERATED &&
+  check "Microsoft on" "$(provider Microsoft enable)" true
+value=abc8Q~Zx0_yv.Tq-1rLmNoPqRsTuVwXyZ0123456   # 40 characters, the shape Entra issued
+if run "the GitLab variable FLEET_MICROSOFT_CLIENT_SECRET is no longer read" write FLEET_MICROSOFT_CLIENT_SECRET="$value"; then
+  check "Microsoft still has no client secret" "$(provider Microsoft client_secret)" null
+  [[ "$out" == *"FLEET_MICROSOFT_CLIENT_SECRET is not read"* ]] && echo "ok   it says the variable is not read" ||
+    fail "no word on the ignored Microsoft variable: [$out]"
+fi
 
 run "with no variable, the current secrets are kept" write &&
   check "Google kept" "$(provider Google client_secret)" kept-google &&
-  check "Microsoft kept" "$(provider Microsoft client_secret)" kept-microsoft &&
   check "Apple off without a key" "$(provider Apple enable)" false &&
   check "every kubectl get and create is in the platform namespace, $platform" \
     "$(grep -E '^(-n [^ ]+ )?(get|create) ' "$work/log" | grep -vc -- "^-n $platform ")" 0
@@ -149,13 +148,21 @@ printf 'GOCSPX-a b\n' > "$work/google-space"
 run "a bare Google secret from Secret Manager is written" write GOOGLE_SIGNIN_FILE="$work/google-bare" &&
   check "the Google secret is the version's" "$(provider Google client_secret)" GOCSPX-bare-secret-0123456789 &&
   check "Google on" "$(provider Google enable)" true &&
-  check "Microsoft still kept" "$(provider Microsoft client_secret)" kept-microsoft &&
+  check "Microsoft still federated, with no secret" "$(provider Microsoft client_secret)" null &&
   check "Google was asked whether it takes the secret" "$(grep -c 'oauth2.googleapis.com/token' "$work/log")" 1
 # A namespace's first deploy has no override yet: this run makes it, from the bundle's providers and the secrets
 # given. An override that cannot be read for any other reason is never rebuilt from nothing.
 run "a first deploy, no override yet: it is made" write GOOGLE_SIGNIN_FILE="$work/google-bare" STUB_OVERRIDE_GET=missing &&
   check "the new override has Google's secret, on" "$(provider Google client_secret) $(provider Google enable)" "GOCSPX-bare-secret-0123456789 true" &&
-  check "and Microsoft off, with no secret" "$(provider Microsoft enable)" false
+  check "and Microsoft on, federated, Google's secret keying the state" "$(provider Microsoft enable)" true
+# oauth keys its sign-in state with the fleet providers' client secrets and the
+# Apple key, and refuses a config whose providers leave nothing to key it: a
+# federated Microsoft alone would take sign-in down.
+run "a first deploy with no secret at all: Microsoft is off" write STUB_OVERRIDE_GET=missing &&
+  check "Microsoft off, nothing keys the state" "$(provider Microsoft enable)" false
+run "a first deploy with the Apple key only: Microsoft is on" write STUB_OVERRIDE_GET=missing \
+  STUB_APPLE_B64="$(printf key | base64)" &&
+  check "Microsoft on, the Apple key keying the state" "$(provider Microsoft enable)" true
 run "an override that cannot be read is not rebuilt" refuse GOOGLE_SIGNIN_FILE="$work/google-bare" STUB_OVERRIDE_GET=forbidden
 run "the client JSON the Console downloads is written" write GOOGLE_SIGNIN_FILE="$work/google-json" &&
   check "the Google secret is the JSON's" "$(provider Google client_secret)" GOCSPX-json-secret-0123456789
@@ -206,8 +213,6 @@ run "the Apple key already in place restarts nothing" write FLEET_APPLE_KEY_P8="
   check "Apple on with its key" "$(provider Apple enable)" true
 printf 'not a key\n' > "$work/bad.p8"
 run "an Apple variable that is not a .p8 key is refused" refuse FLEET_APPLE_KEY_P8="$work/bad.p8"
-run "a Microsoft refusal writes no Apple key either" refuse \
-  FLEET_MICROSOFT_CLIENT_SECRET=3f2b8c1e-9a4d-4e7b-8c2f-1a2b3c4d5e6f FLEET_APPLE_KEY_P8="$work/AuthKey.p8"
 
 out=$(PATH="$work/bin:$PATH" STUB_LOG="$work/log" STUB_OVERRIDE="$work/override.json" \
   "$here/signin-secrets.sh" --microsoft-secret-from-clipboard 2>&1) &&
