@@ -303,6 +303,12 @@ check "guard: a deployed set it cannot read refuses" "$rc" 1
 lock "${c1[kernel]}" 0.1.0 "${c1[pigeon]}" 0.1.0
 
 # heads (#112): tacplus's main release and each service's, for the heads run; none deployed is read.
+mkdir -p "$work/no-yq"
+printf '#!/usr/bin/env bash\necho "yq unavailable" >&2\nexit 127\n' > "$work/no-yq/yq"
+chmod +x "$work/no-yq/yq"
+out=$(PATH="$work/no-yq:$PATH" "$tree/ci/releases.sh" heads 2>&1); rc=$?
+check "heads: failure to read the lock fails" "$rc" 1
+has "heads: failure to read the lock is explicit" "$out" "cannot read services from fleet.lock"
 reset; record tacplus "$tacplus_commit"; record kernel "${c3[kernel]}" "tacplus $tacplus_commit $(digest 3)"
 out=$(run heads); rc=$?
 check "heads: passes" "$rc" 0

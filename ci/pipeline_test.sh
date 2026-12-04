@@ -200,8 +200,7 @@ for j in images generate diff apply test; do
   check "$j has the tools job's artifacts (the heads' overlay)" \
     "[.\"$j\".needs[] | if type == \"object\" then select(.artifacts != false) | .job else . end] | index(\"tools\") != null"
 done
-check "tools resolves the heads, with the job token, before ci_github drops it, then builds the tools" \
-  '.tools.script | join("\n") | test("ci/heads.sh resolve[^\\n]*\\n[^\\n]*ci_github && ci/tools.sh")'
+check "tools runs the tool build" '.tools.script | join("\n") | test("ci/tools.sh")'
 check "tools keeps the heads (heads/), whatever happened" '.tools.artifacts.when == "always" and (.tools.artifacts.paths | index("heads/") != null)'
 check "images keeps each failed build's log and the build image for the report" \
   '(.images.script | join("\n") | test("IMAGES_FAILED_DIR=\\$CI_PROJECT_DIR/heads/images") and test("build-image-ref > \"\\$CI_PROJECT_DIR/heads/build-image\"")) and

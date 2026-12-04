@@ -241,6 +241,7 @@ guard() {
 
 heads() {
   local s repo commit version r rc failed=0
+  lock_services > "$tmp/services" || { echo "cannot read services from fleet.lock" >&2; return 1; }
   rc=0; fetch tacplus "$tmp/record-tacplus" || rc=$?
   case $rc in
     0) commit=$(check_commit tacplus "$tmp/record-tacplus" 2>"$tmp/why") ||
@@ -259,7 +260,7 @@ heads() {
       1) echo "$s - -" ;;
       *) echo "$s: release-$r/main/record cannot be read" >&2; failed=1 ;;
     esac
-  done < <(lock_services)
+  done < "$tmp/services"
   [ "$failed" = 0 ] || { echo "the heads cannot be read: every record above must be read and well formed" >&2; return 1; }
 }
 
