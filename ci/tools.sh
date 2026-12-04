@@ -104,6 +104,14 @@ go_build_fixed() {
   go_drop
 }
 
+# Head resolution needs yq before the other tools, and the job token before
+# ci_github drops it. The CI build image does not include yq.
+go_install github.com/mikefarah/yq/v4 github.com/mikefarah/yq/v4 "$yq_version" "$yq_h1"
+export PATH="$here/bin:$PATH"
+if [ "${FLEET_HEADS:-}" = 1 ]; then "$here/ci/heads.sh" resolve; fi
+source "$here/ci/lib.sh"
+ci_github
+
 # tacplus, built as images/tacplus-build.Dockerfile builds it.
 commit=$(sed -n 's/^tacplus_commit: *//p' "$here/images/pins.yaml")
 version=$(sed -n 's/^tacplus_version: *//p' "$here/images/pins.yaml")
@@ -124,9 +132,6 @@ go_drop
 
 TACPLUS="$here/bin/tacplus" "$here/deploy/build-operator.sh"
 go_drop
-
-# yq before the client: ci/client-generate.sh reads fleet.lock with it.
-go_install github.com/mikefarah/yq/v4 github.com/mikefarah/yq/v4 "$yq_version" "$yq_h1"
 
 # The client, as ci/client_test.sh builds it, from a copy: tacplus build writes into the tree it builds.
 # ci/client-generate.sh generates it from the contracts fleet.lock locks (#113).
