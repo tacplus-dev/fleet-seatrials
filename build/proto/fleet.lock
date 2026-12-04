@@ -3,7 +3,7 @@ tacplus: "2.6"
 images: source
 registries:
     - repo: https://github.com/tacplus-dev/registry.git
-      commit: 7c310152102e79f22879988a649f70e669b0f0ae
+      commit: 10b0d3835462f005f811fa8cb62a96aabfa7e444
 services:
     - name: kernel
       id: 8
@@ -17,7 +17,7 @@ services:
         - oauth
         - stratum
         - eventbus
-      inputs_digest: 2e0808596e12a8df270cb6df24b17db1092b6c2d99b3630ffb9a2e9227db5efd
+      inputs_digest: cfd972e39425b701312443332aec274fce3bbe74ebca4fd8649e7f5d607c3ec6
     - name: opa
       id: 29
       version: 0.3.1
@@ -27,7 +27,7 @@ services:
       contract_commit: ebc9f9fbd75809cf47501152c7dd6cbd36f4f644
       depends:
         - kernel
-      inputs_digest: 2e0808596e12a8df270cb6df24b17db1092b6c2d99b3630ffb9a2e9227db5efd
+      inputs_digest: cfd972e39425b701312443332aec274fce3bbe74ebca4fd8649e7f5d607c3ec6
     - name: gateway
       id: 7
       version: 0.3.1
@@ -37,7 +37,7 @@ services:
       contract_commit: 7fcd0b6e220e59e5a2fec4f1cbb35cc6dfee1f69
       depends:
         - kernel
-      inputs_digest: 2e0808596e12a8df270cb6df24b17db1092b6c2d99b3630ffb9a2e9227db5efd
+      inputs_digest: cfd972e39425b701312443332aec274fce3bbe74ebca4fd8649e7f5d607c3ec6
     - name: eventbus
       id: 18
       version: 0.1.4
@@ -47,7 +47,7 @@ services:
       contract_commit: ad8cf67c2e140c2b7f7534531996fff3e80b08fb
       depends:
         - kernel
-      inputs_digest: 2e0808596e12a8df270cb6df24b17db1092b6c2d99b3630ffb9a2e9227db5efd
+      inputs_digest: cfd972e39425b701312443332aec274fce3bbe74ebca4fd8649e7f5d607c3ec6
     - name: stratum
       id: 34
       version: 0.2.6
@@ -55,17 +55,17 @@ services:
       commit: 07b07ba94c8a807806ee02bcdaae5e614989756f
       contract: https://github.com/tacplus-dev/stratum.git
       contract_commit: 07b07ba94c8a807806ee02bcdaae5e614989756f
-      inputs_digest: 2e0808596e12a8df270cb6df24b17db1092b6c2d99b3630ffb9a2e9227db5efd
+      inputs_digest: cfd972e39425b701312443332aec274fce3bbe74ebca4fd8649e7f5d607c3ec6
     - name: oauth
       id: 21
-      version: 0.1.11
+      version: 0.2.0
       repo: https://github.com/tacplus-dev/oauth.git
-      commit: 01709f102509f09dddfd31b2d0631b75fec8aba3
+      commit: 3043f521d6a6a95bd8554367b278401b5eafed0f
       contract: https://github.com/tacplus-dev/oauth.git
-      contract_commit: 01709f102509f09dddfd31b2d0631b75fec8aba3
+      contract_commit: 3043f521d6a6a95bd8554367b278401b5eafed0f
       depends:
         - kernel
-      inputs_digest: eba1e43369e8d5a0f9d7866ac3d491707364d12b87b7ca45d4c46cf6eecb5d0c
+      inputs_digest: 8d62a8612262543399022fca69be48beae632a81f385fb61202ca864fdde757e
     - name: llmproxy
       id: 75
       version: 0.2.5
@@ -85,7 +85,7 @@ services:
         - llmproxy
         - eventbus
         - stratum
-      inputs_digest: 917d8b199f2440fac46255f81a75e4f5d9a6d38248730c26da1c239f1c6f21ce
+      inputs_digest: 2dbaa6f963f0da12ad0486cd74366b3f5213e074b1a2486d02eebd2c83a3e2a3
     - name: tenantecho
       id: 103
       version: 0.2.6
@@ -96,7 +96,7 @@ services:
       depends:
         - coop
         - eventbus
-      inputs_digest: 1057da8780ce35b628649bcc46174dfbea863cb595f959f3d5bc209ab4df1c2b
+      inputs_digest: 640edc5e46c572ad077ad847038644a531c1c213ce48c9b40c0068cb527f63de
       contribute:
         webapp:
             dir: web
@@ -114,7 +114,7 @@ services:
         - kernel
         - eventbus
         - stratum
-      inputs_digest: 63c977145d14f9b767d4a6e895141b56301284dcb433cd0d2edceabc62ce485d
+      inputs_digest: 96f042fdb7889ffc7cc26257e9634c0b2b3b9eb48fe0f175d295139010185a26
     - name: pigeonhost
       id: 107
       version: 0.1.11
@@ -125,7 +125,7 @@ services:
       depends:
         - coop
         - eventbus
-      inputs_digest: e6bfc417d69b6358db8932d8e7d4f8cbda3de214bfbea0f707043714e3b99606
+      inputs_digest: e346d22ebde487f6b07a02e2d0526bed029715692fb76210e5aa1cb26499cff1
     - name: redo
       id: 108
       version: 0.2.4
@@ -135,4 +135,4 @@ services:
       contract_commit: 08be20e39ba1993fe27c0da7596ccf1f97d5618a
       depends:
         - kernel
-      inputs_digest: 728662e5970074ad12a3ef962a0f8d30facc9c5322ef33e1c14197e7f3f23d6d
+      inputs_digest: 2aa84cb1600d58f9160c90d28db8f2170a37c074a6a0651bdf06cac10be3e8a0

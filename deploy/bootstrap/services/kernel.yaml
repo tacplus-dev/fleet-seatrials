@@ -26,6 +26,8 @@ delegates:
           kubernetes_service_account: oauth
       auth_broker_kinds:
         - idp
+      external_audiences:
+        - api://AzureADTokenExchange
     - name: opa
       authorized_services:
         - eventbus

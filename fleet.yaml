@@ -41,8 +41,9 @@ services:
     repo: https://github.com/tacplus-dev/stratum.git
   # oauth: users log in through it to get the token the gateway checks; kernel's
   # people/tenant code and the gateway reference its contract directly.
+  # 0.2: a provider's client_auth, Microsoft's federated with no secret (oauth#41, #86).
   - name: oauth
-    version: "0.1"
+    version: "0.2"
     repo: https://github.com/tacplus-dev/oauth.git
   - name: llmproxy
     version: "0.2"

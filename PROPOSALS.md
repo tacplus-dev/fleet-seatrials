@@ -248,7 +248,11 @@ the looper then marks it `promoted` or `declined` here with the date.
   assertion (a JWT that oauth, or kernel's issuer, signs, and that a federated credential on `seatrials-web`
   trusts) in place of `client_secret`. It's an oauth change (tacplus-dev/oauth), with a design for the
   assertion's issuer and subject. The issuer must be publicly discoverable, which seatrials.tacplus.dev is.
-  Until then, the secret is rotated by hand (docs/deploy-pipeline.md).
+  Until then, the secret is rotated by hand (docs/deploy-pipeline.md). Done in the fleet (2026-12-01, #86):
+  oauth 0.2's `client_auth: CLIENT_AUTH_FEDERATED` (tacplus-dev/oauth#41), oauth's delegate allowed
+  `api://AzureADTokenExchange`, no `FLEET_MICROSOFT_CLIENT_SECRET`, and the runbook's federated credential. Its
+  proof, a Microsoft sign-in with no secret, waits on kernel's public issuer (tacplus-dev/kernel#27) and a deploy;
+  then the hub deletes the variable and the Entra secret.
 - **A narrower writer for generated secrets** (2026-11-03, #17): `init-secrets` wrote variables with a
   Maintainer token (`FLEET_INIT_TOKEN`), which could read every variable of the project; a writer that can't
   read was the ask. Done (2026-11-10, #44): it adds versions to Secret Manager as `seatrials-init-secrets`
@@ -308,7 +312,8 @@ the looper then marks it `promoted` or `declined` here with the date.
   URL on an authorized domain (`tacplus.dev`), which seatrials does not serve yet. The scopes (`openid`,
   `email`, `profile`) need no verification. Needs the two pages (where, and who writes the policy: Jody), then
   his *Publish app* in the Console.
-- **Rotate the Microsoft client secret inside the pipeline** (2026-10-29, #17, #6): today a rotation is by hand:
+- **Rotate the Microsoft client secret inside the pipeline** (2026-10-29, #17, #6), superseded by #86 (no secret
+  to rotate once the federated credential works): today a rotation is by hand:
   a new Entra secret, pasted into `FLEET_MICROSOFT_CLIENT_SECRET`, then the `signin-secrets` job. Proposal: a
   scheduled job that does it all, well before expiry. It authenticates to Entra with the job's GitLab OIDC token
   (a federated credential on an app allowed `addPassword`/`removePassword` on `seatrials-web` only, no secret).
@@ -567,3 +572,9 @@ the looper then marks it `promoted` or `declined` here with the date.
   other services' patches with it (oauth 0.1.4, doppelganger 0.2.2, tenantecho 0.2.3, coop 0.1.6, pigeonhost
   0.1.8), since the fleet build takes every line's newest patch. A scheduled `--check` that files the newer
   patches as a relock issue would move them one small step at a time instead of with an unrelated fix.
+- **beta's Entra matcher on `origin_tid`** (2026-12-01, #86): `deploy/bootstrap/tenants/beta/oauth.yaml` matches
+  Microsoft sign-ins from jodyseabeam.onmicrosoft.com on the claim `tid`. Since kernel 0.2 (tacplus 2.6.16,
+  kernel#32) `tid` is kernel's claim, the token's own tenant, and kernel keeps the IdP's as `origin_tid`
+  (kernel#79); oauth 0.2.0 says a `tid` matcher matches only the fresh sign-in, not a re-auth that reads the
+  claims back off the Schematic token, and logs a warning at every load. The matcher wants `origin_tid`, once
+  kernel#79 is in the fleet's kernel release; to be checked there first.
