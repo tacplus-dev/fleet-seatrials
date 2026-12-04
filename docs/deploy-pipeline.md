@@ -842,6 +842,18 @@ The instance's log is read by its pods' label, `app=<instance>`: the deploy acco
 in a tenant's namespace (tacplus-dev/deploymentproxy#39, cluster#70), but not its Deployments. A refused read
 is said, and the failure stands.
 
+A `PingPigeon` (`rpcs/s2s`) that the gateway answers `Unavailable` also shows the hop behind the instance. The
+gateway can reach tenantecho and still lose the call: tenantecho asks coop for a pigeon, which coop runs as a Job
+in the tenant's namespace, and then waits on eventbus for the result, writing nothing to the gateway. Gateway
+0.3.1 pings its backends every 10 s, and a Go server takes at most one ping in 30 s. So after about 30 s the
+server sends GOAWAY `too_many_pings`, and the gateway logs that as `transport error` too (deploy AF, #99;
+tacplus-dev/gateway#99). So the evidence also has:
+- tenantecho's last lines that name coop, a pigeon or eventbus;
+- coop0's last lines that name the tenant;
+- the tenant's last three pigeon pods (label `coop.tacplus.dev/run`), each with its phase and the reason it
+  waits or ended;
+- the newest pigeon pod's last lines.
+
 When an issue an item waits on closes, the item gets its `run`. The login-continuity check around every deploy
 (Jody, 2026-11-01) comes later, and is not needed for the SeaBeam gate: it's in PROPOSALS.md.
 

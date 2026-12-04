@@ -10,6 +10,11 @@ the looper then marks it `promoted` or `declined` here with the date.
   pod; the four gateway cases of #99, where the operator's Service or certificate could be the cause) lands on that
   owner, who moves it. Better: a case's `run` names the owner of what it found (the pod's service, the dial's
   failing side) on a line of its own, and the report takes it over the manifest's.
+- **A suite item for a call that waits** (2026-12-02, #99): only `rpcs/s2s` has a call that stays silent for
+  seconds (PingPigeon's wait on its pigeon), and that is how deploy AF found that gateway 0.3.1's 10 s backend pings
+  break Go servers' 30 s keepalive floor (tacplus-dev/gateway#99). A through-gateway item that holds a unary call
+  open past 40 s, through a test-surface RPC that sleeps (tenantecho), would keep that floor checked apart from
+  pigeons, which can be slow for reasons of their own (a Job's pod start).
 - **The heads run's lock and deploy failures are filed on this repository** (2026-12-01, #112): `heads/lock` (a
   `tacplus fleet build` of the heads that fails) and `heads/deploy` (generate, diff or apply) go to
   tacplus-dev/fleet-seatrials, with the lock's log or the pipeline. The lock's error usually names the service
