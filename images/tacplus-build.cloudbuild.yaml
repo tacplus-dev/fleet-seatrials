@@ -4,6 +4,8 @@ substitutions:
   _REGISTRY: us-central1-docker.pkg.dev/tacplus-dev/seatrials
   # images/pins.yaml's tacplus_commit, the source in tacplus/ (images/build.sh).
   _TACPLUS_COMMIT: unknown
+  # images/pins.yaml's tacplus_version: the stamp ci/tools.sh gives bin/tacplus.
+  _TACPLUS_VERSION: unknown
   # The fingerprint of this image's inputs (images/build.sh fingerprint): the
   # service builds run in fp-<fingerprint>, so a change to this file, the
   # Dockerfile or a pinned commit gets a new image instead of a stale one.
@@ -14,8 +16,8 @@ steps:
     args:
       - build
       - --file=tacplus-build.Dockerfile
-      # The stamp ci/tools.sh gives bin/tacplus: the release tacplus_commit is.
-      - --build-arg=TACPLUS_VERSION=v2.6.16-seatrials
+      # The stamp ci/tools.sh gives bin/tacplus (images/pins.yaml's tacplus_version).
+      - --build-arg=TACPLUS_VERSION=${_TACPLUS_VERSION}
       - --build-arg=TACPLUS_COMMIT=${_TACPLUS_COMMIT}
       - --tag=${_REGISTRY}/ci/tacplus-build:fp-${_FINGERPRINT}
       - --tag=${_REGISTRY}/ci/tacplus-build:seatrials

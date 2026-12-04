@@ -6,7 +6,8 @@
 # of stub tests: every item is reported by name as passed, failed or waiting
 # (with the issues it waits on), never left out; one failure fails the suite
 # and the rest still run; an item that neither runs nor waits, a malformed
-# issue reference or a name used twice is a manifest error; an item that waits
+# issue reference, a name used twice or no owner/repo owner is a manifest
+# error; E2E_RESULTS has every item's result with its owner (#112); an item that waits
 # runs once its `ready` check passes; the JUnit report holds one testcase per
 # item. Then the repository's own manifest, deploy/e2e.yaml: well formed, and
 # naming every capability the SeaBeam gate needs (#17).
@@ -41,12 +42,15 @@ cat > "$work/good.yaml" <<'EOF'
 tests:
   - name: platform/up
     what: the stub passes
+    owner: tacplus-dev/fleet-seatrials
     run: echo all fine
   - name: records/get
     what: waits on the client
+    owner: tacplus-dev/fleet-seatrials
     waits_on: ["#14"]
   - name: tenants/cross-tenant-s2s
     what: waits on two issues, one elsewhere
+    owner: tacplus-dev/fleet-seatrials
     waits_on: ["#14", tacplus-dev/tacplus#258]
 EOF
 run "passed and waiting items, each by name" pass "$work/good.yaml" \
@@ -63,9 +67,11 @@ cat > "$work/fail.yaml" <<'EOF'
 tests:
   - name: platform/broken
     what: fails, saying why
+    owner: tacplus-dev/fleet-seatrials
     run: echo "FAIL the gateway is down"; exit 1
   - name: platform/after
     what: still runs
+    owner: tacplus-dev/fleet-seatrials
     run: "true"
 EOF
 run "one failure fails the suite, and the next item still runs" fail "$work/fail.yaml" \
@@ -77,11 +83,13 @@ cat > "$work/ready.yaml" <<'EOF'
 tests:
   - name: signin/ready
     what: its issue is done here
+    owner: tacplus-dev/fleet-seatrials
     waits_on: ["#27"]
     ready: "true"
     run: echo signed in
   - name: signin/not-ready
     what: not yet
+    owner: tacplus-dev/fleet-seatrials
     waits_on: ["#27"]
     ready: echo "no TEST_IDP_SEED here"; false
     run: echo never; exit 1
@@ -93,6 +101,7 @@ cat > "$work/neither.yaml" <<'EOF'
 tests:
   - name: records/get
     what: neither runs nor waits
+    owner: tacplus-dev/fleet-seatrials
 EOF
 run "an item that neither runs nor waits is a manifest error" error "$work/neither.yaml" "records/get: neither run nor waits_on"
 
@@ -100,6 +109,7 @@ cat > "$work/badref.yaml" <<'EOF'
 tests:
   - name: records/get
     what: a bad reference
+    owner: tacplus-dev/fleet-seatrials
     waits_on: [the client]
 EOF
 run "a waits_on that is not an issue reference is a manifest error" error "$work/badref.yaml" \
@@ -109,9 +119,11 @@ cat > "$work/twice.yaml" <<'EOF'
 tests:
   - name: platform/up
     what: one
+    owner: tacplus-dev/fleet-seatrials
     run: "true"
   - name: platform/up
     what: two
+    owner: tacplus-dev/fleet-seatrials
     run: "true"
 EOF
 run "a name used twice is a manifest error" error "$work/twice.yaml" "platform/up: named twice"
@@ -119,9 +131,52 @@ run "a name used twice is a manifest error" error "$work/twice.yaml" "platform/u
 cat > "$work/nowhat.yaml" <<'EOF'
 tests:
   - name: platform/up
+    owner: tacplus-dev/fleet-seatrials
     run: "true"
 EOF
 run "an item that does not say what it proves is a manifest error" error "$work/nowhat.yaml" "platform/up: no what"
+
+# Each item names the component that owns it (#112): the heads run files its failure there.
+cat > "$work/noowner.yaml" <<'EOF'
+tests:
+  - name: platform/up
+    what: nobody's
+    run: "true"
+EOF
+run "an item with no owner is a manifest error" error "$work/noowner.yaml" "platform/up: no owner (owner/repo"
+cat > "$work/badowner.yaml" <<'EOF'
+tests:
+  - name: platform/up
+    what: an owner that is no repository
+    owner: the gateway
+    run: "true"
+EOF
+run "an owner that is not owner/repo is a manifest error" error "$work/badowner.yaml" "platform/up: owner [the gateway] is not owner/repo"
+
+# E2E_RESULTS: every item's result, its owner and its output, as JSON, for the heads run's report (#112).
+cat > "$work/results.yaml" <<'EOF'
+tests:
+  - name: platform/up
+    what: the stub passes
+    owner: tacplus-dev/kernel
+    run: echo all fine
+  - name: platform/broken
+    what: fails, saying why
+    owner: tacplus-dev/gateway
+    run: echo "backend unavailable"; exit 1
+  - name: records/get
+    what: waits on the client
+    owner: tacplus-dev/stratum
+    waits_on: ["#14"]
+EOF
+E2E_MANIFEST=$work/results.yaml E2E_RESULTS=$work/results.json "$here/e2e.sh" >/dev/null 2>&1
+if [ "$(jq -c 'map([.name, .owner, .status, .output, .reason])' "$work/results.json" 2>&1)" = \
+  '[["platform/up","tacplus-dev/kernel","passed","all fine",""],["platform/broken","tacplus-dev/gateway","failed","backend unavailable",""],["records/get","tacplus-dev/stratum","waiting","","waits on #14"]]' ] &&
+  [ "$(jq -r '.[1].what' "$work/results.json")" = "fails, saying why" ]; then
+  echo "ok   E2E_RESULTS: each item's name, what, owner, status, output and reason"
+else
+  echo "FAIL E2E_RESULTS: $(cat "$work/results.json" 2>&1)"; failures=$((failures + 1))
+fi
 
 # The repository's manifest: well formed (--list checks it and runs nothing),
 # and every capability the SeaBeam gate names is an item (#17, Jody 2026-10-31
@@ -149,6 +204,11 @@ bad=$(jq -r '.[] | (.run // ""), (.ready // "") | select(startswith("deploy/e2e-
   grep -vxE "$takes")
 [ -n "$takes" ] && [ -z "$bad" ] && echo "ok   every deploy/e2e-rpc.sh run names one of its items" ||
   { echo "FAIL deploy/e2e-rpc.sh items [$takes], the manifest asks for [$bad]"; failures=$((failures + 1)); }
+# #99's four cases fail in the gateway's route to a tenant's instance: they are the gateway's (#112).
+gw=$(jq -r '[.[] | select(.name == ("tenants/routing-by-route-field", "tenants/cross-tenant-user-refused",
+  "rpcs/through-gateway", "rpcs/s2s")) | .owner] | unique | join(" ")' <<<"$items")
+[ "$gw" = tacplus-dev/gateway ] && echo "ok   #99's four gateway cases are owned by tacplus-dev/gateway" ||
+  { echo "FAIL #99's four gateway cases are owned by [$gw]"; failures=$((failures + 1)); }
 [ "$(jq -r '[.[] | select(.run)] | last | .name' <<<"$items")" = kernel/restart-keeps-data ] &&
   echo "ok   kernel/restart-keeps-data runs last" || { echo "FAIL kernel/restart-keeps-data is not the last item that runs"; failures=$((failures + 1)); }
 

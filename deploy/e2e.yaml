@@ -20,15 +20,25 @@
 # cross-tenant-service items need a surface no c2s RPC of the fleet has yet:
 # they wait on tenantecho's (tacplus-dev/tenantecho#19). Sign-in uses the test
 # IdP only (#27; Jody, 2026-11-01: no real-provider test accounts).
+#
+# Each item's owner (owner/repo) is the component whose behaviour it checks:
+# the heads run (#112, ci/heads.sh) files its failure there. The fleet's own
+# setup (its certificate, its Google client) is tacplus-dev/fleet-seatrials';
+# what the operator renders and runs (pods, the routing policy) the
+# operator's; a call through the gateway to a tenant's instance the
+# gateway's (#99: its route looked up under another key than the instance
+# publishes). An owner who finds the cause elsewhere moves the issue there.
 tests:
   # The fleet is up.
   - name: platform/pods-ready
     what: every pod of the fleet's platform namespace is Ready
+    owner: tacplus-dev/operator
     run: deploy/checks.sh pods
   # Each tenant's Stratum, doppelganger and tenantecho, and people's Stratum (#85). The deploy account reads the
   # tenant namespaces once deploymentproxy binds it there; until then the item waits, saying so.
   - name: tenants/pods-ready
     what: every pod of each tenant namespace of the fleet (people's and restore's too) is Ready, each namespace's pods named, and why one is not
+    owner: tacplus-dev/operator
     waits_on: [tacplus-dev/deploymentproxy#39, tacplus-dev/cluster#70]
     ready: |
       for ns in $(deploy/namespaces.sh | tail -n +2); do
@@ -38,23 +48,29 @@ tests:
     run: deploy/checks.sh tenant-pods
   - name: platform/gateway-cert
     what: the gateway serves a publicly trusted certificate for the host, valid 14 more days
+    owner: tacplus-dev/fleet-seatrials
     run: deploy/checks.sh cert
   - name: platform/kernel-jwks
     what: OIDC discovery names the host as issuer, and its JWKS has keys
+    owner: tacplus-dev/kernel
     run: deploy/checks.sh jwks
   - name: platform/routing-policy
     what: the rendered OPA routing policy sends each tenant's claim matcher to that tenant, and nothing else
+    owner: tacplus-dev/operator
     run: deploy/checks.sh opa "${E2E_CONFIGS:?E2E_CONFIGS is not set (the configs/ directory schematic-operator generate wrote)}"
 
   # Sign-in through the gateway, session and token issuance.
   - name: signin/providers-listed
     what: oauth lists every enabled provider, and Authorize sends each to its own IdP with its client id
+    owner: tacplus-dev/oauth
     run: deploy/checks.sh signin
   - name: signin/google-client
     what: Google knows seatrials' OAuth client (oauth.yaml's client_id), and every redirect URI oauth may send it is registered (#46)
+    owner: tacplus-dev/fleet-seatrials
     run: deploy/google-client.sh client
   - name: signin/google-session
     what: a Google-shaped user signs in through the gateway (test IdP) and gets a kernel session whose access token verifies with the host's JWKS
+    owner: tacplus-dev/oauth
     waits_on: ["#27"]
     ready: &test-idp-seeds |
       [ -n "${TEST_IDP_SEED:-}" ] && [ -n "${TEST_IDP_CLIENT_SEED:-}" ] ||
@@ -62,6 +78,7 @@ tests:
     run: python3 test-idp/testidp.py tacplus "${SEATRIALS_HOST:-seatrials.tacplus.dev}" https://idp.test.tacplus.dev:8443/realms/google <(yq -o=json . test-idp/realms/google.yaml) ada@alpha.test
   - name: signin/microsoft-session
     what: a Microsoft-shaped user signs in through the gateway (test IdP) and gets a kernel session
+    owner: tacplus-dev/oauth
     waits_on: ["#27"]
     ready: *test-idp-seeds
     run: python3 test-idp/testidp.py tacplus "${SEATRIALS_HOST:-seatrials.tacplus.dev}" https://idp.test.tacplus.dev:8443/realms/microsoft <(yq -o=json . test-idp/realms/microsoft.yaml) bo@beta.test
@@ -70,6 +87,7 @@ tests:
   # (Jody, 2026-11-27); when kernel takes configured people issuers this becomes a session again.
   - name: signin/oidc-session
     what: a user of a plain OIDC provider whom no tenant claims (the test IdP's Apple-like realm) signs in through the gateway and is refused a kernel session
+    owner: tacplus-dev/oauth
     waits_on: ["#27"]
     ready: *test-idp-seeds
     run: python3 test-idp/testidp.py tacplus-refused "${SEATRIALS_HOST:-seatrials.tacplus.dev}" https://idp.test.tacplus.dev:8443/realms/apple <(yq -o=json . test-idp/realms/apple.yaml) cy@personal.test
@@ -78,31 +96,37 @@ tests:
   # registry operator.yaml's tenants write (kernel#69).
   - name: tenants/create
     what: a root user creates a sub-tenant of a tenant (TenantAdmin.CreateTenant), lists it (ListTenants), and deletes it
+    owner: tacplus-dev/kernel
     run: deploy/e2e-rpc.sh tenants-create
   # The suite's own pair in each tenant, e2e-T, as each tenant's caller: refused while #92 is open.
   - name: tenants/routing-by-route-field
     what: each tenant's caller's ping to tenantecho, routed by its tenant's tid, is served by that tenant's instance (served_by), with the caller's namespace (caller_namespace)
+    owner: tacplus-dev/gateway
     waits_on: ["#92"]
     ready: &tenant-pairs deploy/e2e-rpc.sh pairs
     run: deploy/e2e-rpc.sh routing
   - name: tenants/cross-tenant-user-refused
     what: a beta caller's ping addressed to alpha is refused (PermissionDenied or Unauthenticated), and alpha's to beta
+    owner: tacplus-dev/gateway
     waits_on: ["#92"]
     ready: *tenant-pairs
     run: deploy/e2e-rpc.sh cross-tenant
   # A tenant service's token is no client's: tenantecho's PingPeer is the caller (tacplus-dev/tenantecho#19).
   - name: tenants/cross-tenant-service-refused
     what: a tenant's service token is refused by another tenant's service, even on ANY_TENANT
+    owner: tacplus-dev/tenantecho
     waits_on: [tacplus-dev/tenantecho#19]
 
   # Each service's public RPCs.
   - name: rpcs/through-gateway
     what: each client-facing service answers through the gateway (kernel's ListTenants as root, tenantecho's Ping and doppelganger's GetPanelTrackRecord as a tenant's caller)
+    owner: tacplus-dev/gateway
     waits_on: ["#92"]
     ready: *tenant-pairs
     run: deploy/e2e-rpc.sh through-gateway
   - name: rpcs/s2s
     what: every service's S2S RPCs answer a workload of the fleet (tenantecho to coop, PingPigeon, in each tenant)
+    owner: tacplus-dev/gateway
     waits_on: ["#92"]
     ready: *tenant-pairs
     run: deploy/e2e-rpc.sh s2s
@@ -110,32 +134,40 @@ tests:
   # Records: Stratum's record plane is S2S only; tenantecho's test surface drives it (tacplus-dev/tenantecho#19).
   - name: records/get
     what: a written record reads back with Get
+    owner: tacplus-dev/stratum
     waits_on: [tacplus-dev/tenantecho#19]
   - name: records/insert-if-absent
     what: InsertIfAbsent writes once and refuses a second insert of the same key
+    owner: tacplus-dev/stratum
     waits_on: [tacplus-dev/tenantecho#19]
   - name: records/replace-if-unchanged
     what: ReplaceIfUnchanged applies on the current version and refuses a stale one
+    owner: tacplus-dev/stratum
     waits_on: [tacplus-dev/tenantecho#19]
   - name: records/apply-across-maps
     what: Apply writes across maps all or nothing
+    owner: tacplus-dev/stratum
     waits_on: [tacplus-dev/tenantecho#19]
   - name: records/watch-resume
     what: a Watch resumed from its last version misses no change and repeats none
+    owner: tacplus-dev/stratum
     waits_on: [tacplus-dev/tenantecho#19]
 
   # Members and streams.
   - name: members/two-tenants
     what: the member port serves two tenants' members, each seeing its own
+    owner: tacplus-dev/stratum
     waits_on: [tacplus-dev/tenantecho#19, "#92"]
   - name: streams/end-at-token-expiry
     what: a stream is ended by the server when its token expires
+    owner: tacplus-dev/tacplus
     waits_on: [tacplus-dev/tenantecho#19]
 
   # Durability. The redo item also needs the deploy account to delete a tenant's Stratum pods,
   # which it may not yet (it reads there only, tacplus-dev/deploymentproxy#39; PROPOSALS.md).
   - name: redo/durability-levels
     what: each redo durability level keeps what it promises
+    owner: tacplus-dev/redo
     waits_on: [tacplus-dev/tenantecho#19]
 
   # The event trace (tacplus#265): start a trace with the fleet CLI, log in with
@@ -143,9 +175,11 @@ tests:
   # order; another user's trace_id is ignored; nothing is retained after expiry.
   - name: trace/two-terminal
     what: a login with --trace shows gateway, kernel and oauth events in order, ignores another user's trace_id, and keeps nothing after expiry
+    owner: tacplus-dev/tacplus
     waits_on: [tacplus-dev/tacplus#265]
 
   # Last: it deletes kernel's pods, so sign-in is down on the fleet until kernel is Ready again, which it waits for.
   - name: kernel/restart-keeps-data
     what: a tenant record kernel holds (a sub-tenant, made as root) is listed, with its tid, after kernel's pods are deleted and come back
+    owner: tacplus-dev/kernel
     run: deploy/e2e-rpc.sh kernel-restart

@@ -26,6 +26,15 @@
 #   ci/releases.sh plan       # every service's main release record read and checked (the releases job)
 #   ci/releases.sh guard      # refuses unless `set` is no older than `deployed`, every service (apply)
 #   ci/releases.sh record     # `set` as the deployed set (apply, once applied)
+#   ci/releases.sh heads      # the heads run's (#112, ci/heads.sh): `tacplus <commit>`, tacplus's main
+#                             # release, then `<service> <commit> <image>` a line, its main release, or
+#                             # `<service> - -` when it has none; fails on a record it cannot read or that
+#                             # is malformed, and when tacplus has none. Nothing deployed is read.
+#
+# The heads run (FLEET_HEADS=1, #112) deploys every service's main release
+# together, as a trial, not a set the lock rolls to: plan, guard and record
+# leave the deployed set alone, saying so, so the next deploy of the lock
+# puts dev back where its set says, unrefused.
 #
 # Forward only, by ancestry, never by time: a main release rolls when the
 # deployed one is it or its ancestor, never when it is behind or diverged; a
@@ -56,7 +65,7 @@ configmap=seatrials-releases
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-usage() { echo "usage: ci/releases.sh set | deployed | plan | guard | record" >&2; exit 2; }
+usage() { echo "usage: ci/releases.sh set | deployed | plan | guard | record | heads" >&2; exit 2; }
 
 # lock_services: "<service> <repo> <commit> <version>" a line, fleet.lock's services in order.
 lock_services() {
@@ -230,6 +239,36 @@ guard() {
   echo "the set is no older than the one deployed"
 }
 
+heads() {
+  local s repo commit version r rc failed=0
+  rc=0; fetch tacplus "$tmp/record-tacplus" || rc=$?
+  case $rc in
+    0) commit=$(check_commit tacplus "$tmp/record-tacplus" 2>"$tmp/why") ||
+         { echo "release-tacplus/main/record: $(cat "$tmp/why")" >&2; failed=1; } ;;
+    1) echo "release-tacplus/main/record: no main release of tacplus to build the heads against" >&2; failed=1 ;;
+    *) failed=1 ;;
+  esac
+  [ "$failed" = 1 ] || echo "tacplus $commit"
+  while read -r s repo commit version; do
+    r=$(repo_name "$repo")
+    rc=0; fetch "$r" "$tmp/record-$s" || rc=$?
+    case $rc in
+      0) commit=$(check_record "$r" "$tmp/record-$s" 2>"$tmp/why") ||
+           { echo "$s: release-$r/main/record: $(cat "$tmp/why")" >&2; failed=1; continue; }
+         echo "$s $commit $(field "$tmp/record-$s" image)" ;;
+      1) echo "$s - -" ;;
+      *) echo "$s: release-$r/main/record cannot be read" >&2; failed=1 ;;
+    esac
+  done < <(lock_services)
+  [ "$failed" = 0 ] || { echo "the heads cannot be read: every record above must be read and well formed" >&2; return 1; }
+}
+
+# heads_run COMMAND: 0, saying so, when this is the heads run, which leaves the deployed set alone.
+heads_run() {
+  [ "${FLEET_HEADS:-}" = 1 ] || return 1
+  echo "the heads run (#112): $1"
+}
+
 record() {
   local ns
   ns=$(namespace)
@@ -241,8 +280,9 @@ record() {
 case "${1:-}" in
   set) set_of_lock ;;
   deployed) deployed ;;
-  plan) plan ;;
-  guard) guard ;;
-  record) record ;;
+  plan) heads_run "the main releases are its heads, read by ci/heads.sh, not rolled to" || plan ;;
+  guard) heads_run "its set is a trial, not checked against the deployed one" || guard ;;
+  record) heads_run "its set is a trial, not recorded: the next deploy of the lock puts dev back" || record ;;
+  heads) heads ;;
   *) usage ;;
 esac

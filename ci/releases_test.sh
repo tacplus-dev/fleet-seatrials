@@ -17,6 +17,10 @@
 #             a lower tag, a tag after a main release, an older or diverged
 #             main release refused; a newer or the same one passes
 #   record    the set applied, as the deployed set
+#   heads     tacplus's main release and each service's, or none, for the
+#             heads run (#112); a record it cannot read or a malformed one
+#             fails; in the heads run plan, guard and record leave the
+#             deployed set alone
 # Needs bash, git and yq.
 #
 #   ci/releases_test.sh
@@ -297,6 +301,38 @@ guard "leaving a tag for main's release passes" 0
 out=$(STUB_KUBE_FAILS=1 run guard); rc=$?
 check "guard: a deployed set it cannot read refuses" "$rc" 1
 lock "${c1[kernel]}" 0.1.0 "${c1[pigeon]}" 0.1.0
+
+# heads (#112): tacplus's main release and each service's, for the heads run; none deployed is read.
+reset; record tacplus "$tacplus_commit"; record kernel "${c3[kernel]}" "tacplus $tacplus_commit $(digest 3)"
+out=$(run heads); rc=$?
+check "heads: passes" "$rc" 0
+check "heads: tacplus's main release, then each service's, or none" "$out" \
+  "$(printf 'tacplus %s\nkernel %s %s/kernel:main-%s@%s\npigeonhost - -' "$tacplus_commit" "${c3[kernel]}" "$RELEASE_REGISTRY" "${c3[kernel]:0:12}" "$(digest 7)")"
+if grep -q "^kubectl" "$STUB_LOG"; then fail "heads: reads the cluster"; else ok "heads: reads nothing of the cluster"; fi
+deployed_main kernel "${c3[kernel]}"; record kernel "${c1[kernel]}"
+out=$(run heads); rc=$?
+check "heads: a release behind the deployed one is still the head (nothing is deployed by it)" "$rc:$(sed -n 2p <<<"$out" | cut -d' ' -f2)" "0:${c1[kernel]}"
+reset; record kernel "${c3[kernel]}"
+out=$(run heads); rc=$?
+check "heads: no tacplus main release fails" "$rc" 1
+has "heads: says tacplus has none" "$out" "release-tacplus/main/record: no main release of tacplus"
+reset; record tacplus "$tacplus_commit"; record kernel "${c3[kernel]}"; sed -i 's/^image .*/image elsewhere.example\/kernel:latest/' "$STUB_RECORDS/release-kernel/main/record"
+out=$(run heads); rc=$?
+check "heads: a malformed record fails" "$rc" 1
+has "heads: names the record and why" "$out" "kernel: release-kernel/main/record: image elsewhere.example/kernel:latest is not"
+reset; record tacplus "$tacplus_commit"; mkdir -p "$STUB_RECORDS/release-pigeon/main"; echo 500 > "$STUB_RECORDS/release-pigeon/main/record.code"
+out=$(run heads); rc=$?
+check "heads: a record it cannot read fails" "$rc" 1
+
+# The heads run (FLEET_HEADS=1) deploys the heads, not a set of the lock: plan, guard and record leave the
+# deployed set alone, so the next deploy of the lock puts dev back without being refused.
+reset; deployed_main kernel "${c3[kernel]}"; record kernel "${c1[kernel]}"
+for c in plan guard record; do
+  out=$(FLEET_HEADS=1 run "$c"); rc=$?
+  check "heads run: $c passes" "$rc" 0
+  has "heads run: $c says why it checks nothing" "$out" "the heads run"
+done
+check "heads run: the deployed set is unchanged" "$(cat "$STUB_STATE/set")" "kernel ${c3[kernel]} main-${c3[kernel]:0:12}"
 
 # usage
 out=$(run); rc=$?
