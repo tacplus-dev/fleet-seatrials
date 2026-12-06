@@ -32,8 +32,8 @@
 #   deploy/e2e-rpc.sh records-watch-resume          a watch resumed from its last revision misses and repeats nothing
 #   deploy/e2e-rpc.sh members-two-tenants           the same key in two tenants' stores reads back each tenant's own
 #   deploy/e2e-rpc.sh stream-token-expiry           a watch opened with a short-lived token is ended Unauthenticated at its expiry
-#   deploy/e2e-rpc.sh redo-ready                    the pairs, and the deploy account may delete the first tenant's Stratum pods
-#   deploy/e2e-rpc.sh redo                          a write at each level, the tenant's Stratum restarted, each read back
+#   deploy/e2e-rpc.sh redo-ready                    the pairs, and the deploy account may ask deploymentproxy for PodFaults
+#   deploy/e2e-rpc.sh redo                          a write at each level, the tenant's Stratum restarted (PodFault Kill), each read back
 #   deploy/e2e-rpc.sh cross-tenant-service          each tenant's tenantecho calling another's over S2S is refused, its own answers
 #
 # The records keys are e2e-<E2E_ID>-<item>-..., new each run: tenantecho has no
@@ -43,6 +43,7 @@
 # kernel-restart, redo and the evidence, kubectl's context. It prints no private key or token, and
 # the client prints none either. E2E_ID names the tenants and keys it makes
 # (CI_PIPELINE_ID, else the time), E2E_RESTART_WAIT bounds kernel's and a Stratum's way back (300s),
+# E2E_FAULT_WAIT how long deploymentproxy may take to apply a PodFault (60s),
 # E2E_STREAM_TTL is the stream's token's lifetime (60s) and E2E_STREAM_GRACE how long past it the
 # stream may stay open before it counts as not ended (30s).
 set -uo pipefail
@@ -507,26 +508,99 @@ stratum_pods() {
     ([.status.conditions[]? | select(.type == "Ready") | .status] | first // "False")] | join(" ")' <<<"$json")
 }
 
-# redo_ready: the pairs, and the deploy account may delete pods in the first
-# tenant's namespace, which the redo item does to restart its Stratum.
+# The kind a deployment asks deploymentproxy for a pod fault by (its README,
+# Chaos faults): a PodFault in the deployment's own namespace, which
+# deploymentproxy applies to a pod there or in one of its tenant namespaces.
+faults=podfaults.deploymentproxy.tacplus.dev
+
+# redo_ready: the pairs, the cluster serves PodFaults (deploymentproxy 0.3 on),
+# and the deploy account may create, read, list and delete them in the platform
+# namespace: the redo item restarts the first tenant's Stratum by asking
+# deploymentproxy to kill its pods, since in a tenant's namespace the account
+# only reads (pods, pods/log, events: cluster#70).
 redo_ready() {
   pairs >/dev/null
-  local ns
-  ns=$(tns "${tenants[0]}")
-  kubectl auth can-i delete pods -n "$ns" >/dev/null 2>&1 ||
-    die "the deploy account may not delete pods in $ns, so the item cannot restart ${tenants[0]}'s Stratum (it reads there only: pods, pods/log, events)"
+  local platform kinds verb
+  platform=$("$here/deploy/namespaces.sh" platform) || die "no platform namespace (deploy/namespaces.sh)"
+  kinds=$(kubectl api-resources --api-group=deploymentproxy.tacplus.dev -o name 2>&1) ||
+    die "the cluster's deploymentproxy kinds not listed: $(head -n1 <<<"$kinds" | cut -c1-300)"
+  grep -qx "$faults" <<<"$kinds" ||
+    die "the cluster serves no PodFault (deploymentproxy before 0.3 has none), so the item cannot restart ${tenants[0]}'s Stratum"
+  for verb in create get list delete; do
+    kubectl auth can-i "$verb" "$faults" -n "$platform" >/dev/null 2>&1 ||
+      die "the deploy account may not $verb PodFaults in $platform, so the item cannot ask deploymentproxy to restart ${tenants[0]}'s Stratum (cluster's fleet-deploy)"
+  done
 }
 
-# redo: a write at each level in the first tenant, its Stratum's pods deleted
-# (all of them: a full restart, its rows then only in redo), and each read back
-# once the Stratum answers again. LOCAL must be back, as written; REMOTE too if
-# it was acked (a fleet with no cross-region redo never acks it, which is its
-# promise kept); MEMORY may be lost or kept, and the output says which.
+# restart_pods PLATFORM NS POD...: deploymentproxy kills each POD in NS, one PodFault
+# (Kill) each, made in PLATFORM, the deployment's namespace: an earlier run's
+# go first; each is waited for until deploymentproxy has applied it
+# (Applied=True), then all are deleted. A refusal (Applied=False, with its
+# reason) or no answer in E2E_FAULT_WAIT (60s) ends the item, saying which.
+# Each pod has 30s to stop, a pod's default grace period, as when the item
+# deleted the pods itself: a full stop, not a crash.
+restart_pods() {
+  local platform=$1 ns=$2 p name st waited made=(); shift 2
+  kubectl delete "$faults" -n "$platform" -l e2e.tacplus.dev/item=redo --ignore-not-found >/dev/null 2>&1
+  for p; do
+    name=e2e-$id-redo-$p
+    kubectl create -f - >/dev/null 2>"$home/kubectl.err" <<EOF || { unfault "$platform" "${made[@]}"; die "asking deploymentproxy to kill $p in $ns (PodFault $name in $platform): $(head -c 300 "$home/kubectl.err")"; }
+apiVersion: deploymentproxy.tacplus.dev/v1
+kind: PodFault
+metadata:
+  name: $name
+  namespace: $platform
+  labels:
+    e2e.tacplus.dev/item: redo
+spec:
+  tag: "e2e=$id,item=redo/durability-levels"
+  action: Kill
+  target:
+    namespace: $ns
+    pod: $p
+  duration: 30s
+  gracePeriodSeconds: 30
+EOF
+    made+=("$name")
+  done
+  for name in "${made[@]}"; do
+    waited=0
+    while :; do
+      st=$(kubectl get "$faults" "$name" -n "$platform" -o json 2>/dev/null |
+        jq -r 'first(.status.conditions[]? | select(.type == "Applied")) | "\(.status) \(.reason): \(.message)"' 2>/dev/null)
+      case $st in
+        "True "*) break ;;
+        "False Error: "* | "Unknown "* | "") ;; # retried after an API error, being applied, or not seen yet
+        *) unfault "$platform" "${made[@]}"; die "deploymentproxy refused PodFault $name in $platform (kill ${name#e2e-"$id"-redo-} in $ns): ${st#False }" ;;
+      esac
+      waited=$((waited + 5))
+      [ "$waited" -lt "${E2E_FAULT_WAIT:-60}" ] || {
+        unfault "$platform" "${made[@]}"; die "PodFault $name in $platform not applied after ${E2E_FAULT_WAIT:-60}s: ${st:-no status (is deploymentproxy running?)}"; }
+      sleep 5
+    done
+  done
+  unfault "$platform" "${made[@]}"
+}
+# unfault PLATFORM NAME...: the PodFaults NAME deleted; one left is said, never fatal (the next run deletes it).
+unfault() {
+  local platform=$1; shift
+  [ $# -gt 0 ] || return 0
+  kubectl delete "$faults" -n "$platform" "$@" --ignore-not-found >/dev/null 2>"$home/kubectl.err" ||
+    say "the PodFaults $* in $platform not deleted: $(head -c 300 "$home/kubectl.err")"
+}
+
+# redo: a write at each level in the first tenant, its Stratum's pods killed
+# by deploymentproxy (all of them: a full restart, its rows then only in redo),
+# and each read back once the Stratum answers again. LOCAL must be back, as
+# written; REMOTE too if it was acked (a fleet with no cross-region redo never
+# acks it, which is its promise kept); MEMORY may be lost or kept, and the
+# output says which.
 redo() {
   redo_ready
-  local t=${tenants[0]} ns level k before names waited=0 limit=${E2E_RESTART_WAIT:-300}
+  local t=${tenants[0]} ns platform level k before names waited=0 limit=${E2E_RESTART_WAIT:-300}
   local -A rev=()
   ns=$(tns "$t")
+  platform=$("$here/deploy/namespaces.sh" platform)
   for level in memory local remote; do
     k=e2e-$id-redo-$t-$level
     if [ "$level" = remote ]; then
@@ -544,9 +618,8 @@ redo() {
   [ -n "$before" ] || die "no Stratum pod (stratum-$t-N) in $ns"
   names=$(cut -d' ' -f1 <<<"$before" | paste -sd' ' -)
   # shellcheck disable=SC2086 # one argument a pod
-  kubectl delete pod -n "$ns" $names --wait=true --timeout=120s >/dev/null 2>"$home/kubectl.err" ||
-    die "deleting $t's Stratum pods ($names) in $ns: $(head -c 300 "$home/kubectl.err")"
-  say "$t's Stratum pods ($names) in $ns deleted"
+  restart_pods "$platform" "$ns" $names
+  say "$t's Stratum pods ($names) in $ns killed by deploymentproxy (a PodFault each, in $platform)"
   until
     stratum_pods "$t"
     [ -n "$pods" ] && [ "$(wc -l <<<"$pods")" = "$(wc -l <<<"$before")" ] && ! grep -q ' False$' <<<"$pods" &&

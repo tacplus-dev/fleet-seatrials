@@ -189,14 +189,17 @@ tests:
     ready: *tenant-pairs
     run: deploy/e2e-rpc.sh stream-token-expiry
 
-  # Durability. The item restarts the first tenant's Stratum (all its pods deleted), which the deploy account may
-  # not do yet: it reads in a tenant namespace only (pods, pods/log, events: tacplus-dev/deploymentproxy#39 and
-  # tacplus-dev/cluster#70, closed with that read binding). Its ready check says so; deleting a tenant's pods is a
-  # grant beyond those (PROPOSALS.md), so it waits on #39's scope until one is filed.
+  # Durability. The item restarts the first tenant's Stratum (all its pods killed), which the deploy account does
+  # not do itself: it reads in a tenant namespace only (cluster#70). It asks deploymentproxy, the designed way a
+  # deployment restarts pods (its README, Chaos faults): a PodFault Kill per pod, in tac-seatrials. That needs
+  # deploymentproxy's PodFault (tacplus-dev/deploymentproxy#10, on its main, unreleased: the cluster runs 0.2.3,
+  # which has none), and cluster's fleet-deploy to let the deploy account create PodFaults (built on
+  # project/redo-restart, not landed). No issue asks for the release or the pin yet (PROPOSALS.md). Its ready check
+  # says which is missing.
   - name: redo/durability-levels
     what: each redo durability level keeps what it promises over a full restart of the tenant's Stratum (LOCAL is back as written, REMOTE too if acked, MEMORY may be lost), the output naming each
     owner: tacplus-dev/redo
-    waits_on: ["#92", tacplus-dev/deploymentproxy#39]
+    waits_on: ["#92", tacplus-dev/deploymentproxy#10]
     ready: deploy/e2e-rpc.sh redo-ready
     run: deploy/e2e-rpc.sh redo
 

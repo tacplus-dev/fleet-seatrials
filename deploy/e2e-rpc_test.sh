@@ -17,7 +17,8 @@
 # lost, a second insert or a stale replace applied, half an Apply, a resumed
 # watch repeating or missing a change, two tenants sharing a store, a stream
 # left open past its token or ended otherwise, a LOCAL write lost on a Stratum
-# restart, a cross-tenant S2S call answered). No private key or token reaches the output.
+# restart, a PodFault deploymentproxy refuses or never applies, a cross-tenant
+# S2S call answered). No private key or token reaches the output.
 #
 #   deploy/e2e-rpc_test.sh    # needs bash, jq and yq
 set -uo pipefail
@@ -216,13 +217,69 @@ EOF
 # none without it; STUB_PODS_REFUSED=1 refuses the list. As the deploy account in
 # a tenant's namespace (cluster#70: pods, pods/log, events), a Deployment is refused.
 # A tenant's Stratum pods are $STUB_KERNEL/stratum/NAMESPACE/NAME, each holding
-# its uid; deleting them (STUB_DELETE_REFUSED=1: the deploy account may not)
-# gives each a new uid and empties the tenant's memory records, its local ones
-# too with STUB_REDO_LOSES=1; STUB_STRATUM_STAYS_DOWN=1 leaves them not Ready.
+# its uid; the deploy account may not delete them (it reads there only), and
+# asks deploymentproxy: a PodFault is $STUB_KERNEL/faults/NAMESPACE/NAME, its
+# status deploymentproxy's. A Kill of a Stratum pod, asked from tac-seatrials,
+# gives the pod a new uid and empties the tenant's memory records, its local
+# ones too with STUB_REDO_LOSES=1; STUB_STRATUM_STAYS_DOWN=1 leaves the pods not
+# Ready. Each PodFault created is also kept in $STUB_KERNEL/faults.created. STUB_NO_PODFAULT=1: the cluster serves no PodFault (deploymentproxy
+# 0.2); STUB_FAULTS_REFUSED=VERB: the deploy account may not VERB PodFaults (a
+# create is then Forbidden too); STUB_FAULT_REFUSED=1: deploymentproxy refuses
+# the fault (SecretMaterial); STUB_FAULT_PENDING=1: it never answers.
 cat > "$work/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 echo "kubectl $*" >> "$STUB_CALLS"
-if [ "$1 $2 $3" = "auth can-i delete" ]; then [ -z "${STUB_DELETE_REFUSED:-}" ]; exit; fi
+faults=podfaults.deploymentproxy.tacplus.dev
+if [ "$1 $2" = "api-resources --api-group=deploymentproxy.tacplus.dev" ]; then
+  echo tenantnamespaces.deploymentproxy.tacplus.dev
+  [ -n "${STUB_NO_PODFAULT:-}" ] || echo "$faults"; exit 0
+fi
+if [ "$1 $2" = "auth can-i" ]; then
+  [ "$4 $5 $6" = "$faults -n tac-seatrials" ] && [ "${STUB_FAULTS_REFUSED:-}" != "$3" ]; exit
+fi
+if [ "$1 $2 $3" = "create -f -" ]; then
+  f=$(yq -o=json .) && [ "$(jq -r .kind <<<"$f")" = PodFault ] || { echo "unexpected kubectl create: $f" >&2; exit 1; }
+  echo "$f" >> "$STUB_KERNEL/faults.created"
+  ns=$(jq -r .metadata.namespace <<<"$f") name=$(jq -r .metadata.name <<<"$f")
+  [ -z "${STUB_FAULTS_REFUSED:-}" ] || {
+    echo "Error from server (Forbidden): podfaults.deploymentproxy.tacplus.dev is forbidden: User \"seatrials-deploy\" cannot create resource \"podfaults\" in the namespace \"$ns\"" >&2; exit 1; }
+  mkdir -p "$STUB_KERNEL/faults/$ns"
+  [ ! -f "$STUB_KERNEL/faults/$ns/$name" ] || { echo "Error from server (AlreadyExists): podfaults \"$name\" already exists" >&2; exit 1; }
+  tns=$(jq -r .spec.target.namespace <<<"$f") pod=$(jq -r .spec.target.pod <<<"$f")
+  # cond STATUS REASON MESSAGE: the fault with deploymentproxy's Applied condition.
+  cond() { jq -c --arg s "$1" --arg r "$2" --arg m "$3" '.status.conditions = [{type: "Applied", status: $s, reason: $r, message: $m}]' <<<"$f"; }
+  if [ -n "${STUB_FAULT_PENDING:-}" ]; then f=$(jq -c '.status = {}' <<<"$f")
+  elif [ -n "${STUB_FAULT_REFUSED:-}" ]; then f=$(cond False SecretMaterial "pod $tns/$pod mounts secret material (volume config-0)")
+  elif [ "$ns" != tac-seatrials ]; then f=$(cond False InTenantNamespace "the PodFault is in a tenant namespace")
+  elif [ "$(jq -r .spec.action <<<"$f")" != Kill ] || [ ! -f "$STUB_KERNEL/stratum/$tns/$pod" ]; then
+    f=$(cond False TargetNotFound "pod $tns/$pod does not exist")
+  else
+    echo "uid-$RANDOM" > "$STUB_KERNEL/stratum/$tns/$pod"
+    case $tns in *741kqltx) t=alpha ;; *ewqybj38) t=beta ;; esac
+    rm -rf "$STUB_KERNEL/records/$t/memory"
+    [ -z "${STUB_REDO_LOSES:-}" ] || rm -rf "$STUB_KERNEL/records/$t/local"
+    [ -z "${STUB_STRATUM_STAYS_DOWN:-}" ] || touch "$STUB_KERNEL/stratum/.down"
+    f=$(cond True Applied "Kill of pod $tns/$pod")
+  fi
+  echo "$f" > "$STUB_KERNEL/faults/$ns/$name"; exit 0
+fi
+if [ "$1 $2" = "get $faults" ]; then
+  [ "$4 $6 $7" = "-n -o json" ] || { echo "unexpected kubectl $*" >&2; exit 1; }
+  cat "$STUB_KERNEL/faults/$5/$3" 2>/dev/null || { echo "Error from server (NotFound): podfaults \"$3\" not found" >&2; exit 1; }
+  exit 0
+fi
+if [ "$1 $2" = "delete $faults" ]; then
+  [ "$3" = -n ] && [ "${@: -1}" = --ignore-not-found ] || { echo "unexpected kubectl $*" >&2; exit 1; }
+  ns=$4; shift 4
+  if [ "$1" = -l ]; then
+    for f in "$STUB_KERNEL/faults/$ns"/*; do
+      [ -f "$f" ] && [ "$(jq -r '.metadata.labels["e2e.tacplus.dev/item"]' "$f")" = "${2#*=}" ] && rm "$f"
+    done
+  else
+    for name; do [ "$name" = --ignore-not-found ] || rm -f "$STUB_KERNEL/faults/$ns/$name"; done
+  fi
+  exit 0
+fi
 if [ "$1 $2" = "get pods" ] && [ "$5 $6" = "-o json" ]; then
   ready=True; [ ! -f "$STUB_KERNEL/stratum/.down" ] || ready=False
   for f in "$STUB_KERNEL/stratum/$4"/*; do
@@ -231,14 +288,7 @@ if [ "$1 $2" = "get pods" ] && [ "$5 $6" = "-o json" ]; then
   done | jq -sc '{items: .}'; exit 0
 fi
 if [ "$1 $2" = "delete pod" ] && [ "$4" != tac-seatrials ]; then
-  [ -z "${STUB_DELETE_REFUSED:-}" ] || { echo "Error from server (Forbidden): pods is forbidden in $4" >&2; exit 1; }
-  ns=$4; shift 4
-  for p; do [[ "$p" == --* ]] || echo "uid-$RANDOM" > "$STUB_KERNEL/stratum/$ns/$p"; done
-  case $ns in *741kqltx) t=alpha ;; *ewqybj38) t=beta ;; esac
-  rm -rf "$STUB_KERNEL/records/$t/memory"
-  [ -z "${STUB_REDO_LOSES:-}" ] || rm -rf "$STUB_KERNEL/records/$t/local"
-  [ -z "${STUB_STRATUM_STAYS_DOWN:-}" ] || touch "$STUB_KERNEL/stratum/.down"
-  exit 0
+  echo "Error from server (Forbidden): pods \"$5\" is forbidden: User \"seatrials-deploy\" cannot delete resource \"pods\" in API group \"\" in the namespace \"$4\"" >&2; exit 1
 fi
 if [ "$1 $2" = "get pods" ]; then
   [ "$3" = -n ] && [ "$5 $6 $7 $8" = "-l coop.tacplus.dev/run -o json" ] || { echo "unexpected kubectl $*" >&2; exit 1; }
@@ -625,21 +675,60 @@ fails "stream-token-expiry: a stream ended for another reason fails, naming it" 
   "the server ended it after 30s with Internal (token expired), not Unauthenticated" -- STUB_STREAM=other
 
 fresh
-fails "redo-ready: a deploy account that may not delete the tenant's pods waits, saying so" redo-ready \
-  "the deploy account may not delete pods in tac-seatrials-741kqltx, so the item cannot restart alpha's Stratum" -- STUB_DELETE_REFUSED=1
-[ "$(head -n1 "$work/out")" = "e2e-rpc: the deploy account may not delete pods in tac-seatrials-741kqltx, so the item cannot restart alpha's Stratum (it reads there only: pods, pods/log, events)" ] &&
+passes "redo-ready: the cluster serves PodFaults and the deploy account may ask for them" redo-ready
+for verb in create get list delete; do
+  grep -q "^kubectl auth can-i $verb podfaults.deploymentproxy.tacplus.dev -n tac-seatrials$" "$work/calls" ||
+    fail "redo-ready does not check that the deploy account may $verb PodFaults in tac-seatrials: $(cat "$work/calls")"
+done
+fails "redo-ready: a cluster serving no PodFault waits, saying so" redo-ready \
+  "the cluster serves no PodFault (deploymentproxy before 0.3 has none), so the item cannot restart alpha's Stratum" -- STUB_NO_PODFAULT=1
+fails "redo-ready: a deploy account that may not create PodFaults waits, saying so" redo-ready \
+  "the deploy account may not create PodFaults in tac-seatrials, so the item cannot ask deploymentproxy to restart alpha's Stratum" \
+  -- STUB_FAULTS_REFUSED=create
+[ "$(head -n1 "$work/out")" = "e2e-rpc: the deploy account may not create PodFaults in tac-seatrials, so the item cannot ask deploymentproxy to restart alpha's Stratum (cluster's fleet-deploy)" ] &&
   ok "redo-ready's reason is its first line (what e2e.sh reports of a ready check)" || fail "first line: $(head -n1 "$work/out")"
+fails "redo-ready: a deploy account that may not delete PodFaults waits too" redo-ready \
+  "the deploy account may not delete PodFaults in tac-seatrials" -- STUB_FAULTS_REFUSED=delete
 fresh
+mkdir -p "$work/kernel/faults/tac-seatrials"
+echo '{"kind":"PodFault","metadata":{"name":"e2e-6-redo-stratum-alpha-0","labels":{"e2e.tacplus.dev/item":"redo"}}}' > "$work/kernel/faults/tac-seatrials/e2e-6-redo-stratum-alpha-0"
+echo '{"kind":"PodFault","metadata":{"name":"chaos-round-1","labels":{}}}' > "$work/kernel/faults/tac-seatrials/chaos-round-1"
 passes "redo: LOCAL is back after the tenant's Stratum restarts; REMOTE not acked and MEMORY lost are said" redo \
   "memory: e2e-7-redo-alpha-memory acked at revision 101" "local: e2e-7-redo-alpha-local acked at revision 102" \
   "remote: e2e-7-redo-alpha-remote not acked: rpc error: code = Internal desc = no cross-region redo acked the write" \
-  "alpha's Stratum pods (stratum-alpha-0) in tac-seatrials-741kqltx deleted" \
+  "alpha's Stratum pods (stratum-alpha-0) in tac-seatrials-741kqltx killed by deploymentproxy (a PodFault each, in tac-seatrials)" \
   "alpha's Stratum is back: its pods new and Ready, and the record plane answers" \
   "local: e2e-7-redo-alpha-local is back after the restart, at revision 102" \
   "memory: e2e-7-redo-alpha-memory lost on the restart, as MEMORY may be"
-grep -q '^kubectl delete pod -n tac-seatrials-741kqltx stratum-alpha-0 ' "$work/calls" &&
-  ok "redo deletes the first tenant's Stratum pods, by name, in its namespace" || fail "redo: $(cat "$work/calls")"
+grep -q '^kubectl create -f -$' "$work/calls" && ! grep -q '^kubectl delete pod ' "$work/calls" &&
+  ok "redo asks deploymentproxy to kill the pods, and deletes none itself" || fail "redo: $(cat "$work/calls")"
+grep -q '^kubectl delete podfaults.deploymentproxy.tacplus.dev -n tac-seatrials e2e-7-redo-stratum-alpha-0 --ignore-not-found$' "$work/calls" &&
+  [ "$(ls "$work/kernel/faults/tac-seatrials")" = chaos-round-1 ] &&
+  ok "redo deletes its PodFault once applied, and an earlier run's, and no other" || fail "the PodFaults left: $(ls "$work/kernel/faults/tac-seatrials"); $(cat "$work/calls")"
 ! grep -q 'stratum-beta' "$work/calls" && ok "redo leaves the other tenant's Stratum" || fail "redo touched beta: $(cat "$work/calls")"
+# The PodFault redo asked for, as deploymentproxy reads it (README, PodFault).
+jq -e '.apiVersion == "deploymentproxy.tacplus.dev/v1" and .metadata.namespace == "tac-seatrials" and .spec.action == "Kill"
+  and .spec.target == {namespace: "tac-seatrials-741kqltx", pod: "stratum-alpha-0"} and .spec.duration == "30s"
+  and .spec.gracePeriodSeconds == 30 and .spec.tag == "e2e=7,item=redo/durability-levels"' \
+  "$work/kernel/faults.created" >/dev/null 2>&1 &&
+  ok "redo's PodFault: in tac-seatrials, a Kill of the named pod in the tenant's namespace, 30s grace, tagged" ||
+  fail "redo's PodFault: $(cat "$work/kernel/faults.created" 2>&1)"
+fresh; echo uid-a1 > "$work/kernel/stratum/tac-seatrials-741kqltx/stratum-alpha-1"
+passes "redo: a Stratum of two members gets a PodFault each, every pod new before the reads" redo \
+  "alpha's Stratum pods (stratum-alpha-0 stratum-alpha-1) in tac-seatrials-741kqltx killed by deploymentproxy" \
+  "local: e2e-7-redo-alpha-local is back after the restart, at revision 102"
+[ "$(grep -c '^kubectl create -f -$' "$work/calls")" = 2 ] && ! grep -q uid-a1 "$work/kernel/stratum/tac-seatrials-741kqltx/stratum-alpha-1" &&
+  ok "one PodFault per pod (deploymentproxy acts on one pod each)" || fail "two members: $(cat "$work/calls")"
+fresh
+fails "redo: a PodFault deploymentproxy refuses fails, with its reason, and is deleted" redo \
+  "deploymentproxy refused PodFault e2e-7-redo-stratum-alpha-0 in tac-seatrials (kill stratum-alpha-0 in tac-seatrials-741kqltx): SecretMaterial: pod tac-seatrials-741kqltx/stratum-alpha-0 mounts secret material (volume config-0)" \
+  -- STUB_FAULT_REFUSED=1
+[ -z "$(ls "$work/kernel/faults/tac-seatrials")" ] && ok "a refused PodFault is not left behind" || fail "left: $(ls "$work/kernel/faults/tac-seatrials")"
+fresh
+fails "redo: a PodFault deploymentproxy never answers fails after E2E_FAULT_WAIT, saying so" redo \
+  "PodFault e2e-7-redo-stratum-alpha-0 in tac-seatrials not applied after 60s: no status (is deploymentproxy running?)" \
+  -- STUB_FAULT_PENDING=1
+[ -z "$(ls "$work/kernel/faults/tac-seatrials")" ] && ok "an unanswered PodFault is not left behind" || fail "left: $(ls "$work/kernel/faults/tac-seatrials")"
 fresh
 passes "redo: an acked REMOTE write must be back too" redo \
   "remote: e2e-7-redo-alpha-remote acked at revision 103" "remote: e2e-7-redo-alpha-remote is back after the restart, at revision 103" \
@@ -651,8 +740,8 @@ fresh
 fails "redo: a Stratum that does not come back fails, saying so" redo \
   "alpha's Stratum is not back after 30s: its pods [stratum-alpha-0" -- STUB_STRATUM_STAYS_DOWN=1
 fresh
-fails "redo: a deploy account that may not delete the pods fails before any write" redo \
-  "the deploy account may not delete pods in tac-seatrials-741kqltx" -- STUB_DELETE_REFUSED=1
+fails "redo: a deploy account that may not ask for PodFaults fails before any write" redo \
+  "the deploy account may not create PodFaults in tac-seatrials" -- STUB_FAULTS_REFUSED=create
 ! grep -q '^seatrials record' "$work/calls" && ok "redo writes nothing it cannot restart" || fail "redo wrote: $(cat "$work/calls")"
 
 fresh

@@ -472,11 +472,15 @@ the looper then marks it `promoted` or `declined` here with the date.
     stream-token-expiry, redo and cross-tenant-service, `seatrials record ...` and `seatrials pingpeer`): left is
     the fleet on tenantecho main (or its 0.3 release) with a tacplus 2.8 compiler, so `bin/seatrials` builds
     with them, and their first run on `dev`.
-  - **The redo item needs the deploy account to delete a tenant's Stratum pods** in `tac-seatrials-<tid>`, so
-    that the redo replays. The deploy account reads there only (tacplus-dev/deploymentproxy#39, closed with
-    that read binding). That would be a deploymentproxy change, for Jody (more than read in a tenant
-    namespace); no issue asks for it yet, so the item names #39 and its `ready` check (`kubectl auth can-i
-    delete pods`) says what it waits for.
+  - **The redo item restarts a tenant's Stratum through deploymentproxy** (2026-12-06, built): the deploy
+    account reads in `tac-seatrials-<tid>` only, so `redo` asks deploymentproxy for a `PodFault` `Kill` of each
+    Stratum pod, in `tac-seatrials` (deploymentproxy's README, Chaos faults; the designed way, not a delete
+    grant in the tenant namespaces). Left, none of it this repository's: deploymentproxy's 0.3.0 release (PodFault
+    is on its main, #10, unreleased); tacplus-dev/cluster moving its pin to the 0.3 line with the PodFault CRD;
+    and cluster's `fleet-deploy` granting the deploy account `podfaults` create, get, list, watch and delete
+    (built on cluster's branch `project/redo-restart`), applied by Jody. No issue asks for the first two yet; the
+    item names #10 and its `ready` check (`kubectl api-resources`, `kubectl auth can-i create podfaults...`) says
+    which is missing.
   - **The user path for routing and refusal**: the items prove the credential path (a tenant's pair). The same
     pings as a test-IdP user (ada@alpha.test, bo@beta.test) need either `testidp.py` calling
     `tenantecho.TenantEcho/Ping` as JSON with the session, which waits on the gateway's JSON route for a
