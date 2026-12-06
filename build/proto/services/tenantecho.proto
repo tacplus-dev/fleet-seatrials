@@ -17,6 +17,13 @@ import "sys/spec.proto";
 option (spec.service) = {name: "tenantecho", tenant_owned: true};
 // PingPigeon asks the coop for a pigeon over S2S.
 option (spec.grpc_s2s_client) = {service: "coop.Coop"};
+// PingPeer calls another tenant's tenantecho over S2S, to show it refused.
+option (spec.grpc_s2s_client) = {service: "tenantecho.TenantEchoPeer"};
+// The record rpcs read tenantecho's own records back through stratum's
+// record plane (each record's s2s_read grants it).
+option (spec.record_read) = {record: "tenantecho.EchoRecordMemory"};
+option (spec.record_read) = {record: "tenantecho.EchoRecordLocal"};
+option (spec.record_read) = {record: "tenantecho.EchoRecordRemote"};
 
 message Config {
   option (spec.grpc_config) = {service_name: "tenantecho"};
@@ -77,6 +84,220 @@ message PingPigeonResponse {
   string caller_namespace = 5;
 }
 
+// ---------------------------------------------------------------------------
+// The record plane's test surface (#19): the fleet's functional suite
+// (fleet-seatrials) drives stratum's generated record write surface through
+// these rpcs, since that surface is S2S only. tenantecho owns one record type
+// per durability floor, written, read and watched by tenantecho alone, and
+// keeps no state of its own: every answer is the plane's, and every refusal
+// is the plane's code and message, passed through unchanged.
+// ---------------------------------------------------------------------------
+
+// EchoRecordMemory is acked in memory on the store's members: lost on a full
+// restart of the tenant's store.
+message EchoRecordMemory {
+  option (spec.record) = {
+    key: "key"
+    owner: "owner"
+    // Written through stratum's write surface, never published on the event
+    // bus. A record is still an event and must name its producer; no Config
+    // declares an event_publish on its topic, so nothing does.
+    s2s: {auth_services: ["tenantecho"]}
+    s2s_write: {auth_services: ["tenantecho"]}
+    s2s_read: {auth_services: ["tenantecho"]}
+    s2s_subscribe: {auth_services: ["tenantecho"]}
+    durability: DURABILITY_MEMORY
+  };
+  // key is the caller's.
+  string key = 1 [(spec.assert_required) = true, (spec.assert_max_size) = 256];
+  // owner is the instance that wrote the row (its served_by).
+  string owner = 2 [(spec.assert_max_size) = 512];
+  string value = 3 [(spec.assert_max_size) = 4096];
+  // tenant_namespace is the row's owning tenant namespace (/tenants/<tid>):
+  // tenantecho sends none, and the plane stamps the writer's own.
+  string tenant_namespace = 4 [(spec.store_namespace) = true, (spec.assert_max_size) = 512];
+}
+
+// EchoRecordLocal is acked once the tenant's local redo has it on disk.
+message EchoRecordLocal {
+  option (spec.record) = {
+    key: "key"
+    owner: "owner"
+    s2s: {auth_services: ["tenantecho"]}
+    s2s_write: {auth_services: ["tenantecho"]}
+    s2s_read: {auth_services: ["tenantecho"]}
+    s2s_subscribe: {auth_services: ["tenantecho"]}
+    durability: DURABILITY_LOCAL
+  };
+  string key = 1 [(spec.assert_required) = true, (spec.assert_max_size) = 256];
+  string owner = 2 [(spec.assert_max_size) = 512];
+  string value = 3 [(spec.assert_max_size) = 4096];
+  string tenant_namespace = 4 [(spec.store_namespace) = true, (spec.assert_max_size) = 512];
+}
+
+// EchoRecordRemote is acked once the local and the cross-region redo have it.
+message EchoRecordRemote {
+  option (spec.record) = {
+    key: "key"
+    owner: "owner"
+    s2s: {auth_services: ["tenantecho"]}
+    s2s_write: {auth_services: ["tenantecho"]}
+    s2s_read: {auth_services: ["tenantecho"]}
+    s2s_subscribe: {auth_services: ["tenantecho"]}
+    durability: DURABILITY_REMOTE
+  };
+  string key = 1 [(spec.assert_required) = true, (spec.assert_max_size) = 256];
+  string owner = 2 [(spec.assert_max_size) = 512];
+  string value = 3 [(spec.assert_max_size) = 4096];
+  string tenant_namespace = 4 [(spec.store_namespace) = true, (spec.assert_max_size) = 512];
+}
+
+// RecordLevel picks the record type a request reads or writes: one per
+// durability floor.
+enum RecordLevel {
+  RECORD_LEVEL_UNSPECIFIED = 0;
+  RECORD_LEVEL_MEMORY = 1; // EchoRecordMemory
+  RECORD_LEVEL_LOCAL = 2;  // EchoRecordLocal
+  RECORD_LEVEL_REMOTE = 3; // EchoRecordRemote
+}
+
+message RecordPutRequest {
+  // tenant is the target tenant's tid: the route field, as on PingRequest.
+  string tenant = 1;
+  RecordLevel level = 2;
+  string key = 3 [(spec.assert_required) = true, (spec.assert_max_size) = 256];
+  string value = 4 [(spec.assert_max_size) = 4096];
+}
+
+// RecordWriteResponse is the plane's answer to a write.
+message RecordWriteResponse {
+  // revision is the entry's new revision, which the store assigns.
+  int64 revision = 1;
+}
+
+message RecordGetRequest {
+  string tenant = 1;
+  RecordLevel level = 2;
+  string key = 3 [(spec.assert_required) = true, (spec.assert_max_size) = 256];
+}
+
+message RecordGetResponse {
+  // found is false when the plane answered NOT_FOUND: the key is not in this
+  // tenant's store.
+  bool found = 1;
+  string value = 2;
+  int64 revision = 3;
+  // owner is the row's owner, the instance that wrote it.
+  string owner = 4;
+}
+
+message RecordInsertIfAbsentRequest {
+  string tenant = 1;
+  RecordLevel level = 2;
+  string key = 3 [(spec.assert_required) = true, (spec.assert_max_size) = 256];
+  string value = 4 [(spec.assert_max_size) = 4096];
+}
+
+message RecordReplaceIfUnchangedRequest {
+  string tenant = 1;
+  RecordLevel level = 2;
+  string key = 3 [(spec.assert_required) = true, (spec.assert_max_size) = 256];
+  string value = 4 [(spec.assert_max_size) = 4096];
+  // expected_revision is the revision the caller read; the plane refuses the
+  // write if the entry has changed since.
+  int64 expected_revision = 5;
+}
+
+// RecordApplyVerb is one op's write.
+enum RecordApplyVerb {
+  RECORD_APPLY_VERB_UNSPECIFIED = 0;
+  RECORD_APPLY_VERB_PUT = 1;
+  RECORD_APPLY_VERB_INSERT_IF_ABSENT = 2;
+  RECORD_APPLY_VERB_REPLACE_IF_UNCHANGED = 3;
+}
+
+message RecordApplyOp {
+  RecordApplyVerb verb = 1;
+  RecordLevel level = 2;
+  string key = 3 [(spec.assert_required) = true, (spec.assert_max_size) = 256];
+  string value = 4 [(spec.assert_max_size) = 4096];
+  // expected_revision is REPLACE_IF_UNCHANGED's.
+  int64 expected_revision = 5;
+}
+
+message RecordApplyRequest {
+  string tenant = 1;
+  // ops are written all or none, in any order: tenantecho lists them in the
+  // plane's lock order. An entry named twice, or no op, is the plane's
+  // INVALID_ARGUMENT.
+  repeated RecordApplyOp ops = 2 [(spec.assert_max_size) = 16];
+}
+
+message RecordApplyResponse {
+  // revisions are the ops' new revisions, in the request's order.
+  repeated int64 revisions = 1 [(spec.assert_max_size) = 16];
+}
+
+message RecordChangesRequest {
+  string tenant = 1;
+  RecordLevel level = 2;
+  // from_revision 0 is a snapshot of every entry then the changes; any other
+  // is the changes after it. A resume point older than the store keeps
+  // answers OUT_OF_RANGE.
+  int64 from_revision = 3;
+}
+
+// RecordChangeKind is a RecordChange's place in the feed.
+enum RecordChangeKind {
+  RECORD_CHANGE_KIND_UNSPECIFIED = 0;
+  // SNAPSHOT is an entry of the snapshot (from_revision 0); it has no revision.
+  RECORD_CHANGE_KIND_SNAPSHOT = 1;
+  // SNAPSHOT_DONE ends the snapshot; its revision is the snapshot's.
+  RECORD_CHANGE_KIND_SNAPSHOT_DONE = 2;
+  RECORD_CHANGE_KIND_ADD = 3;
+  RECORD_CHANGE_KIND_MODIFY = 4;
+  RECORD_CHANGE_KIND_DELETE = 5;
+}
+
+message RecordChange {
+  RecordChangeKind kind = 1;
+  string key = 2;
+  string value = 3;
+  int64 revision = 4;
+}
+
+message PingPeerRequest {
+  // tenant is the target tenant's tid: the route field, as on PingRequest.
+  string tenant = 1;
+  // peer_tenant is the tid of the tenant whose tenantecho this instance calls;
+  // the generated peer client refuses one that is not a tid.
+  string peer_tenant = 2 [(spec.assert_required) = true, (spec.assert_max_size) = 64];
+}
+
+message PingPeerResponse {
+  // code is the gRPC status code the peer call got (0 OK, 7
+  // PERMISSION_DENIED), code_name its name ("OK", "PermissionDenied"), and
+  // message its error's message, "" on OK. It is uint32, as grpc-go's
+  // codes.Code is, so the code passes through with no narrowing.
+  uint32 code = 1;
+  string code_name = 2;
+  string message = 3;
+  // served_by is the answering peer's identity, "" when the call was refused.
+  string served_by = 4;
+  // caller is this instance's own identity, the caller of the peer call.
+  string caller = 5;
+}
+
+message PingInstanceRequest {
+  // tenant is the target tenant's tid: the route field. The generated client
+  // refuses one that is not the calling service's own tenant.
+  string tenant = 1;
+}
+
+message PingInstanceResponse {
+  string served_by = 1;
+}
+
 // Every rpc routes by its request's tenant (the target tid) through the default
 // door: only members of that tenant get in, so a call lands in the caller's own
 // tenant's instance or is refused, never another tenant's (no
@@ -95,5 +316,56 @@ service TenantEcho {
   // tenant service's round trip through the coop.
   rpc PingPigeon(PingPigeonRequest) returns (PingPigeonResponse) {
     option (spec.rpc) = {flags: [RPC_FLAG_AUTH_ANY_USER], route_field: "tenant"};
+  }
+
+  // Writes a record of the level's type: the plane's Put.
+  rpc ExecuteRecordPut(RecordPutRequest) returns (RecordWriteResponse) {
+    option (spec.rpc) = {flags: [RPC_FLAG_AUTH_ANY_USER], route_field: "tenant"};
+  }
+
+  // Reads a record of the level's type: the plane's Get. A key the tenant's store does not have is
+  // found: false.
+  rpc GetRecord(RecordGetRequest) returns (RecordGetResponse) {
+    option (spec.rpc) = {flags: [RPC_FLAG_AUTH_ANY_USER], route_field: "tenant"};
+  }
+
+  // Writes a record only if its key is absent: the plane's InsertIfAbsent, ALREADY_EXISTS when present.
+  rpc ExecuteRecordInsertIfAbsent(RecordInsertIfAbsentRequest) returns (RecordWriteResponse) {
+    option (spec.rpc) = {flags: [RPC_FLAG_AUTH_ANY_USER], route_field: "tenant"};
+  }
+
+  // Rewrites a record only if it is still at the revision read: the plane's ReplaceIfUnchanged, ABORTED
+  // when it changed, NOT_FOUND when absent.
+  rpc ExecuteRecordReplaceIfUnchanged(RecordReplaceIfUnchangedRequest) returns (RecordWriteResponse) {
+    option (spec.rpc) = {flags: [RPC_FLAG_AUTH_ANY_USER], route_field: "tenant"};
+  }
+
+  // Writes several records, across types, all or none: the plane's Apply, refused with the failing
+  // op's reason.
+  rpc ExecuteRecordApply(RecordApplyRequest) returns (RecordApplyResponse) {
+    option (spec.rpc) = {flags: [RPC_FLAG_AUTH_ANY_USER], route_field: "tenant"};
+  }
+
+  // Streams the level's type's changes from a revision: the plane's Watch<T>Changes, relayed. The
+  // platform ends the stream when the caller's token expires.
+  rpc SubscribeRecordChanges(RecordChangesRequest) returns (stream RecordChange) {
+    option (spec.rpc) = {flags: [RPC_FLAG_AUTH_ANY_USER], route_field: "tenant"};
+  }
+
+  // Pings another tenant's tenantecho over S2S as this instance, and answers with what that call got:
+  // S2S never crosses tenants, so another tenant's is PERMISSION_DENIED, and this tenant's own answers.
+  rpc PingPeer(PingPeerRequest) returns (PingPeerResponse) {
+    option (spec.rpc) = {flags: [RPC_FLAG_AUTH_ANY_USER], route_field: "tenant"};
+  }
+}
+
+// TenantEchoPeer is tenantecho's S2S face, PingPeer's target: only another
+// tenantecho calls it.
+service TenantEchoPeer {
+  option (spec.service_s2s) = {};
+
+  // Answers with the instance that served it.
+  rpc PingInstance(PingInstanceRequest) returns (PingInstanceResponse) {
+    option (spec.rpc) = {principal: RPC_PRINCIPAL_SERVICE, auth_services: ["tenantecho"], route_field: "tenant"};
   }
 }

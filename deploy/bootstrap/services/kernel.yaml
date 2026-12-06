@@ -48,6 +48,7 @@ delegates:
         - coop
         - eventbus
         - kernel
+        - stratum
         - tenantecho
       kubernetes_service_accounts:
         - kubernetes_namespace: tac-seatrials-741kqltx
@@ -58,6 +59,7 @@ delegates:
         - coop
         - eventbus
         - kernel
+        - stratum
         - tenantecho
       kubernetes_service_accounts:
         - kubernetes_namespace: tac-seatrials-ewqybj38

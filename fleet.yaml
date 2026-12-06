@@ -10,7 +10,7 @@
 # tenant's instance.
 registries:
   - https://github.com/tacplus-dev/registry.git
-tacplus: "2.6"
+tacplus: "2.8"
 # The fleet builds every service's image itself (images/build.sh), from the
 # commit of its release tag that the lock records: no release needs a published
 # image (tacplus#950). For the first deploy, eventbus, stratum, oauth, redo and
@@ -69,3 +69,10 @@ services:
   - name: redo
     version: "0.2"
     repo: https://github.com/tacplus-dev/redo.git
+# The launcher the gateway's image runs under (tacplus 2.8 requires it of a fleet
+# with a gateway, for `tacplus fleet gateway`'s lock): its one line, 0.1. The
+# images this fleet builds (images/build.sh) run under images/pins.yaml's
+# launcher_commit, which this does not move.
+launcher:
+  version: "0.1"
+  repo: https://github.com/tacplus-dev/launcher.git

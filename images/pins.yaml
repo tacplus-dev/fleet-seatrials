@@ -1,15 +1,19 @@
-# The tacplus commit this fleet generates and builds with: v2.6.16, of fleet.yaml's
-# floor 2.6 (#1, #3): the first patch whose sys/redo.proto makes redo a /system contract with no
-# tenant route (tacplus#258), which redo 0.2 and stratum 0.2.5 are built on, and with kernel 0.2's
-# JWT_PAYLOAD_TYPE_TID (kernel#32). ci/tools.sh and images/tacplus-build.cloudbuild.yaml stamp it
-# tacplus_version; the heads run (#112, ci/heads.sh) puts tacplus's main release and its stamp here. operator_commit is operator main ae399c0 (operator#61, part 5, tacplus-dev/operator#66; before it e0fc7d8, part 4; before it ca4c2a0) (it also replaces a tenant's stuck Stratum pods, tacplus-dev/operator#61; before it a0443d7) (v0.3.0 plus tacplus-dev/operator#61: a tenant instance and a tenant's Stratum publish their health with an FQDN; before it v0.3.0 5e8e316, #3, tacplus-dev/operator#58): each
-# tenant's Stratum in its own namespace (topology.stratum_members, tacplus-dev/operator#2) and redo as
-# one /system instance in the platform namespace, on the tacplus 2.6.16 lock (tacplus-dev/operator#57); it carries v0.2.1's coop
-# pigeons_namespaces (tacplus-dev/operator#47, #83) and the three hub/v0.1.0-volume-minimum fixes
-# (tacplus-dev/operator#53).
-tacplus_commit: 7319ce589915ef90a22feee80a13670f68a0d50b
-tacplus_version: v2.6.16-seatrials
-operator_commit: ae399c012020b90017a7db72bba808e542888018
+# The tacplus commit this fleet generates and builds with: tacplus main (tacplus-dev/roadmap
+# decisions/release-cycle-2026-12-01.md, rules 1, 5, 6), the 2.8 line fleet.yaml's floor names, whose
+# pkg/fleet locks a main release with no image under images: source (releases.yaml, ci/relock-mains.sh).
+# Stamped as ci/heads.sh stamps a main build: its newest release tag reachable, then -seatrials-main
+# (ci/tools.sh and images/tacplus-build.cloudbuild.yaml give it; ci/fleet_lock_test.sh checks it). Before
+# the mains, v2.6.16 (7319ce5), stamped v2.6.16-seatrials (#1, #3). operator_commit is operator main
+# 0ccea54, whose pkg/helm/generator.go mounts each pod's bootstrap at /etc/tacplus/bootstrap.yaml too
+# (bootstrapConfigPath, tacplus-dev/operator#78): a chassis of tacplus 2.7 or later reads it there, and
+# boots without config otherwise (#115). Before it ae399c0 (operator#61, part 5, tacplus-dev/operator#66),
+# v0.3.0 plus tacplus-dev/operator#61, and v0.3.0 5e8e316 (#3, tacplus-dev/operator#58): each tenant's
+# Stratum in its own namespace (topology.stratum_members, tacplus-dev/operator#2), redo as one /system
+# instance in the platform namespace (tacplus-dev/operator#57), v0.2.1's coop pigeons_namespaces
+# (tacplus-dev/operator#47, #83) and the three hub/v0.1.0-volume-minimum fixes (tacplus-dev/operator#53).
+tacplus_commit: f73c7b410b61fff9282c3a5fd8c2aa036e8c7426
+tacplus_version: v2.8.0-seatrials-main
+operator_commit: 0ccea54586b461ef9c554245ef11e5e40f49e329
 launcher_commit: c575e147eeb1b5fc7f242a41578831f61bbcf708
 # The image of the operator chart's extract-config init container, which unpacks
 # the config bundle (deploy/apply.sh, #76): the chart says busybox:latest, and

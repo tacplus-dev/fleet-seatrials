@@ -1,0 +1,31 @@
+# Copyright (c) 2026 Jody Scott
+# SPDX-License-Identifier: Apache-2.0
+#
+# The main release every service of fleet.yaml runs: its repository's main head when the
+# fleet last relocked. Written by ci/relock-mains.sh, not by hand; relock to move it.
+# No image: the fleet builds every image from the commit (images: source).
+releases:
+  - name: kernel
+    commit: 80295199e33e90a8afe34225b2d2b1461491f884
+  - name: opa
+    commit: bcb101b165e9f6f8fb49edb7e991f7ace6902d25
+  - name: gateway
+    commit: 528de575a6ede56b2e9afc44996c98fe9e37f77e
+  - name: eventbus
+    commit: 0635d8fd15ec724f4edaeb08dfa5e73721e59c29
+  - name: stratum
+    commit: a70ab348ed0b41aa8147ba9513032432e69788b0
+  - name: oauth
+    commit: 04789c0f1a7d6e50f35d83e6d97d84ea2c48d648
+  - name: llmproxy
+    commit: 7f50a9d274c00394e7071dbeaa7a2709d4ca58c2
+  - name: doppelganger
+    commit: 0c4dd14aab2cc82230f38d9131ac4a3bfe50e6b6
+  - name: tenantecho
+    commit: 5e39b7a1843efb2f80c08f462228b5df6bd4027f
+  - name: coop
+    commit: 366b4cc5f54f1b74c8c99897cecf58cb9d8a1a30
+  - name: pigeonhost
+    commit: ed07d3602173c68839d9a18fbf5e674dbf0bdfc4
+  - name: redo
+    commit: ccd5059da8c66f5390e7c8a45b0761b5a6e5419f
