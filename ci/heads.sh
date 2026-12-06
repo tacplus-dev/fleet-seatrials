@@ -6,19 +6,26 @@
 # rule 6): a pipeline schedule builds every component's head together, deploys
 # it to seatrials with this pipeline and runs the functional suite, and each
 # failing case becomes an issue on the component that owns it. A component's
-# head is its main release, main's head as its own release build published it
-# (release-<repo>/main/record, ci/releases.sh heads): tacplus's, by commit, the
-# compiler every service and the operator are generated and built with, and
-# each service's, by commit and image digest, which `tacplus fleet build` locks
-# it at (releases.yaml, tacplus-dev/tacplus#981). A service with no main release
-# stays on its line's tag; the operator, which publishes none, is at its main
-# head. The fleet builds every image itself from those commits (images: source),
-# in a build image of tacplus's main release, recorded by digest.
+# head (ci/releases.sh heads) is its main release when its release build has
+# recorded one (release-<repo>/main/record), well formed; else its main head,
+# read from GitHub (git ls-remote ... refs/heads/main). That is main's head,
+# not a main proven green: the project looper judges that now, and the records
+# (tacplus-dev/looper#389) cannot be waited on. The fleet needs no record to
+# build a head: it builds tacplus (ci/tools.sh), every image (images: source)
+# and the operator itself from their commits. tacplus's head, by commit, is the
+# compiler every service and the operator are generated and built with; each
+# service's, by commit (and, from a record, its image digest), is what `tacplus
+# fleet build` locks it at (releases.yaml, tacplus-dev/tacplus#981; an entry
+# with no image needs a tacplus that admits one under images: source). The
+# operator, which publishes no release, is at its main head. The build image is
+# built from tacplus's head and recorded by digest.
 #
 #   ci/heads.sh resolve   the heads into $HEADS_DIR (tools, before ci_github: the records need the job
-#                         token): $HEADS_DIR/heads, one line a component, and the overlay, images/pins.yaml
-#                         (tacplus's commit and stamp, the operator's commit) and releases.yaml, put in the
-#                         checkout; its log in $HEADS_DIR/resolve.log
+#                         token): $HEADS_DIR/heads, one line a component (`tacplus <commit> <stamp> [-]`,
+#                         `operator <commit>`, `<service> <commit> <image or ->`, `-` a main head with no
+#                         record), and the overlay, images/pins.yaml (tacplus's commit and stamp, the
+#                         operator's commit) and releases.yaml, put in the checkout; its log in
+#                         $HEADS_DIR/resolve.log
 #   ci/heads.sh lock      once bin/tacplus is built (ci/tools.sh): tacplus fleet build with that
 #                         releases.yaml, its fleet.lock and build/proto into the overlay; lock.log
 #   ci/heads.sh apply     the overlay into the checkout: every later job of the heads run (ci_heads)
@@ -30,13 +37,14 @@
 # did not get past (heads/resolve, heads/lock, build/<service> from the images job's failed builds in
 # $HEADS_DIR/images, heads/deploy when the suite did not run), whether it passed, failed or waits, on its
 # owner (deploy/e2e.yaml's owner; a build's, the service's repository; the run's own stages, this
-# repository). report.json holds the line, the counts, the heads, the cases, the owners with open
+# repository). report.json holds the line, the counts, the heads (each with its `from`: `main release`, its
+# record, or `main head`, main on GitHub; `tag` for a service the heads do not name), the cases, the owners with open
 # failures, `file` (an issue a failure, on its owner: its title, labels and body, with the case, the
 # heads and the log) and `close` (the title of each case that passed, whose issue on its owner closes).
 # The looper files them (tacplus-dev/looper#342, item 4): an open issue of that title gets a comment, a
 # closed or missing one a new issue. The line, last in the job's log:
 #
-#   seatrials heads <date>: <n> passed, <n> failed, <n> waiting; open failures: <owner> (<n>), ...
+#   seatrials heads <date>: <n> passed, <n> failed, <n> waiting; heads: <n> main heads, <n> main releases; open failures: <owner> (<n>), ...
 #
 # Integration red holds nothing: the report passes whatever the suite says, and no merge, here or in a
 # component, waits on this pipeline.

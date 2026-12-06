@@ -287,26 +287,42 @@ tacplus-dev/roadmap `decisions/release-cycle-2026-12-01.md`, rule 6: the release
 which this fleet passes end to end, and this is how far that is, every day). [`ci/heads.sh`](../ci/heads.sh) does
 it; [`ci/heads_test.sh`](../ci/heads_test.sh) tests it.
 
-**The heads.** A component's head is its main release: main's head as its own release build published it, the
-record `release-<repo>/main/record` ([above](#dev-rolls-to-each-green-main-release-never-back); `ci/releases.sh
-heads` reads them all).
+**The heads.** `ci/releases.sh heads` reads them all. A component's head is its main release when its release build
+has recorded one, the record `release-<repo>/main/record` ([above](#dev-rolls-to-each-green-main-release-never-back)),
+read and well formed. Otherwise it is its **main head**, read from GitHub (`git ls-remote
+https://github.com/tacplus-dev/<repo>.git refs/heads/main`, the lock's `repo`). A record that is missing, cannot be
+read or is malformed is not taken, and the job's log says why. A component with no head either way fails
+`heads/resolve`, naming the component.
 
-- **tacplus**: its main release's commit. `ci/tools.sh` builds `bin/tacplus` from it, and `images/build.sh` builds
-  the build image every service is built in from it, recorded by digest (`images/build.sh build-image-ref`). It is
-  stamped `<its newest release tag>-seatrials-heads` (`images/pins.yaml`'s `tacplus_version`), so a service that
-  needs a newer tacplus than the fleet's line is locked, not refused.
-- **every service**: its main release, by commit and image digest, in `releases.yaml`. `tacplus fleet build` locks
-  it at that commit (tacplus-dev/tacplus#981): its contract, `depends`, contributions and `build/proto` are the
-  commit's. The fleet still builds every image itself from the locked commit (`images: source`); the release's
-  image is recorded in the lock. A service with no main release yet stays on its line's tag, and the report says so.
+Why: the fleet needs no record to build a head. It builds tacplus itself from `tacplus_commit` (`ci/tools.sh`),
+every service image from its locked commit (`images: source`, `images/build.sh`), and the operator from
+`operator_commit`. All a record adds is "main was green there". The branch release builds that write the records
+have never recorded tacplus's main (tacplus-dev/looper#389), so the first run (2026-12-04) stopped on that 404.
+**A head read from GitHub is main's head, not a green main.** The project looper judges whether main is green now,
+not the records. When a record exists it is still taken, because it is the stronger signal.
+
+- **tacplus**: its head's commit (its main release, or its main head). `ci/tools.sh` builds `bin/tacplus` from it, and
+  `images/build.sh` builds the build image every service is built in from it, recorded by digest (`images/build.sh
+  build-image-ref`). It is stamped `<its newest release tag>-seatrials-heads` (`images/pins.yaml`'s
+  `tacplus_version`), so a service that needs a newer tacplus than the fleet's line is locked, not refused.
+- **every service**: its head in `releases.yaml`. A main release goes in by commit and image digest. A main head goes
+  in by commit alone, with no `image` line, because there is no release image, and the fleet builds it itself.
+  `tacplus fleet build` locks the service at that commit (tacplus-dev/tacplus#981): its contract, `depends`,
+  contributions and `build/proto` are the commit's. The fleet builds every image itself from the locked commit
+  (`images: source`). A release's image is recorded in the lock. A `releases.yaml` entry without `image` needs a
+  tacplus whose `pkg/fleet/release.go` admits one under `images: source`, so the heads' lock needs a tacplus main
+  that has it.
 - **the operator**: its main head (it publishes no release), generated against the heads' `build/proto`.
+
+The heads and the report say where each head came from: `from` is `main release` or `main head` (`tag` is only
+for a service the heads do not name).
 
 **How it runs.** A schedule whose description starts with `heads` runs it: `fleet-plan` writes `FLEET_HEADS: "1"`
 into the child pipeline, as it writes `FLEET_COMMIT` (no pipeline variable). Then:
 
 | Job | In the heads run |
 | --- | --- |
-| `tools` | `ci/tools.sh` builds yq, then runs `ci/heads.sh resolve` with the job token, before `ci_github` drops it: the records read, `images/pins.yaml` (tacplus's commit and stamp, the operator's commit) and `releases.yaml` written into the overlay `heads/overlay` and the checkout. It builds that tacplus, and `ci/heads.sh lock` runs `tacplus fleet build` with it before the operator and the client are built: `fleet.lock` and `build/proto` into the overlay. `heads/` is the job's artifact, failed or not. |
+| `tools` | `ci/tools.sh` builds yq, then runs `ci/heads.sh resolve` with the job token, before `ci_github` drops it: the records read (and, for a component with none, its main head from GitHub), `images/pins.yaml` (tacplus's commit and stamp, the operator's commit) and `releases.yaml` written into the overlay `heads/overlay` and the checkout. It builds that tacplus, and `ci/heads.sh lock` runs `tacplus fleet build` with it before the operator and the client are built: `fleet.lock` and `build/proto` into the overlay. `heads/` is the job's artifact, failed or not. |
 | `images`, `generate`, `diff`, `apply`, `test` | `ci_heads` (`ci/heads.sh apply`) puts the overlay in the checkout first: every image, render and check is the heads'. `images` keeps each failed build's log (`heads/images/<service>.log`) and the build image's digest. `test` keeps each case's result, with its owner (`E2E_RESULTS`, `e2e.json`). |
 | `releases`, and `apply`'s guard and record | The heads are a trial, not a set the lock rolls to: `ci/releases.sh` checks and records nothing, saying so. The deployed set stays the lock's, so the next deploy of the lock puts dev back, unrefused. |
 | `checks`, `security`, `cert` | As always, on the repository as it is. |
@@ -314,15 +330,17 @@ into the child pipeline, as it writes `FLEET_COMMIT` (no pipeline variable). The
 
 **The report.** Each case of the suite passed, failed or waits, on its owner, `deploy/e2e.yaml`'s `owner`
 ([the functional suite](#the-functional-suite)). A run that did not reach the suite is a case too: `heads/resolve`
-(the records), `heads/lock` (`tacplus fleet build` of the heads) and `heads/deploy` are this repository's, and
-`build/<service>` (a service's image that did not build, with the end of its build's log) is that service's
-(`build/operator` the operator's). `heads/report.json` holds the line, the counts, the heads, every case, the owners
+(a component with neither a record nor a main head it can read), `heads/lock` (`tacplus fleet build` of the heads)
+and `heads/deploy` are this repository's, and `build/<service>` (a service's image that did not build, with the end
+of its build's log) is that service's (`build/operator` the operator's). `heads/report.json` holds the line, the
+counts, the heads (each with its `from`), every case, the owners
 with open failures, `file` (an issue per failing case, on its owner: the title `seatrials heads: <case> fails`, the
 label `bug`, and a body with the case, the heads, the pipeline and the end of its log) and `close` (the title of each
-case that passed, whose open issue closes). The day's line is the job's last:
+case that passed, whose open issue closes). The day's line is the job's last. Its `heads:` clause counts the heads
+(tacplus, the operator and the services) by where they came from:
 
 ```
-seatrials heads 2026-12-02: 11 passed, 5 failed, 10 waiting; open failures: tacplus-dev/gateway (4), tacplus-dev/operator (1)
+seatrials heads 2026-12-02: 11 passed, 5 failed, 10 waiting; heads: 13 main heads, 2 main releases; open failures: tacplus-dev/gateway (4), tacplus-dev/operator (1)
 ```
 
 `ci/heads.sh publish` puts `report.json` and `line` in this project's generic package `seatrials-heads`, under the
