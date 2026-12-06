@@ -21,16 +21,36 @@
 #   deploy/e2e-rpc.sh s2s                each tenant's PingPigeon (tenantecho to coop, S2S) answers
 #   deploy/e2e-rpc.sh kernel-restart     a sub-tenant made before kernel's pods are deleted is listed after
 #
+# Through tenantecho's test surface (tacplus-dev/tenantecho#19: each record call
+# is one call of stratum's record plane on the routed tenant's store, and a
+# refusal is the plane's own code), as each tenant's e2e-T pair:
+#
+#   deploy/e2e-rpc.sh records-get                   a record written reads back, with its revision and owner
+#   deploy/e2e-rpc.sh records-insert-if-absent      a second insert of a key is refused AlreadyExists, the first kept
+#   deploy/e2e-rpc.sh records-replace-if-unchanged  a replace on the revision read applies, a stale one is Aborted
+#   deploy/e2e-rpc.sh records-apply                 an Apply across two record types writes all or nothing
+#   deploy/e2e-rpc.sh records-watch-resume          a watch resumed from its last revision misses and repeats nothing
+#   deploy/e2e-rpc.sh members-two-tenants           the same key in two tenants' stores reads back each tenant's own
+#   deploy/e2e-rpc.sh stream-token-expiry           a watch opened with a short-lived token is ended Unauthenticated at its expiry
+#   deploy/e2e-rpc.sh redo-ready                    the pairs, and the deploy account may delete the first tenant's Stratum pods
+#   deploy/e2e-rpc.sh redo                          a write at each level, the tenant's Stratum restarted, each read back
+#   deploy/e2e-rpc.sh cross-tenant-service          each tenant's tenantecho calling another's over S2S is refused, its own answers
+#
+# The records keys are e2e-<E2E_ID>-<item>-..., new each run: tenantecho has no
+# delete, so they stay in the tenant's store.
+#
 # Needs seatrials on PATH (ci/lib.sh puts bin/ there), jq, yq and, for
-# kernel-restart and the evidence, kubectl's context. It prints no private key or token, and
-# the client prints none either. E2E_ID names the tenants it makes
-# (CI_PIPELINE_ID, else the time), E2E_RESTART_WAIT bounds kernel's way back (300s).
+# kernel-restart, redo and the evidence, kubectl's context. It prints no private key or token, and
+# the client prints none either. E2E_ID names the tenants and keys it makes
+# (CI_PIPELINE_ID, else the time), E2E_RESTART_WAIT bounds kernel's and a Stratum's way back (300s),
+# E2E_STREAM_TTL is the stream's token's lifetime (60s) and E2E_STREAM_GRACE how long past it the
+# stream may stay open before it counts as not ended (30s).
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 op=$here/deploy/bootstrap/operator.yaml
 die() { echo "e2e-rpc: $*" >&2; exit 1; }
 say() { echo "e2e-rpc: $*"; }
-items="pairs|tenants-create|routing|cross-tenant|through-gateway|s2s|kernel-restart"
+items="pairs|tenants-create|routing|cross-tenant|through-gateway|s2s|kernel-restart|records-get|records-insert-if-absent|records-replace-if-unchanged|records-apply|records-watch-resume|members-two-tenants|stream-token-expiry|redo-ready|redo|cross-tenant-service"
 [[ "${1:-}" =~ ^($items)$ ]] || { echo "usage: $0 $items" >&2; exit 2; }
 
 home=${SEATRIALS_HOME:-}
@@ -161,10 +181,10 @@ routed() {
   fi
   exit 1
 }
-# served T: $out's answer is served by tenant T's instance (its name or its tid in served_by).
+# served T [FIELD]: $out's answer is served by tenant T's instance (its name or its tid in served_by, or FIELD).
 served() {
   local by
-  by=$(jq -r '.served_by // empty' <<<"$out")
+  by=$(jq -r --arg f "${2:-served_by}" '.[$f] // empty' <<<"$out")
   [[ "$by" =~ (^|/)tenants/($1|$(tid "$1"))(/|$) ]]
 }
 
@@ -292,6 +312,287 @@ kernel_restart() {
   [ "$listed_tid" = "$before" ] || die "$ns: tid $before before the restart, $listed_tid after it"
   say "$ns: listed after the restart, with its tid $before"
   gone "$ns"
+}
+
+# ---------------------------------------------------------------- tenantecho's test surface
+
+# as T: the arguments a record call or a pingpeer as tenant T's pair, routed to T, starts with.
+as() { echo --as "e2e-$1" --tenant "$(tid "$1")"; }
+# revision: $out's revision, a number (protojson writes an int64 as a string).
+revision() { jq -r '(.revision // "0") | tonumber' <<<"$out"; }
+# refused T CODE WHAT ARG...: seatrials ARG..., a call routed to tenant T, must
+# fail with CODE; an answer, or another failure, ends the item, saying what
+# came back (and, for Unavailable, the gateway's evidence).
+refused() {
+  local t=$1 code=$2 what=$3; shift 3
+  if call "$@"; then die "$what: answered $(head -c 300 <<<"$out"), not refused ($code)"; fi
+  grep -q "code = $code\\b" <<<"$(why)" || {
+    echo "e2e-rpc: $what: failed, but not refused ($code): $(why)" >&2
+    ! grep -q 'code = Unavailable' <<<"$(why)" || evidence tenantecho "$t" >&2
+    exit 1; }
+}
+# reads T LEVEL KEY VALUE [REVISION]: tenant T's KEY of LEVEL reads back VALUE
+# (at REVISION when named), written by T's own instance; else the item ends,
+# saying what it read.
+reads() {
+  local t=$1 level=$2 k=$3 v=$4 r=${5:-}
+  routed tenantecho "$t" record get $(as "$t") --level "$level" "$k"
+  [ "$(jq -r .found <<<"$out")" = true ] || die "record get as e2e-$t, $level $k: not found, though written (\"$v\")"
+  [ "$(jq -r .value <<<"$out")" = "$v" ] || die "record get as e2e-$t, $level $k: value $(jq -c .value <<<"$out"), not \"$v\""
+  [ -z "$r" ] || [ "$(revision)" = "$r" ] || die "record get as e2e-$t, $level $k: revision $(revision), not $r, the write's"
+  served "$t" owner || die "record get as e2e-$t, $level $k: owner $(jq -r '.owner // "none"' <<<"$out"), not $t's instance"
+}
+# absent T LEVEL KEY: tenant T's store has no KEY of LEVEL (found: false).
+absent() {
+  routed tenantecho "$1" record get $(as "$1") --level "$2" "$3"
+  [ "$(jq -r .found <<<"$out")" = false ] ||
+    die "record get as e2e-$1, $2 $3: found ($(jq -c '{value, revision, owner}' <<<"$out")), though $4"
+}
+
+records_get() {
+  pairs
+  local t k r
+  for t in "${tenants[@]}"; do
+    k=e2e-$id-get-$t
+    routed tenantecho "$t" record put $(as "$t") "$k" "get $id"
+    r=$(revision)
+    reads "$t" memory "$k" "get $id" "$r"
+    say "record get as e2e-$t: $k reads back \"get $id\" at revision $r, the put's, owner $(jq -r .owner <<<"$out")"
+    absent "$t" memory "$k-never" "never written"
+    say "record get as e2e-$t: $k-never, never written, is found: false"
+  done
+}
+
+records_insert_if_absent() {
+  pairs
+  local t k r
+  for t in "${tenants[@]}"; do
+    k=e2e-$id-insert-$t
+    routed tenantecho "$t" record insert-if-absent $(as "$t") "$k" first
+    r=$(revision)
+    say "record insert-if-absent as e2e-$t: $k written at revision $r"
+    refused "$t" AlreadyExists "record insert-if-absent as e2e-$t, $k a second time" record insert-if-absent $(as "$t") "$k" second
+    say "record insert-if-absent as e2e-$t: $k a second time refused ($(why | grep -Eo 'code = [A-Za-z]+'))"
+    reads "$t" memory "$k" first "$r"
+    say "record get as e2e-$t: $k is still the first insert's, at revision $r"
+  done
+}
+
+records_replace_if_unchanged() {
+  pairs
+  local t k r1 r2
+  for t in "${tenants[@]}"; do
+    k=e2e-$id-replace-$t
+    routed tenantecho "$t" record put $(as "$t") "$k" one
+    r1=$(revision)
+    routed tenantecho "$t" record replace-if-unchanged $(as "$t") --revision "$r1" "$k" two
+    r2=$(revision)
+    [ "$r2" -gt "$r1" ] || die "record replace-if-unchanged as e2e-$t, $k on revision $r1: answered revision $r2, not a later one"
+    say "record replace-if-unchanged as e2e-$t: $k on its current revision $r1 applied, now revision $r2"
+    refused "$t" Aborted "record replace-if-unchanged as e2e-$t, $k on the stale revision $r1" \
+      record replace-if-unchanged $(as "$t") --revision "$r1" "$k" three
+    say "record replace-if-unchanged as e2e-$t: $k on the stale revision $r1 refused ($(why | grep -Eo 'code = [A-Za-z]+'))"
+    reads "$t" memory "$k" two "$r2"
+    say "record get as e2e-$t: $k is the applied replace's, at revision $r2"
+  done
+}
+
+# records_apply: an Apply over two record types (memory and local, each its own
+# map) whose second op is refused writes neither; one whose ops all apply writes both.
+records_apply() {
+  pairs
+  local t p r0 rl rm
+  for t in "${tenants[@]}"; do
+    p=e2e-$id-apply-$t
+    routed tenantecho "$t" record put $(as "$t") "$p-held" before
+    r0=$(revision)
+    refused "$t" AlreadyExists "record apply as e2e-$t, a local put and a memory insert-if-absent of a key held" \
+      record apply $(as "$t") "put:local:$p-new=after" "insert-if-absent:memory:$p-held=after"
+    say "record apply as e2e-$t: a local put of $p-new with a memory insert-if-absent of $p-held, held, refused ($(why | grep -Eo 'code = [A-Za-z]+'))"
+    absent "$t" local "$p-new" "the Apply that would have written it was refused"
+    reads "$t" memory "$p-held" before "$r0"
+    say "record apply as e2e-$t: neither op landed: local $p-new is found: false, memory $p-held still \"before\" at revision $r0"
+    routed tenantecho "$t" record apply $(as "$t") "put:local:$p-new=both" "put:memory:$p-other=both"
+    [ "$(jq '.revisions | length' <<<"$out")" = 2 ] || die "record apply as e2e-$t, two puts: answered $(head -c 300 <<<"$out"), not two revisions"
+    rl=$(jq -r '.revisions[0] | tonumber' <<<"$out") rm=$(jq -r '.revisions[1] | tonumber' <<<"$out")
+    reads "$t" local "$p-new" both "$rl"
+    reads "$t" memory "$p-other" both "$rm"
+    say "record apply as e2e-$t: a local put of $p-new and a memory put of $p-other both landed, at revisions $rl and $rm"
+  done
+}
+
+# mine PREFIX: $out's watched changes of keys starting PREFIX, each KEY@REVISION, on one line.
+mine() { jq -r --arg p "$1" '[.changes[] | select(.key | startswith($p)) | "\(.key)@\(.revision)"] | join(" ")' <<<"$out"; }
+
+# records_watch_resume: a, b and c written; a watch from a's revision is cut
+# after b's change; d written; the watch resumed from b's revision must give
+# c's and d's changes, each once, in order, and not b's again.
+records_watch_resume() {
+  pairs
+  local t p ra rb rc rd want
+  for t in "${tenants[@]}"; do
+    p=e2e-$id-watch-$t-
+    routed tenantecho "$t" record put $(as "$t") "${p}a" a; ra=$(revision)
+    routed tenantecho "$t" record put $(as "$t") "${p}b" b; rb=$(revision)
+    routed tenantecho "$t" record put $(as "$t") "${p}c" c; rc=$(revision)
+    routed tenantecho "$t" record watch $(as "$t") --from "$ra" --until "${p}b" --timeout 60s
+    want="${p}b@$rb"
+    [ "$(mine "$p")" = "$want" ] || die "record watch as e2e-$t from revision $ra, until ${p}b: got [$(mine "$p")], not [$want]"
+    say "record watch as e2e-$t from revision $ra: ${p}b at $rb, then cut"
+    routed tenantecho "$t" record put $(as "$t") "${p}d" d; rd=$(revision)
+    routed tenantecho "$t" record watch $(as "$t") --from "$rb" --until "${p}d" --timeout 60s
+    want="${p}c@$rc ${p}d@$rd"
+    [ "$(mine "$p")" = "$want" ] ||
+      die "record watch as e2e-$t resumed from revision $rb, until ${p}d: got [$(mine "$p")], not [$want] (each change after $rb once, none before)"
+    say "record watch as e2e-$t resumed from revision $rb: ${p}c at $rc and ${p}d at $rd, each once, ${p}b not again"
+  done
+}
+
+# members_two_tenants: the same key, written in each of two tenants, reads back
+# each tenant's own value and owner; a key written in one only is absent in the other.
+members_two_tenants() {
+  pairs
+  [ "${#tenants[@]}" -ge 2 ] || die "operator.yaml names one tenant: no second to compare"
+  local a=${tenants[0]} b=${tenants[1]} k=e2e-$id-members t other
+  for t in "$a" "$b"; do
+    routed tenantecho "$t" record put $(as "$t") "$k" "$t $id"
+    routed tenantecho "$t" record put $(as "$t") "$k-$t-only" "$t $id"
+  done
+  for t in "$a" "$b"; do
+    other=$a; [ "$t" != "$a" ] || other=$b
+    reads "$t" memory "$k" "$t $id"
+    say "record get as e2e-$t: $k reads $t's own \"$t $id\", owner $(jq -r .owner <<<"$out")"
+    absent "$t" memory "$k-$other-only" "written in $other only"
+    say "record get as e2e-$t: $k-$other-only, written in $other only, is found: false"
+  done
+}
+
+# stream_token_expiry: a watch opened with a token that expires in
+# E2E_STREAM_TTL seconds, from just before a fresh write, delivers that write,
+# then is ended by the server, Unauthenticated, once the token expires: not
+# before, and not E2E_STREAM_GRACE seconds after.
+stream_token_expiry() {
+  pairs
+  local t=${tenants[0]} ttl=${E2E_STREAM_TTL:-60} grace=${E2E_STREAM_GRACE:-30} k r ended code secs exp
+  k=e2e-$id-stream-$t
+  routed tenantecho "$t" record put $(as "$t") "$k" open; r=$(revision)
+  call record watch $(as "$t") --from "$((r - 1))" --until "$k-never" --timeout "$((ttl + grace))s" --ttl "$ttl" &&
+    die "record watch as e2e-$t with a ${ttl}s token: ended by --until on a key never written: $(head -c 300 <<<"$out")"
+  ended=$(jq -r '.ended // empty' <<<"$out" 2>/dev/null)
+  [ -n "$ended" ] || die "record watch as e2e-$t with a ${ttl}s token: failed: $(why)"
+  code=$(jq -r .code <<<"$out") secs=$(jq -r '.seconds | floor' <<<"$out") exp=$(jq -r '.token_expires_in // 0 | floor' <<<"$out")
+  if [ "$code" = Unavailable ] && [ "$(jq '.changes | length' <<<"$out")" = 0 ]; then
+    echo "e2e-rpc: record watch as e2e-$t: failed: $(why)" >&2; evidence tenantecho "$t" >&2; exit 1
+  fi
+  [ "$(mine "$k")" = "$k@$r" ] || die "record watch as e2e-$t with a ${ttl}s token: the stream delivered [$(mine "$k")], not [$k@$r], before it ended ($ended, $code after ${secs}s)"
+  case $ended in
+    timeout) die "record watch as e2e-$t with a token expiring in ${exp}s: still open after ${secs}s, ${grace}s past its expiry: the server did not end it" ;;
+    server) ;;
+    *) die "record watch as e2e-$t: ended $ended after ${secs}s, not by the server" ;;
+  esac
+  [ "$code" = Unauthenticated ] ||
+    die "record watch as e2e-$t with a token expiring in ${exp}s: the server ended it after ${secs}s with $code ($(jq -r '.message // ""' <<<"$out")), not Unauthenticated"
+  [ "$secs" -ge "$((exp - 5))" ] ||
+    die "record watch as e2e-$t with a token expiring in ${exp}s: ended Unauthenticated after ${secs}s, before its token expired"
+  say "record watch as e2e-$t with a token expiring in ${exp}s: delivered $k at $r, then ended by the server after ${secs}s, Unauthenticated"
+}
+
+# tns T: tenant T's namespace.
+tns() { echo "tac-$(yq '.deployment' "$op")-$(tid "$1")"; }
+# stratum_pods T: tenant T's Stratum pods (stratum-T-N, the operator's StatefulSet), each NAME UID READY, in $pods.
+stratum_pods() {
+  local json
+  json=$(kubectl get pods -n "$(tns "$1")" -o json 2>&1) || die "the pods of $(tns "$1"): not listed: $(head -n1 <<<"$json" | cut -c1-300)"
+  pods=$(jq -r --arg re "^stratum-$1-[0-9]+$" '.items[] | select(.metadata.name | test($re)) | [.metadata.name, .metadata.uid,
+    ([.status.conditions[]? | select(.type == "Ready") | .status] | first // "False")] | join(" ")' <<<"$json")
+}
+
+# redo_ready: the pairs, and the deploy account may delete pods in the first
+# tenant's namespace, which the redo item does to restart its Stratum.
+redo_ready() {
+  pairs >/dev/null
+  local ns
+  ns=$(tns "${tenants[0]}")
+  kubectl auth can-i delete pods -n "$ns" >/dev/null 2>&1 ||
+    die "the deploy account may not delete pods in $ns, so the item cannot restart ${tenants[0]}'s Stratum (it reads there only: pods, pods/log, events)"
+}
+
+# redo: a write at each level in the first tenant, its Stratum's pods deleted
+# (all of them: a full restart, its rows then only in redo), and each read back
+# once the Stratum answers again. LOCAL must be back, as written; REMOTE too if
+# it was acked (a fleet with no cross-region redo never acks it, which is its
+# promise kept); MEMORY may be lost or kept, and the output says which.
+redo() {
+  redo_ready
+  local t=${tenants[0]} ns level k before names waited=0 limit=${E2E_RESTART_WAIT:-300}
+  local -A rev=()
+  ns=$(tns "$t")
+  for level in memory local remote; do
+    k=e2e-$id-redo-$t-$level
+    if [ "$level" = remote ]; then
+      if call record put $(as "$t") --level remote "$k" "redo $id remote"; then
+        rev[remote]=$(revision); say "remote: $k acked at revision ${rev[remote]}"
+      else
+        say "remote: $k not acked: $(why) (a REMOTE write is acked once a cross-region redo has it)"
+      fi
+    else
+      routed tenantecho "$t" record put $(as "$t") --level "$level" "$k" "redo $id $level"
+      rev[$level]=$(revision); say "$level: $k acked at revision ${rev[$level]}"
+    fi
+  done
+  stratum_pods "$t"; before=$pods
+  [ -n "$before" ] || die "no Stratum pod (stratum-$t-N) in $ns"
+  names=$(cut -d' ' -f1 <<<"$before" | paste -sd' ' -)
+  # shellcheck disable=SC2086 # one argument a pod
+  kubectl delete pod -n "$ns" $names --wait=true --timeout=120s >/dev/null 2>"$home/kubectl.err" ||
+    die "deleting $t's Stratum pods ($names) in $ns: $(head -c 300 "$home/kubectl.err")"
+  say "$t's Stratum pods ($names) in $ns deleted"
+  until
+    stratum_pods "$t"
+    [ -n "$pods" ] && [ "$(wc -l <<<"$pods")" = "$(wc -l <<<"$before")" ] && ! grep -q ' False$' <<<"$pods" &&
+      ! grep -qFf <(cut -d' ' -f2 <<<"$before") <<<"$pods" &&
+      call record get $(as "$t") --level local "e2e-$id-redo-$t-local"
+  do
+    waited=$((waited + 10))
+    [ "$waited" -lt "$limit" ] || die "$t's Stratum is not back after ${limit}s: its pods [$(paste -sd',' <<<"$pods")], or the record plane: $(why)"
+    sleep 10
+  done
+  say "$t's Stratum is back: its pods new and Ready, and the record plane answers"
+  reads "$t" local "e2e-$id-redo-$t-local" "redo $id local" "${rev[local]}"
+  say "local: e2e-$id-redo-$t-local is back after the restart, at revision ${rev[local]}"
+  if [ -n "${rev[remote]:-}" ]; then
+    reads "$t" remote "e2e-$id-redo-$t-remote" "redo $id remote" "${rev[remote]}"
+    say "remote: e2e-$id-redo-$t-remote is back after the restart, at revision ${rev[remote]}"
+  fi
+  routed tenantecho "$t" record get $(as "$t") --level memory "e2e-$id-redo-$t-memory"
+  if [ "$(jq -r .found <<<"$out")" = true ]; then
+    say "memory: e2e-$id-redo-$t-memory kept through the restart (MEMORY may be lost on one)"
+  else
+    say "memory: e2e-$id-redo-$t-memory lost on the restart, as MEMORY may be"
+  fi
+}
+
+# cross_tenant_service: each tenant's tenantecho, calling another tenant's over
+# S2S as itself (PingPeer), is refused PermissionDenied; calling its own
+# tenant's, it is answered there, so the refusal is the tenant boundary and not
+# the wiring.
+cross_tenant_service() {
+  pairs
+  [ "${#tenants[@]}" -ge 2 ] || die "operator.yaml names one tenant: no other to call"
+  local t other i
+  for ((i = 0; i < ${#tenants[@]}; i++)); do
+    t=${tenants[i]} other=${tenants[(i + 1) % ${#tenants[@]}]}
+    routed tenantecho "$t" pingpeer $(as "$t") "$(tid "$other")"
+    served "$t" caller || die "pingpeer as e2e-$t: the caller was $(jq -r '.caller // "nobody"' <<<"$out"), not $t's instance"
+    [ "$(jq -r .code <<<"$out")" = 7 ] ||
+      die "pingpeer as e2e-$t: $t's tenantecho calling $other's over S2S got $(jq -r '.code_name // "?"' <<<"$out") ($(jq -r '.message // ""' <<<"$out")), served by $(jq -r '.served_by | if . == "" then "nobody" else . end' <<<"$out"), not PermissionDenied"
+    [ -z "$(jq -r '.served_by // empty' <<<"$out")" ] || die "pingpeer as e2e-$t: refused, but served by $(jq -r .served_by <<<"$out")"
+    say "pingpeer as e2e-$t: $t's tenantecho calling $other's over S2S refused, PermissionDenied: $(jq -r .message <<<"$out" | cut -c1-200)"
+    routed tenantecho "$t" pingpeer $(as "$t") "$(tid "$t")"
+    [ "$(jq -r .code <<<"$out")" = 0 ] && served "$t" ||
+      die "pingpeer as e2e-$t: $t's tenantecho calling its own tenant's got $(jq -r '.code_name // "?"' <<<"$out") ($(jq -r '.message // ""' <<<"$out")), served by $(jq -r '.served_by | if . == "" then "nobody" else . end' <<<"$out"): the S2S wiring, not the boundary"
+    say "pingpeer as e2e-$t: its own tenant's tenantecho answered, served by $(jq -r .served_by <<<"$out")"
+  done
 }
 
 "${1//-/_}"

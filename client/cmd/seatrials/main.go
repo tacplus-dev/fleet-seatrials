@@ -17,6 +17,12 @@
 //	seatrials ping MESSAGE [--as NAME] [--tenant TID]                      # --tenant: the route field, whose instance answers (default: its own tenant's tid)
 //	seatrials pingpigeon MESSAGE [--as NAME] [--tenant TID] [--keep]
 //	seatrials trackrecord [--as NAME] [--tenant TID]                       # doppelganger's panel track record, a read
+//	seatrials record put|insert-if-absent [--as NAME] [--tenant TID] [--level memory|local|remote] KEY VALUE
+//	seatrials record get [--as NAME] [--tenant TID] [--level L] KEY        # found: false for a key the store has not
+//	seatrials record replace-if-unchanged [...] --revision N KEY VALUE    # only if the record is still at revision N
+//	seatrials record apply [--as NAME] [--tenant TID] VERB:LEVEL:KEY=VALUE[@REVISION]... # all or none, across types
+//	seatrials record watch [...] [--from REV] [--until KEY] [--count N] [--timeout D] [--ttl SECONDS]
+//	seatrials pingpeer [--as NAME] [--tenant TID] PEER_TID                 # the tenant's tenantecho pings PEER_TID's over S2S
 //	seatrials ask QUESTION [--as NAME] [--context TEXT]...
 //
 // Every command prints JSON. Keys and tokens live in ~/.seatrials (0600), or
@@ -86,7 +92,9 @@ var tenantAdminGrants = []string{
 }
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	if err := run(os.Args[1:]); errors.Is(err, errPrinted) {
+		os.Exit(1)
+	} else if err != nil {
 		printJSON(map[string]string{"error": err.Error()})
 		os.Exit(1)
 	}
@@ -94,7 +102,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: seatrials keygen|login|tenant|ping|pingpigeon|trackrecord|context|ask ...")
+		return errors.New("usage: seatrials keygen|login|tenant|ping|pingpigeon|pingpeer|record|trackrecord|context|ask ...")
 	}
 	switch args[0] {
 	case "keygen":
@@ -120,6 +128,10 @@ func run(args []string) error {
 		return pingPigeon(args[1:])
 	case "ping":
 		return ping(args[1:])
+	case "pingpeer":
+		return pingPeer(args[1:])
+	case "record":
+		return record(args[1:])
 	case "trackrecord":
 		return trackRecord(args[1:])
 	case "context":
@@ -302,8 +314,13 @@ func tokenPath(name string) (string, error) {
 // pair id, audience kernel, a fresh jti) and exchanges it through the gateway
 // for a kernel-minted token (kernel.Mint/MintClientToken carries its own proof,
 // so no bearer is needed for that one call). The identity manager then
-// exchanges that token for one scoped to each service the client calls.
-type credPairSource struct{ name string }
+// exchanges that token for one scoped to each service the client calls. exp,
+// when set, is the token's expiry kernel is asked for (MintClientToken's exp;
+// unset, kernel's default lifetime).
+type credPairSource struct {
+	name string
+	exp  int64
+}
 
 func (c credPairSource) SupportsAutoAcquire() bool { return true }
 
@@ -324,7 +341,7 @@ func (c credPairSource) Acquire(ctx context.Context, conn grpc.ClientConnInterfa
 	if err := proof.Sign(ik); err != nil {
 		return client_im.RefreshResult{}, fmt.Errorf("signing proof: %w", err)
 	}
-	resp, err := kernel_pb.NewMintClient(conn).MintClientToken(ctx, &tokenrequest_pb.MintClientTokenRequest{InputToken: proof.GetBase64()})
+	resp, err := kernel_pb.NewMintClient(conn).MintClientToken(ctx, &tokenrequest_pb.MintClientTokenRequest{InputToken: proof.GetBase64(), Exp: c.exp})
 	if err != nil {
 		return client_im.RefreshResult{}, fmt.Errorf("MintClientToken: %w", err)
 	}
@@ -338,7 +355,7 @@ func (c credPairSource) Acquire(ctx context.Context, conn grpc.ClientConnInterfa
 // identity returns the identity manager for a credential, primed with the
 // token `login` saved so commands do not re-prove on every run.
 func identity(name string, conn grpc.ClientConnInterface) (*client_im.ClientIdentityManager, error) {
-	im := client_im.New(conn, credPairSource{name})
+	im := client_im.New(conn, credPairSource{name: name})
 	p, err := tokenPath(name)
 	if err != nil {
 		return nil, err
@@ -411,7 +428,7 @@ func login(args []string) error {
 	defer conn.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	im := client_im.New(conn, credPairSource{*as})
+	im := client_im.New(conn, credPairSource{name: *as})
 	if _, err := im.EnsureAuthenticated(ctx); err != nil {
 		return err
 	}

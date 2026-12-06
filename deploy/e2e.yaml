@@ -17,9 +17,11 @@
 # in each tenant (e2e-T), which root installs. Those wait on #92 (kernel#81: no
 # tenant of the registry takes a pair that holds a grant) until their ready
 # check, the pairs installed, passes. The record, member, stream, redo and
-# cross-tenant-service items need a surface no c2s RPC of the fleet has yet:
-# they wait on tenantecho's (tacplus-dev/tenantecho#19). Sign-in uses the test
-# IdP only (#27; Jody, 2026-11-01: no real-provider test accounts).
+# cross-tenant-service items call tenantecho's test surface
+# (tacplus-dev/tenantecho#19, on tenantecho main: no c2s RPC of the fleet
+# reaches the record plane or a tenant service's token otherwise), so they need
+# a fleet running tenantecho main and a client generated from it. Sign-in uses
+# the test IdP only (#27; Jody, 2026-11-01: no real-provider test accounts).
 #
 # Each item's owner (owner/repo) is the component whose behaviour it checks:
 # the heads run (#112, ci/heads.sh) files its failure there. The fleet's own
@@ -111,11 +113,16 @@ tests:
     waits_on: ["#92"]
     ready: *tenant-pairs
     run: deploy/e2e-rpc.sh cross-tenant
-  # A tenant service's token is no client's: tenantecho's PingPeer is the caller (tacplus-dev/tenantecho#19).
+  # A tenant service's token is no client's: tenantecho's PingPeer makes the call, as each tenant's instance, over
+  # S2S (tacplus-dev/tenantecho#19). tacplus' generated S2S client refuses another tenant's route before the call
+  # leaves (tacplus#258), so this proves the refusal, not which side makes it, and not an RPC_FLAG_ANY_TENANT target:
+  # tenantecho's PingInstance is no ANY_TENANT RPC.
   - name: tenants/cross-tenant-service-refused
-    what: a tenant's service token is refused by another tenant's service, even on ANY_TENANT
+    what: a tenant's service calling another tenant's service over S2S (tenantecho's PingPeer) is refused, PermissionDenied, while its call to its own tenant's is answered there
     owner: tacplus-dev/tenantecho
-    waits_on: [tacplus-dev/tenantecho#19]
+    waits_on: ["#92"]
+    ready: *tenant-pairs
+    run: deploy/e2e-rpc.sh cross-tenant-service
 
   # Each service's public RPCs.
   - name: rpcs/through-gateway
@@ -131,44 +138,67 @@ tests:
     ready: *tenant-pairs
     run: deploy/e2e-rpc.sh s2s
 
-  # Records: Stratum's record plane is S2S only; tenantecho's test surface drives it (tacplus-dev/tenantecho#19).
+  # Records: Stratum's record plane is S2S only; tenantecho's test surface drives it (tacplus-dev/tenantecho#19),
+  # each call one plane call on the routed tenant's store, in each tenant, on tenantecho's MEMORY record type
+  # (EchoRecordMemory) unless named. Keys are new each run (e2e-<id>-...); tenantecho has no delete.
   - name: records/get
-    what: a written record reads back with Get
+    what: a written record reads back with Get, at the write's revision and owned by the tenant's instance, and a key never written is not found
     owner: tacplus-dev/stratum
-    waits_on: [tacplus-dev/tenantecho#19]
+    waits_on: ["#92"]
+    ready: *tenant-pairs
+    run: deploy/e2e-rpc.sh records-get
   - name: records/insert-if-absent
-    what: InsertIfAbsent writes once and refuses a second insert of the same key
+    what: InsertIfAbsent writes once and refuses a second insert of the same key (AlreadyExists), the first kept
     owner: tacplus-dev/stratum
-    waits_on: [tacplus-dev/tenantecho#19]
+    waits_on: ["#92"]
+    ready: *tenant-pairs
+    run: deploy/e2e-rpc.sh records-insert-if-absent
   - name: records/replace-if-unchanged
-    what: ReplaceIfUnchanged applies on the current version and refuses a stale one
+    what: ReplaceIfUnchanged applies on the current revision and refuses a stale one (Aborted)
     owner: tacplus-dev/stratum
-    waits_on: [tacplus-dev/tenantecho#19]
+    waits_on: ["#92"]
+    ready: *tenant-pairs
+    run: deploy/e2e-rpc.sh records-replace-if-unchanged
   - name: records/apply-across-maps
-    what: Apply writes across maps all or nothing
+    what: Apply writes across maps (tenantecho's local and memory record types) all or nothing
     owner: tacplus-dev/stratum
-    waits_on: [tacplus-dev/tenantecho#19]
+    waits_on: ["#92"]
+    ready: *tenant-pairs
+    run: deploy/e2e-rpc.sh records-apply
   - name: records/watch-resume
-    what: a Watch resumed from its last version misses no change and repeats none
+    what: a Watch resumed from its last revision misses no change and repeats none
     owner: tacplus-dev/stratum
-    waits_on: [tacplus-dev/tenantecho#19]
+    waits_on: ["#92"]
+    ready: *tenant-pairs
+    run: deploy/e2e-rpc.sh records-watch-resume
 
-  # Members and streams.
+  # Members and streams. Through the client, two tenants' members are what each tenant's record plane serves:
+  # the member port itself (Stratum's members' own traffic) is no client's to call.
   - name: members/two-tenants
-    what: the member port serves two tenants' members, each seeing its own
+    what: each of two tenants' record stores serves its own members' rows, the same key reading back each tenant's own value and owner, and a key of one tenant's not found in the other
     owner: tacplus-dev/stratum
-    waits_on: [tacplus-dev/tenantecho#19, "#92"]
+    waits_on: ["#92"]
+    ready: *tenant-pairs
+    run: deploy/e2e-rpc.sh members-two-tenants
+  # A Watch opened with a token kernel mints to expire in E2E_STREAM_TTL seconds (60; the cred pair's MintClientToken
+  # exp, which every token exchanged from it cannot outlive), not the platform's or tenantecho's timer.
   - name: streams/end-at-token-expiry
-    what: a stream is ended by the server when its token expires
+    what: a stream is ended by the server (Unauthenticated) when its token expires, not before and not 30 s after
     owner: tacplus-dev/tacplus
-    waits_on: [tacplus-dev/tenantecho#19]
+    waits_on: ["#92"]
+    ready: *tenant-pairs
+    run: deploy/e2e-rpc.sh stream-token-expiry
 
-  # Durability. The redo item also needs the deploy account to delete a tenant's Stratum pods,
-  # which it may not yet (it reads there only, tacplus-dev/deploymentproxy#39; PROPOSALS.md).
+  # Durability. The item restarts the first tenant's Stratum (all its pods deleted), which the deploy account may
+  # not do yet: it reads in a tenant namespace only (pods, pods/log, events: tacplus-dev/deploymentproxy#39 and
+  # tacplus-dev/cluster#70, closed with that read binding). Its ready check says so; deleting a tenant's pods is a
+  # grant beyond those (PROPOSALS.md), so it waits on #39's scope until one is filed.
   - name: redo/durability-levels
-    what: each redo durability level keeps what it promises
+    what: each redo durability level keeps what it promises over a full restart of the tenant's Stratum (LOCAL is back as written, REMOTE too if acked, MEMORY may be lost), the output naming each
     owner: tacplus-dev/redo
-    waits_on: [tacplus-dev/tenantecho#19]
+    waits_on: ["#92", tacplus-dev/deploymentproxy#39]
+    ready: deploy/e2e-rpc.sh redo-ready
+    run: deploy/e2e-rpc.sh redo
 
   # The event trace (tacplus#265): start a trace with the fleet CLI, log in with
   # --trace through the test IdP, and see gateway, kernel and oauth events in

@@ -468,11 +468,15 @@ the looper then marks it `promoted` or `declined` here with the date.
   on #92 (kernel#81) behind a `ready` check that installs them. The nine items that need the record plane or a
   tenant service's token wait on tenantecho's test surface (tacplus-dev/tenantecho#19, filed as #88's half).
   What is left:
-  - **Their runs, once tenantecho#19 is released**: `fleet.yaml`'s tenantecho line to 0.3, the client
-    regenerated, and one `deploy/e2e-rpc.sh` item for each of them.
+  - **Their runs** (2026-12-06, built: `deploy/e2e-rpc.sh`'s records-*, members-two-tenants,
+    stream-token-expiry, redo and cross-tenant-service, `seatrials record ...` and `seatrials pingpeer`): left is
+    the fleet on tenantecho main (or its 0.3 release) with a tacplus 2.8 compiler, so `bin/seatrials` builds
+    with them, and their first run on `dev`.
   - **The redo item needs the deploy account to delete a tenant's Stratum pods** in `tac-seatrials-<tid>`, so
-    that the redo replays. The deploy account reads there only (tacplus-dev/deploymentproxy#39). That would be
-    a deploymentproxy change, for Jody (more than read in a tenant namespace).
+    that the redo replays. The deploy account reads there only (tacplus-dev/deploymentproxy#39, closed with
+    that read binding). That would be a deploymentproxy change, for Jody (more than read in a tenant
+    namespace); no issue asks for it yet, so the item names #39 and its `ready` check (`kubectl auth can-i
+    delete pods`) says what it waits for.
   - **The user path for routing and refusal**: the items prove the credential path (a tenant's pair). The same
     pings as a test-IdP user (ada@alpha.test, bo@beta.test) need either `testidp.py` calling
     `tenantecho.TenantEcho/Ping` as JSON with the session, which waits on the gateway's JSON route for a

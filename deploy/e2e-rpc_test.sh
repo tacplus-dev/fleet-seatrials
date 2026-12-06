@@ -11,7 +11,13 @@
 # to another tenant answered or failing for another reason, a pigeon that does
 # not answer pong, a sub-tenant not listed or not deleted, and a kernel that
 # loses its tenants or does not come back. A sub-tenant an earlier run left is
-# deleted first. No private key or token reaches the output.
+# deleted first. Through tenantecho's test surface (tacplus-dev/tenantecho#19), a
+# stub record store per tenant: each record item passes on a store that keeps
+# its semantics and fails, naming what it read, on one that does not (a record
+# lost, a second insert or a stale replace applied, half an Apply, a resumed
+# watch repeating or missing a change, two tenants sharing a store, a stream
+# left open past its token or ended otherwise, a LOCAL write lost on a Stratum
+# restart, a cross-tenant S2S call answered). No private key or token reaches the output.
 #
 #   deploy/e2e-rpc_test.sh    # needs bash, jq and yq
 set -uo pipefail
@@ -31,8 +37,22 @@ mkdir -p "$work/bin"
 # from alpha; STUB_OTHER_ERROR=1 refuses a cross-tenant ping as Unavailable;
 # STUB_PIGEON is the pigeon's result (pong); STUB_UNLISTED=1 lists nothing;
 # STUB_UNDELETED=1 deletes nothing; $STUB_KERNEL/.down refuses every call;
-# STUB_UNAVAILABLE=1 fails every ping and pingpigeon as the gateway does when it
-# cannot reach the tenant's instance (#99).
+# STUB_UNAVAILABLE=1 fails every ping, pingpigeon, record call and pingpeer as
+# the gateway does when it cannot reach the tenant's instance (#99).
+#
+# tenantecho's test surface: each tenant's record store is $STUB_KERNEL/records/T
+# (LEVEL/KEY holds REVISION, VALUE and OWNER; LEVEL.log the changes), the
+# revisions one counter. A remote write is refused Internal (no cross-region
+# redo) unless STUB_REMOTE_ACKED=1. STUB_RECORDS_LOSE=1 finds no record;
+# STUB_INSERT_OVERWRITES=1 lets a second insert overwrite; STUB_REPLACE_STALE=1
+# applies a replace on any revision; STUB_APPLY_PARTIAL=1 writes a refused
+# Apply's ops before the refused one; STUB_WATCH_REPEAT=1 resumes a watch at its
+# revision, not after it; STUB_WATCH_MISS=REV drops the first change of a watch from REV;
+# STUB_SHARED_STORE=1 gives the tenants one store. A watch with --ttl is ended
+# Unauthenticated when its token expires; STUB_STREAM=open leaves it open,
+# early ends it 3 s in, other ends it Internal. A pingpeer to another tenant is
+# PermissionDenied (7) unless STUB_PEER_CROSS=1 answers it; one to its own
+# tenant answers unless STUB_PEER_OWN_REFUSED=1.
 cat > "$work/bin/seatrials" <<'EOF'
 #!/usr/bin/env bash
 echo "seatrials $*" >> "$STUB_CALLS"
@@ -43,6 +63,108 @@ home=${SEATRIALS_HOME:?}
 tidof() { case $1 in alpha) echo 741kqltx ;; beta) echo ewqybj38 ;; esac; }
 nameof() { case $1 in 741kqltx) echo alpha ;; ewqybj38) echo beta ;; esac; }
 tenantof() { [ -f "$home/$1.token" ] || err "not logged in as $1"; jq -r .tenant "$home/$1.cred.json"; }
+if [ "$1" = record ] || [ "$1" = pingpeer ]; then
+  cmd=$1; [ "$1" != record ] || { cmd="record $2"; shift; }; shift
+  as="" tenant="" level=memory from=0 until="" ttl=0 revision=0 timeout=60
+  while [[ "${1:-}" == --* ]]; do
+    case $1 in
+      --as) as=$2 ;; --tenant) tenant=$2 ;; --level) level=$2 ;; --from) from=$2 ;; --until) until=$2 ;;
+      --ttl) ttl=$2 ;; --revision) revision=$2 ;; --timeout) timeout=${2%s} ;; *) err "unexpected flag $1" ;;
+    esac; shift 2
+  done
+  caller=$(tenantof "$as") || exit 1
+  target=$(nameof "$tenant"); [ -n "$target" ] || err "rpc error: code = InvalidArgument desc = no tenant $tenant"
+  [ -z "${STUB_UNAVAILABLE:-}" ] || err "rpc error: code = Unavailable desc = backend unavailable: transport error"
+  [ "/tenants/$target" = "$caller" ] || err "rpc error: code = PermissionDenied desc = not a member of $target"
+  store=$STUB_KERNEL/records/$target; [ -z "${STUB_SHARED_STORE:-}" ] || store=$STUB_KERNEL/records/shared
+  owner=spiffe://tacplus.dev/tenants/$target/services/tenantecho
+  mkdir -p "$store/memory" "$store/local" "$store/remote"
+  # write LEVEL KEY VALUE: the row written, its revision printed.
+  write() {
+    local r kind=ADD
+    [ "$1" != remote ] || [ -n "${STUB_REMOTE_ACKED:-}" ] || err "rpc error: code = Internal desc = no cross-region redo acked the write"
+    r=$(( $(cat "$STUB_KERNEL/records/.rev" 2>/dev/null || echo 100) + 1 )); echo "$r" > "$STUB_KERNEL/records/.rev"
+    [ ! -f "$store/$1/$2" ] || kind=MODIFY
+    printf '%s\t%s\t%s\n' "$r" "$3" "$owner" > "$store/$1/$2"
+    printf '%s\t%s\t%s\t%s\n' "$r" "$kind" "$2" "$3" >> "$store/$1.log"
+    echo "$r"
+  }
+  rev() { cut -f1 "$store/$1/$2"; }
+  # written LEVEL KEY VALUE: write's answer, its refusal as is.
+  written() { local r; r=$(write "$@") || { echo "$r"; exit 1; }; printf '{"revision":"%s"}\n' "$r"; }
+  # check VERB LEVEL KEY REVISION: VERB's refusal of KEY, if any.
+  check() {
+    case $1 in
+      insert-if-absent) [ ! -f "$store/$2/$3" ] || [ -n "${STUB_INSERT_OVERWRITES:-}" ] ||
+        err "rpc error: code = AlreadyExists desc = $3 exists" ;;
+      replace-if-unchanged)
+        [ -f "$store/$2/$3" ] || err "rpc error: code = NotFound desc = no $3"
+        [ "$(rev "$2" "$3")" = "$4" ] || [ -n "${STUB_REPLACE_STALE:-}" ] ||
+          err "rpc error: code = Aborted desc = $3 is at revision $(rev "$2" "$3"), not $4" ;;
+    esac
+  }
+  case $cmd in
+    "record put") written "$level" "$1" "$2" ;;
+    "record insert-if-absent") check insert-if-absent "$level" "$1"; written "$level" "$1" "$2" ;;
+    "record replace-if-unchanged") check replace-if-unchanged "$level" "$1" "$revision"; written "$level" "$1" "$2" ;;
+    "record get")
+      if [ -f "$store/$level/$1" ] && [ -z "${STUB_RECORDS_LOSE:-}" ]; then
+        IFS=$'\t' read -r r v o < "$store/$level/$1"
+        jq -cn --arg v "$v" --arg r "$r" --arg o "$o" '{found: true, value: $v, revision: $r, owner: $o}'
+      else echo '{"found":false,"value":"","revision":"0","owner":""}'; fi ;;
+    "record apply")
+      revs=() i=0
+      for opspec; do
+        verb=${opspec%%:*} rest=${opspec#*:} lvl=${rest%%:*} kv=${rest#*:} k=${kv%%=*} v=${kv#*=} r=""
+        [ "$verb" != replace-if-unchanged ] || { r=${v##*@} v=${v%@*}; }
+        ( check "$verb" "$lvl" "$k" "$r" ) > "$STUB_KERNEL/apply.err" || {
+          if [ -n "${STUB_APPLY_PARTIAL:-}" ]; then
+            for done_op in "${@:1:i}"; do rest=${done_op#*:}; kv=${rest#*:}; write "${rest%%:*}" "${kv%%=*}" "${kv#*=}" > /dev/null; done
+          fi
+          cat "$STUB_KERNEL/apply.err"; exit 1; }
+        i=$((i + 1))
+      done
+      for opspec; do
+        rest=${opspec#*:} lvl=${rest%%:*} kv=${rest#*:} v=${kv#*=}
+        [ "${opspec%%:*}" != replace-if-unchanged ] || v=${v%@*}
+        r=$(write "$lvl" "${kv%%=*}" "$v") || { echo "$r"; exit 1; }; revs+=("$r")
+      done
+      printf '%s\n' "${revs[@]}" | jq -R . | jq -sc '{revisions: .}' ;;
+    "record watch")
+      changes=$(awk -F'\t' -v from="$from" -v rep="${STUB_WATCH_REPEAT:-}" '$1 > from || (rep != "" && $1 == from)' "$store/$level.log" 2>/dev/null)
+      [ "${STUB_WATCH_MISS:-}" != "$from" ] || changes=$(tail -n +2 <<<"$changes")
+      if [ -n "$until" ] && awk -F'\t' -v k="$until" '$3 == k {f = 1} END {exit !f}' <<<"$changes"; then
+        changes=$(awk -F'\t' -v k="$until" '{print} $3 == k {exit}' <<<"$changes"); ended=until
+      else ended=none; fi
+      json=$(grep . <<<"$changes" | jq -R 'split("\t") | {kind: "RECORD_CHANGE_KIND_\(.[1])", key: .[2], value: .[3], revision: .[0]}' | jq -sc .)
+      if [ "$ended" = until ]; then jq -cn --argjson c "$json" '{changes: $c, ended: "until", seconds: 0.2}'; exit 0; fi
+      if [ "$ttl" = 0 ] || [ "${STUB_STREAM:-}" = open ]; then
+        jq -cn --argjson c "$json" --argjson s "$timeout" --argjson t "$ttl" \
+          '{changes: $c, ended: "timeout", code: "DeadlineExceeded", seconds: $s, error: "the stream was still open after \($s)s"}
+           + (if $t > 0 then {token_expires_in: ($t - 0.4)} else {} end)'
+      else
+        case ${STUB_STREAM:-} in
+          early) code=Unauthenticated secs=3 ;; other) code=Internal secs=$((ttl / 2)) ;; *) code=Unauthenticated secs=$((ttl + 1)) ;;
+        esac
+        jq -cn --argjson c "$json" --argjson s "$secs" --argjson t "$ttl" --arg code "$code" \
+          '{changes: $c, ended: "server", code: $code, message: "token expired", seconds: ($s + 0.3), token_expires_in: ($t - 0.4),
+            error: "rpc error: code = \($code) desc = token expired"}'
+      fi
+      exit 1 ;;
+    pingpeer)
+      peer=$(nameof "$1")
+      if [ "$peer" != "$target" ] && [ -z "${STUB_PEER_CROSS:-}" ]; then
+        jq -cn --arg c "$owner" --arg own "$tenant" --arg p "$1" '{code: 7, code_name: "PermissionDenied",
+          message: "route field tenant is \"\($p)\", but the caller is a service of tenant \"\($own)\": S2S never crosses tenants", served_by: "", caller: $c}'
+      elif [ "$peer" = "$target" ] && [ -n "${STUB_PEER_OWN_REFUSED:-}" ]; then
+        jq -cn --arg c "$owner" '{code: 14, code_name: "Unavailable", message: "no route to tenantecho", served_by: "", caller: $c}'
+      else
+        jq -cn --arg c "$owner" --arg s "spiffe://tacplus.dev/tenants/$peer/services/tenantecho" '{code: 0, code_name: "OK", message: "", served_by: $s, caller: $c}'
+      fi ;;
+    *) err "unexpected seatrials $cmd $*" ;;
+  esac
+  exit 0
+fi
 case "$1 ${2:-}" in
   "keygen --tenant")
     printf '{"key":{"d":"TENANT-PRIVATE-KEY"},"pair_id":"%s-%s","tenant":"%s"}\n' "$4" "$RANDOM" "$3" > "$home/$4.cred.json"
@@ -93,9 +215,31 @@ EOF
 # namespace's pigeon pods (coop.tacplus.dev/run) are $STUB_LOGS/NAMESPACE/.pigeons.json,
 # none without it; STUB_PODS_REFUSED=1 refuses the list. As the deploy account in
 # a tenant's namespace (cluster#70: pods, pods/log, events), a Deployment is refused.
+# A tenant's Stratum pods are $STUB_KERNEL/stratum/NAMESPACE/NAME, each holding
+# its uid; deleting them (STUB_DELETE_REFUSED=1: the deploy account may not)
+# gives each a new uid and empties the tenant's memory records, its local ones
+# too with STUB_REDO_LOSES=1; STUB_STRATUM_STAYS_DOWN=1 leaves them not Ready.
 cat > "$work/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 echo "kubectl $*" >> "$STUB_CALLS"
+if [ "$1 $2 $3" = "auth can-i delete" ]; then [ -z "${STUB_DELETE_REFUSED:-}" ]; exit; fi
+if [ "$1 $2" = "get pods" ] && [ "$5 $6" = "-o json" ]; then
+  ready=True; [ ! -f "$STUB_KERNEL/stratum/.down" ] || ready=False
+  for f in "$STUB_KERNEL/stratum/$4"/*; do
+    [ -f "$f" ] && jq -cn --arg n "${f##*/}" --arg u "$(cat "$f")" --arg r "$ready" \
+      '{metadata: {name: $n, uid: $u}, status: {conditions: [{type: "Ready", status: $r}]}}'
+  done | jq -sc '{items: .}'; exit 0
+fi
+if [ "$1 $2" = "delete pod" ] && [ "$4" != tac-seatrials ]; then
+  [ -z "${STUB_DELETE_REFUSED:-}" ] || { echo "Error from server (Forbidden): pods is forbidden in $4" >&2; exit 1; }
+  ns=$4; shift 4
+  for p; do [[ "$p" == --* ]] || echo "uid-$RANDOM" > "$STUB_KERNEL/stratum/$ns/$p"; done
+  case $ns in *741kqltx) t=alpha ;; *ewqybj38) t=beta ;; esac
+  rm -rf "$STUB_KERNEL/records/$t/memory"
+  [ -z "${STUB_REDO_LOSES:-}" ] || rm -rf "$STUB_KERNEL/records/$t/local"
+  [ -z "${STUB_STRATUM_STAYS_DOWN:-}" ] || touch "$STUB_KERNEL/stratum/.down"
+  exit 0
+fi
 if [ "$1 $2" = "get pods" ]; then
   [ "$3" = -n ] && [ "$5 $6 $7 $8" = "-l coop.tacplus.dev/run -o json" ] || { echo "unexpected kubectl $*" >&2; exit 1; }
   [ -z "${STUB_PODS_REFUSED:-}" ] || { echo "Error from server (Forbidden): pods is forbidden in $4" >&2; exit 1; }
@@ -150,6 +294,9 @@ fresh() {
   rm -rf "$work/kernel" "$work/home"
   mkdir -p "$work/kernel/tenants/alpha" "$work/kernel/tenants/beta" "$work/home"
   echo 741kqltx > "$work/kernel/tenants/alpha/.tid"; echo ewqybj38 > "$work/kernel/tenants/beta/.tid"
+  mkdir -p "$work/kernel/records" "$work/kernel/stratum/tac-seatrials-741kqltx" "$work/kernel/stratum/tac-seatrials-ewqybj38"
+  echo uid-a0 > "$work/kernel/stratum/tac-seatrials-741kqltx/stratum-alpha-0"
+  echo uid-b0 > "$work/kernel/stratum/tac-seatrials-ewqybj38/stratum-beta-0"
   echo '{"key":{"d":"THE-ROOT-PRIVATE-KEY"},"pair_id":"root-1","tenant":"/"}' > "$work/home/root.cred.json"
 }
 # run ITEM [VAR=VALUE...]: the item, its output in $work/out, its status returned.
@@ -386,6 +533,143 @@ fails "a log the deploy account may not read is said, and the failure stands" ro
 fresh
 fails "a failure that is not Unavailable reads no log" routing "not beta's instance" -- STUB_MISROUTE=1
 ! grep -q '^kubectl logs' "$work/calls" && ok "no log read for a misrouted ping" || fail "logs read: $(cat "$work/calls")"
+
+# tenantecho's test surface (tacplus-dev/tenantecho#19): the record, member,
+# stream, redo and cross-tenant-service items.
+fresh
+passes "records-get: a record written reads back with its revision and owner, and a key never written is not found" records-get \
+  'record get as e2e-alpha: e2e-7-get-alpha reads back "get 7" at revision 101, the put'"'"'s, owner spiffe://tacplus.dev/tenants/alpha/services/tenantecho' \
+  'record get as e2e-beta: e2e-7-get-beta reads back "get 7" at revision 102' \
+  "record get as e2e-beta: e2e-7-get-beta-never, never written, is found: false"
+grep -q '^seatrials record put --as e2e-beta --tenant ewqybj38 e2e-7-get-beta get 7$' "$work/calls" &&
+  ok "records-get writes as each tenant's pair, routed by its tid" || fail "records-get: $(cat "$work/calls")"
+fresh
+fails "records-get: a record that does not read back fails, naming it" records-get \
+  'record get as e2e-alpha, memory e2e-7-get-alpha: not found, though written ("get 7")' -- STUB_RECORDS_LOSE=1
+fresh
+fails "records-get: an Unavailable record call shows the gateway's route to the tenant's tenantecho" records-get \
+  "seatrials record put --as e2e-alpha --tenant 741kqltx e2e-7-get-alpha get 7 failed: rpc error: code = Unavailable" \
+  "the gateway's route to alpha's tenantecho (tenantecho-741kqltx):" -- STUB_UNAVAILABLE=1
+
+fresh
+passes "records-insert-if-absent: the first insert writes, a second is refused AlreadyExists, the first kept" records-insert-if-absent \
+  "record insert-if-absent as e2e-alpha: e2e-7-insert-alpha written at revision 101" \
+  "record insert-if-absent as e2e-alpha: e2e-7-insert-alpha a second time refused (code = AlreadyExists)" \
+  "record get as e2e-alpha: e2e-7-insert-alpha is still the first insert's, at revision 101"
+fresh
+fails "records-insert-if-absent: a second insert that overwrites fails, saying what it answered" records-insert-if-absent \
+  'record insert-if-absent as e2e-alpha, e2e-7-insert-alpha a second time: answered {"revision":"102"}, not refused (AlreadyExists)' \
+  -- STUB_INSERT_OVERWRITES=1
+
+fresh
+passes "records-replace-if-unchanged: a replace on the current revision applies, one on a stale revision is Aborted" records-replace-if-unchanged \
+  "record replace-if-unchanged as e2e-alpha: e2e-7-replace-alpha on its current revision 101 applied, now revision 102" \
+  "record replace-if-unchanged as e2e-alpha: e2e-7-replace-alpha on the stale revision 101 refused (code = Aborted)" \
+  "record get as e2e-alpha: e2e-7-replace-alpha is the applied replace's, at revision 102"
+fresh
+fails "records-replace-if-unchanged: a stale replace that applies fails, saying so" records-replace-if-unchanged \
+  'record replace-if-unchanged as e2e-alpha, e2e-7-replace-alpha on the stale revision 101: answered {"revision":"103"}, not refused (Aborted)' \
+  -- STUB_REPLACE_STALE=1
+
+fresh
+passes "records-apply: an Apply across two types with a refused op writes neither; one whose ops apply writes both" records-apply \
+  "record apply as e2e-alpha: a local put of e2e-7-apply-alpha-new with a memory insert-if-absent of e2e-7-apply-alpha-held, held, refused (code = AlreadyExists)" \
+  'record apply as e2e-alpha: neither op landed: local e2e-7-apply-alpha-new is found: false, memory e2e-7-apply-alpha-held still "before" at revision 101' \
+  "record apply as e2e-alpha: a local put of e2e-7-apply-alpha-new and a memory put of e2e-7-apply-alpha-other both landed, at revisions 102 and 103"
+grep -q '^seatrials record apply --as e2e-alpha --tenant 741kqltx put:local:e2e-7-apply-alpha-new=after insert-if-absent:memory:e2e-7-apply-alpha-held=after$' "$work/calls" &&
+  ok "records-apply's refused Apply spans the local and memory types" || fail "records-apply: $(cat "$work/calls")"
+fresh
+fails "records-apply: a refused Apply that wrote an op fails, naming what landed" records-apply \
+  'record get as e2e-alpha, local e2e-7-apply-alpha-new: found ({"value":"after","revision":"102"' \
+  "though the Apply that would have written it was refused" -- STUB_APPLY_PARTIAL=1
+
+fresh
+passes "records-watch-resume: a watch resumed from its last revision gives each later change once, none before" records-watch-resume \
+  "record watch as e2e-alpha from revision 101: e2e-7-watch-alpha-b at 102, then cut" \
+  "record watch as e2e-alpha resumed from revision 102: e2e-7-watch-alpha-c at 103 and e2e-7-watch-alpha-d at 104, each once, e2e-7-watch-alpha-b not again"
+fresh
+fails "records-watch-resume: a resumed watch that repeats its last change fails" records-watch-resume \
+  "record watch as e2e-alpha from revision 101, until e2e-7-watch-alpha-b: got [e2e-7-watch-alpha-a@101 e2e-7-watch-alpha-b@102], not [e2e-7-watch-alpha-b@102]" \
+  -- STUB_WATCH_REPEAT=1
+fresh
+fails "records-watch-resume: a resumed watch that misses a change fails" records-watch-resume \
+  "record watch as e2e-alpha resumed from revision 102, until e2e-7-watch-alpha-d: got [e2e-7-watch-alpha-d@104], not [e2e-7-watch-alpha-c@103 e2e-7-watch-alpha-d@104]" \
+  -- STUB_WATCH_MISS=102
+
+fresh
+passes "members-two-tenants: the same key reads back each tenant's own; a key of one tenant's is absent in the other" members-two-tenants \
+  'record get as e2e-alpha: e2e-7-members reads alpha'"'"'s own "alpha 7", owner spiffe://tacplus.dev/tenants/alpha/services/tenantecho' \
+  'record get as e2e-beta: e2e-7-members reads beta'"'"'s own "beta 7", owner spiffe://tacplus.dev/tenants/beta/services/tenantecho' \
+  "record get as e2e-alpha: e2e-7-members-beta-only, written in beta only, is found: false" \
+  "record get as e2e-beta: e2e-7-members-alpha-only, written in alpha only, is found: false"
+fresh
+fails "members-two-tenants: tenants sharing a store fail, naming whose row was read" members-two-tenants \
+  'record get as e2e-alpha, memory e2e-7-members: value "beta 7", not "alpha 7"' -- STUB_SHARED_STORE=1
+
+fresh
+passes "stream-token-expiry: a watch with a short-lived token delivers, then is ended Unauthenticated at its expiry" stream-token-expiry \
+  "record watch as e2e-alpha with a token expiring in 59s: delivered e2e-7-stream-alpha at 101, then ended by the server after 61s, Unauthenticated"
+grep -q '^seatrials record watch --as e2e-alpha --tenant 741kqltx --from 100 --until e2e-7-stream-alpha-never --timeout 90s --ttl 60$' "$work/calls" &&
+  ok "stream-token-expiry asks for a 60s token and waits 30s past it" || fail "stream-token-expiry: $(cat "$work/calls")"
+fresh
+passes "stream-token-expiry: E2E_STREAM_TTL and E2E_STREAM_GRACE set the token and the wait" stream-token-expiry \
+  "with a token expiring in 19s" -- E2E_STREAM_TTL=20 E2E_STREAM_GRACE=5
+fresh
+fails "stream-token-expiry: a stream the server leaves open past its token fails, saying so" stream-token-expiry \
+  "record watch as e2e-alpha with a token expiring in 59s: still open after 90s, 30s past its expiry: the server did not end it" -- STUB_STREAM=open
+fresh
+fails "stream-token-expiry: a stream ended before its token expired fails" stream-token-expiry \
+  "ended Unauthenticated after 3s, before its token expired" -- STUB_STREAM=early
+fresh
+fails "stream-token-expiry: a stream ended for another reason fails, naming it" stream-token-expiry \
+  "the server ended it after 30s with Internal (token expired), not Unauthenticated" -- STUB_STREAM=other
+
+fresh
+fails "redo-ready: a deploy account that may not delete the tenant's pods waits, saying so" redo-ready \
+  "the deploy account may not delete pods in tac-seatrials-741kqltx, so the item cannot restart alpha's Stratum" -- STUB_DELETE_REFUSED=1
+[ "$(head -n1 "$work/out")" = "e2e-rpc: the deploy account may not delete pods in tac-seatrials-741kqltx, so the item cannot restart alpha's Stratum (it reads there only: pods, pods/log, events)" ] &&
+  ok "redo-ready's reason is its first line (what e2e.sh reports of a ready check)" || fail "first line: $(head -n1 "$work/out")"
+fresh
+passes "redo: LOCAL is back after the tenant's Stratum restarts; REMOTE not acked and MEMORY lost are said" redo \
+  "memory: e2e-7-redo-alpha-memory acked at revision 101" "local: e2e-7-redo-alpha-local acked at revision 102" \
+  "remote: e2e-7-redo-alpha-remote not acked: rpc error: code = Internal desc = no cross-region redo acked the write" \
+  "alpha's Stratum pods (stratum-alpha-0) in tac-seatrials-741kqltx deleted" \
+  "alpha's Stratum is back: its pods new and Ready, and the record plane answers" \
+  "local: e2e-7-redo-alpha-local is back after the restart, at revision 102" \
+  "memory: e2e-7-redo-alpha-memory lost on the restart, as MEMORY may be"
+grep -q '^kubectl delete pod -n tac-seatrials-741kqltx stratum-alpha-0 ' "$work/calls" &&
+  ok "redo deletes the first tenant's Stratum pods, by name, in its namespace" || fail "redo: $(cat "$work/calls")"
+! grep -q 'stratum-beta' "$work/calls" && ok "redo leaves the other tenant's Stratum" || fail "redo touched beta: $(cat "$work/calls")"
+fresh
+passes "redo: an acked REMOTE write must be back too" redo \
+  "remote: e2e-7-redo-alpha-remote acked at revision 103" "remote: e2e-7-redo-alpha-remote is back after the restart, at revision 103" \
+  -- STUB_REMOTE_ACKED=1
+fresh
+fails "redo: a LOCAL write lost on the restart fails, naming it" redo \
+  'record get as e2e-alpha, local e2e-7-redo-alpha-local: not found, though written ("redo 7 local")' -- STUB_REDO_LOSES=1
+fresh
+fails "redo: a Stratum that does not come back fails, saying so" redo \
+  "alpha's Stratum is not back after 30s: its pods [stratum-alpha-0" -- STUB_STRATUM_STAYS_DOWN=1
+fresh
+fails "redo: a deploy account that may not delete the pods fails before any write" redo \
+  "the deploy account may not delete pods in tac-seatrials-741kqltx" -- STUB_DELETE_REFUSED=1
+! grep -q '^seatrials record' "$work/calls" && ok "redo writes nothing it cannot restart" || fail "redo wrote: $(cat "$work/calls")"
+
+fresh
+passes "cross-tenant-service: each tenant's tenantecho calling another's over S2S is refused, its own tenant's answers" cross-tenant-service \
+  "pingpeer as e2e-alpha: alpha's tenantecho calling beta's over S2S refused, PermissionDenied: route field tenant is \"ewqybj38\"" \
+  "pingpeer as e2e-alpha: its own tenant's tenantecho answered, served by spiffe://tacplus.dev/tenants/alpha/services/tenantecho" \
+  "pingpeer as e2e-beta: beta's tenantecho calling alpha's over S2S refused, PermissionDenied"
+grep -q '^seatrials pingpeer --as e2e-alpha --tenant 741kqltx ewqybj38$' "$work/calls" &&
+  ok "cross-tenant-service routes to the caller's own tenant and names the other as the peer" || fail "cross-tenant-service: $(cat "$work/calls")"
+fresh
+fails "cross-tenant-service: a cross-tenant S2S call answered fails, naming who served it" cross-tenant-service \
+  "pingpeer as e2e-alpha: alpha's tenantecho calling beta's over S2S got OK (), served by spiffe://tacplus.dev/tenants/beta/services/tenantecho, not PermissionDenied" \
+  -- STUB_PEER_CROSS=1
+fresh
+fails "cross-tenant-service: a refusal with the tenant's own call refused too is the wiring, not the boundary" cross-tenant-service \
+  "pingpeer as e2e-alpha: alpha's tenantecho calling its own tenant's got Unavailable (no route to tenantecho), served by nobody: the S2S wiring, not the boundary" \
+  -- STUB_PEER_OWN_REFUSED=1
 
 rm -rf "$work/home"; mkdir -p "$work/home"
 fails "no root credential: refused, naming ci_crypto root" routing "no root credential in \$SEATRIALS_HOME/root.cred.json: the test job's ci_crypto root places it"

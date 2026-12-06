@@ -194,11 +194,17 @@ else
     grep -qx "$want" <<<"$out" || { echo "FAIL deploy/e2e.yaml has no item $want"; failures=$((failures + 1)); }
   done
 fi
-# The RPC items (#88): none waits on #14, which closed, or on #88, which gave them their runs; each run of
+# The RPC items (#88): none waits on #14, which closed, or on #88, which gave them their runs, or on
+# tacplus-dev/tenantecho#19, whose test surface gave the record, member, stream, redo and cross-tenant-service
+# items theirs; each run of
 # deploy/e2e-rpc.sh names one of its items; and the item that deletes kernel's pods runs last.
 items=$(yq -o=json 'explode(.) | .tests' "$here/e2e.yaml")
-stale=$(jq -r '.[] | select((.waits_on // []) | any(. == "#14" or . == "#88")) | .name' <<<"$items")
-[ -z "$stale" ] && echo "ok   no item waits on #14 or #88" || { echo "FAIL items wait on #14 or #88: $stale"; failures=$((failures + 1)); }
+stale=$(jq -r '.[] | select((.waits_on // []) | any(. == "#14" or . == "#88" or . == "tacplus-dev/tenantecho#19")) | .name' <<<"$items")
+[ -z "$stale" ] && echo "ok   no item waits on #14, #88 or tacplus-dev/tenantecho#19" ||
+  { echo "FAIL items wait on #14, #88 or tacplus-dev/tenantecho#19: $stale"; failures=$((failures + 1)); }
+norun=$(jq -r '.[] | select(.name | test("^(records|members|streams|redo)/|^tenants/cross-tenant-service-refused$")) | select((.run // "") == "") | .name' <<<"$items")
+[ -z "$norun" ] && echo "ok   the record, member, stream, redo and cross-tenant-service items each have a run" ||
+  { echo "FAIL items with no run: $norun"; failures=$((failures + 1)); }
 takes=$(grep -o '^items="[^"]*"' "$here/e2e-rpc.sh" | cut -d'"' -f2)
 bad=$(jq -r '.[] | (.run // ""), (.ready // "") | select(startswith("deploy/e2e-rpc.sh")) | split(" ")[1]' <<<"$items" |
   grep -vxE "$takes")
