@@ -807,11 +807,11 @@ items, and `deploy/e2e_test.sh` tests the runner.
 | --- | --- | --- |
 | The fleet up | `platform/pods-ready`, `tenants/pods-ready`, `gateway-cert`, `kernel-jwks`, `routing-policy` | Run (`deploy/checks.sh`); `tenants/pods-ready` waits until the deploy account may list the tenant namespaces' pods (tacplus-dev/deploymentproxy#39, tacplus-dev/cluster#70) |
 | Sign-in, session and token issuance | `signin/providers-listed`; `google-session`, `microsoft-session`, `oidc-session` through the test IdP | `providers-listed` runs. The sessions run once the job has the test IdP's seeds; until then they wait on #27 |
-| Tenants: creation, routing by route field, cross-tenant calls refused (users, services) | `tenants/*` | `create` runs: root makes a sub-tenant of the first tenant, lists it and deletes it. `routing-by-route-field` and `cross-tenant-user-refused` run as the suite's own pair in each tenant (`e2e-T`) once root can install it; until then they wait on #92. `cross-tenant-service-refused` waits on tenantecho's `PingPeer` (tacplus-dev/tenantecho#19) |
+| Tenants: creation, routing by route field, cross-tenant calls refused (users, services) | `tenants/*` | `create` runs: root makes a sub-tenant of the first tenant, lists it and deletes it. `routing-by-route-field` and `cross-tenant-user-refused` run as the suite's own pair in each tenant (`e2e-T`) once root can install it; until then they wait on #92. `cross-tenant-service-refused` runs as the same pairs: each tenant's tenantecho calls another tenant's over S2S (tenantecho's `PingPeer`, tacplus-dev/tenantecho#19), refused `PermissionDenied`, and its own tenant's, answered there |
 | Each service's public RPCs, through the gateway and S2S | `rpcs/through-gateway`, `rpcs/s2s` | Run as the `e2e-T` pairs; until then they wait on #92 |
-| Records: Get, InsertIfAbsent, ReplaceIfUnchanged, Apply across maps, Watch resume | `records/*` | Stratum's record plane is S2S only: wait on tenantecho's test surface (tacplus-dev/tenantecho#19) |
-| The member port with two tenants' members; streams ended at token expiry | `members/two-tenants`, `streams/end-at-token-expiry` | Wait on tacplus-dev/tenantecho#19 (and #92, for two tenants) |
-| Redo durability levels; a kernel restart without losing data | `redo/durability-levels`, `kernel/restart-keeps-data` | `kernel/restart-keeps-data` runs, last: a sub-tenant made as root, kernel's pods deleted, the sub-tenant listed with its tid once kernel is back. `redo` waits on tacplus-dev/tenantecho#19, and then on the deploy account's right to delete a tenant's Stratum pods (PROPOSALS.md) |
+| Records: Get, InsertIfAbsent, ReplaceIfUnchanged, Apply across maps, Watch resume | `records/*` | Run as the `e2e-T` pairs through tenantecho's test surface (tacplus-dev/tenantecho#19: Stratum's record plane is S2S only), in each tenant, on keys new each run |
+| Two tenants' members; streams ended at token expiry | `members/two-tenants`, `streams/end-at-token-expiry` | Run as the `e2e-T` pairs. `members` writes the same key in two tenants and reads each tenant's own back (the member port itself is no client's). `streams` opens a watch with a token kernel mints for 60 s, and the server must end it `Unauthenticated` at its expiry |
+| Redo durability levels; a kernel restart without losing data | `redo/durability-levels`, `kernel/restart-keeps-data` | `kernel/restart-keeps-data` runs, last: a sub-tenant made as root, kernel's pods deleted, the sub-tenant listed with its tid once kernel is back. `redo` writes at each level, deletes the first tenant's Stratum pods and reads each back. Its `ready` check waits until the deploy account may delete pods there, which it may not yet: it reads in a tenant namespace only (PROPOSALS.md) |
 | The two-terminal event trace | `trace/two-terminal` | Waits on tacplus-dev/tacplus#265 |
 
 The sign-in items use the test IdP only: there is no Entra test tenant or Google Cloud Identity account (Jody,
@@ -823,7 +823,11 @@ fleet's root credential, which the `test` job reads as `client-steps` does (`ci_
 `seatrials-deploy`). Root installs the suite's own pair in each tenant, `e2e-<tenant>`, in place of the suite's
 earlier one, and `client-steps`' `ci-<tenant>` pairs are kept. The items that use those pairs wait on #92, with
 the pairs' installation as their `ready` check, so they run as soon as kernel takes them, and the report says
-why until then. The job makes and deletes sub-tenants and deletes kernel's pods, so it runs one at a time with
+why until then. The record, member, stream, redo and cross-tenant-service items call tenantecho's test surface
+(tacplus-dev/tenantecho#19, on tenantecho main), so the fleet must run tenantecho main and the client be
+generated from its contract: `seatrials record put|get|insert-if-absent|replace-if-unchanged|apply|watch` and
+`seatrials pingpeer`. Their keys are `e2e-<E2E_ID>-<item>-...`, new each run, and stay in the tenant's store:
+tenantecho has no delete. The job makes and deletes sub-tenants and deletes kernel's pods, so it runs one at a time with
 `apply` (`resource_group: seatrials`). `kernel/restart-keeps-data` runs last: sign-in is down on `dev` until
 kernel is Ready again, which it waits for. A failure names the call, what it expected, and what came back.
 A call to a tenant's instance that the gateway answers `Unavailable` (`backend unavailable: transport error`,

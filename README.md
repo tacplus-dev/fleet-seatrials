@@ -158,3 +158,10 @@ Nothing here runs on a laptop. `client/` builds as `ci/tools.sh` builds it, into
 `SEATRIALS_HOME` is where it keeps keys and tokens (`~/.seatrials` otherwise). The doppelganger proof
 (`context push`, `ask`) needs a tenant credential of its caller's, which only the root credential installs: it
 is the functional suite's, with its RPC items (PROPOSALS.md).
+
+The functional suite (`deploy/e2e.yaml`, docs/deploy-pipeline.md) proves the rest through the same client, as
+the suite's own pair in each tenant: routing and refusal, each service's RPCs, and, through tenantecho's test
+surface (tacplus-dev/tenantecho#19), the record plane (Get, InsertIfAbsent, ReplaceIfUnchanged, Apply across
+maps, a resumed Watch), two tenants' stores, a stream ended at its token's expiry, a tenant service refused by
+another tenant's, and each redo durability level over a Stratum restart (waiting until the deploy account may
+delete a tenant's pods). Those need the fleet on tenantecho main and a compiler that takes it (tacplus 2.8).
