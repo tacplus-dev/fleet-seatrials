@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Tests ci/client-generate.sh (#113): the client's tacplus build fetches each
-# contract fleet.lock locks at that lock's tag and commit, and sees no newer
+# contract fleet.lock locks at that lock's tag and commit (a service pinned at
+# its main release, at its commit, tagged its line's .0), and sees no newer
 # patch of its line (coop v0.2.3 needs tacplus 2.7, past the fleet's compiler),
 # with a tacplus cache of its own, the caller's git config kept, and the
 # compiler's exit passed on. A stub tacplus stands in for the compiler: it
@@ -48,6 +49,10 @@ fi
 for c in $STUB_CONTRACTS; do
   version=$(yq ".services[] | select(.name == \"$c\") | .version" "$lock")
   commit=$(yq ".services[] | select(.name == \"$c\") | .contract_commit" "$lock")
+  # A service pinned at its main release (releases.yaml) is served at its commit, tagged its fleet.yaml line's .0.
+  if [ "$(yq ".services[] | select(.name == \"$c\") | .pinned // false" "$lock")" = true ]; then
+    version=$(yq ".services[] | select(.name == \"$c\") | .version" "$here/fleet.yaml").0
+  fi
   got=$(sed -n "s/^$c //p" "$tmp/out")
   [ "$got" = "v$version, $commit" ] && ok "$c's contract is fleet.lock's: v$version at $commit, no newer tag" \
     || fail "$c's contract is fleet.lock's (v$version, at $commit): got [$got]"

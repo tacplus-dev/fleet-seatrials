@@ -11,6 +11,10 @@
 # registry URL from a mirror holding its locked tag alone (url.<mirror>.insteadOf,
 # for this run only: GIT_CONFIG_*), and tacplus runs with a HOME of its own,
 # whose proto cache holds no newer tag. A relock (#73) moves the client with it.
+# A service the lock pins at its main release (releases.yaml, ci/relock-mains.sh)
+# has no tag: its mirror holds the locked commit alone, tagged v<line>.0 for the
+# line fleet.yaml states (the line client/tacplus.yaml names), so the line
+# resolves to that commit and to nothing else. The tag is the mirror's only.
 # Needs bash, git and yq; TACPLUS, the compiler (default: tacplus on PATH).
 #
 #   TACPLUS=bin/tacplus ci/client-generate.sh DIR
@@ -22,7 +26,13 @@ work=$(mktemp -d)
 trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
 
 n=${GIT_CONFIG_COUNT:-0}
-while IFS=$'\t' read -r name contract version commit; do
+while IFS=$'\t' read -r name contract version commit pinned; do
+  if [ "$pinned" = true ]; then
+    line=$(yq ".services[] | select(.name == \"$name\") | .version" "$here/fleet.yaml")
+    [[ "$line" =~ ^[0-9]+\.[0-9]+$ ]] \
+      || { echo "client-generate: $name is pinned at $version, but fleet.yaml states no line for it ('$line')" >&2; exit 1; }
+    version=$line.0
+  fi
   mirror=$work/mirrors/$name.git
   git init -q --bare "$mirror"
   git -C "$mirror" fetch -q --depth 1 "$contract" "$commit" \
@@ -32,7 +42,7 @@ while IFS=$'\t' read -r name contract version commit; do
   git -C "$mirror" symbolic-ref HEAD refs/heads/main
   export "GIT_CONFIG_KEY_$n=url.file://$mirror.insteadOf" "GIT_CONFIG_VALUE_$n=$contract"
   n=$((n + 1))
-done < <(yq '.services[] | [.name, .contract, .version, .contract_commit] | @tsv' "$here/fleet.lock")
+done < <(yq '.services[] | [.name, .contract, .version, .contract_commit, .pinned // false] | @tsv' "$here/fleet.lock")
 export GIT_CONFIG_COUNT=$n
 
 # A HOME of its own for tacplus's proto cache (~/.tacplus/cache), the Go caches kept where they were.

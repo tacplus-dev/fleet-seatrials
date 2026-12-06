@@ -2,7 +2,7 @@
 # pair, gets a token from kernel through the gateway, and calls the fleet's
 # client-facing services. Generated from the contracts of the fleet's release
 # lines, fetched from the registry (depends, below).
-tacplus: "2.6"
+tacplus: "2.8"
 kind: client
 language: go
 src: proto
