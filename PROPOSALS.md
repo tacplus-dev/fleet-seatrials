@@ -140,7 +140,7 @@ the looper then marks it `promoted` or `declined` here with the date.
   trivy and lego releases require the fixes, move their pins and drop `otel_fixes`, `otel_sdk_fixes` and
   `websocket_fix`. Why: a pseudo-version of a dependency is one more pin to watch, and a release is what upstream tests.
 - **Move the CI image to a line image whose gh and docker-buildx have the fixed x/crypto**
-  (2026-11-09, #43): the CI image is `build:2.6.16` by digest (#3; `build:20261123-ef62327`, #64, before it; every `image:` of `ci/*.gitlab-ci.yml`,
+  (2026-11-09, #43): the CI image is `build:2.6.17` by digest (#93; `build:2.6.16`, #3, and `build:20261123-ef62327`, #64, before it; every `image:` of `ci/*.gitlab-ci.yml`,
   `.github/workflows/security.yml` and `images/tacplus-build.Dockerfile`'s `BUILD_IMAGE`; `ci/workflows_test.sh`
   checks they are one image), and `build.lock` pins that image (#42; `ci/build_lock_test.sh`). Its `gh` and
   `docker-buildx` carry x/crypto v0.58.0 (GO-2026-5932: CI tooling, reported and never failing since #72, so no
@@ -150,9 +150,8 @@ the looper then marks it `promoted` or `declined` here with the date.
   the tacplus-generated tenant pin admit a holder's entry keyed `/tenants/<t>` as well as `<t>`. The fleet stays on
   2.6.16 because its one per-tenant config holder, kernel's `ConfigState`, is served by kernel's own codegen, which
   already admits `/tenants/<t>` (STATE.md). Why later: a holder the fleet adds that uses tacplus's generated pin and
-  keys by namespace would serve its tenants nothing on 2.6.16. The move is `tacplus_commit`, the stamps, a relock and
-  the CI image (`build:2.6.17`, sha256:a198ca1c… on 2026-11-28) in every reference above, the workflow line among them,
-  which a looper changes only under `looper:workflows`.
+  keys by namespace would serve its tenants nothing on 2.6.16. The move is `tacplus_commit`, the stamps and a relock:
+  the CI image is `build:2.6.17` (sha256:a198ca1c…) already, in every reference above (#93).
 - **Drop the fixed-dependency overrides when the tools' releases take them** (2026-11-06, #40): `ci/tools.sh`
   builds opa, gitleaks, osv-scanner and Trivy with klauspost/compress v1.20.3, gitleaks also with brotli v1.2.8
   and xz v0.5.17, and lego with x/crypto v0.59.0 (#52), because no release of theirs requires them yet. Each override is checked on every build
