@@ -313,6 +313,13 @@ has "publish: says so" "$out" "HTTP 403"
 # ci/tools.sh locks the heads with the tacplus it built, before the operator and the client are built against them.
 tools=$here/ci/tools.sh
 at() { grep -n -m1 -- "$1" "$tools" | cut -d: -f1; }
+yq_install=$(at '^go_install github.com/mikefarah/yq/v4')
+resolve=$(at '"$here/ci/heads.sh" resolve')
+github=$(at '^ci_github$')
+[ -n "$yq_install" ] && [ -n "$resolve" ] && [ -n "$github" ] &&
+  [ "$yq_install" -lt "$resolve" ] && [ "$resolve" -lt "$github" ] &&
+  ok "tools installs yq before resolving heads with the job token" ||
+  fail "tools must install yq, resolve heads, then drop the job token"
 built=$(at '-o "$here/bin/tacplus"') locked=$(at '"$here/ci/heads.sh" lock') operator=$(at 'deploy/build-operator.sh"$')
 [ -n "$built" ] && [ -n "$locked" ] && [ -n "$operator" ] && [ "$built" -lt "$locked" ] && [ "$locked" -lt "$operator" ] &&
   ok "ci/tools.sh locks the heads after it builds tacplus, before the operator" ||

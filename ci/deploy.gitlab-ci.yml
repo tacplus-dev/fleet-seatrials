@@ -235,14 +235,13 @@ tools:
   # placed where that fits (the runner allows up to 4Gi).
   variables:
     KUBERNETES_MEMORY_REQUEST: "4Gi"
-  # In the heads run (#112) the heads are read first, with the job token, which ci_github drops: tacplus's
-  # main release is the tacplus ci/tools.sh builds, and it locks the heads with it (ci/heads.sh lock) before
+  # In the heads run (#112) ci/tools.sh builds yq, then reads the heads with the job token before ci_github drops it:
+  # tacplus's main release is the tacplus it builds, and it locks the heads with it (ci/heads.sh lock) before
   # it builds the operator and the client against them. heads/ is every later job's lock, and the report's.
   script:
     - |
       cd src && source ci/lib.sh || exit
-      if [ "${FLEET_HEADS:-}" = 1 ]; then ci/heads.sh resolve; fi
-      ci_github && ci/tools.sh
+      ci/tools.sh
   artifacts:
     when: always
     paths: [src/bin/, heads/]
