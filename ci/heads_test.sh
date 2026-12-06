@@ -5,15 +5,18 @@
 # Tests ci/heads.sh, the heads run (#112), against local tacplus and operator
 # repositories, a stub ci/releases.sh (the main release records), a stub
 # tacplus (fleet build) and a stub package registry (curl):
-#   resolve  tacplus's main release, stamped from its newest tag, the operator's
-#            main head and each service's main release (or its tag) into the
-#            overlay: images/pins.yaml and releases.yaml, put in the checkout;
-#            a record it cannot read fails it, saying why, in resolve.log
+#   resolve  tacplus's head (its main release, or its main head when it has no
+#            record), stamped from its newest tag, the operator's main head and
+#            each service's main release or main head into the overlay:
+#            images/pins.yaml and releases.yaml (a main head's entry with no
+#            image), put in the checkout; heads it cannot read fail it, saying
+#            why, in resolve.log
 #   lock     tacplus fleet build with that releases.yaml; fleet.lock and
 #            build/proto into the overlay; a failure in lock.log
 #   apply    the overlay into a checkout (every later job of the heads run)
-#   report   the day's line (passed, failed, waiting, the owners with open
-#            failures) and report.json: each failure an issue to file on its
+#   report   the day's line (passed, failed, waiting, where the heads came
+#            from, the owners with open failures) and report.json (each head's
+#            `from`: main release, main head): each failure an issue to file on its
 #            owner, with the case, the heads and the log; each pass one to
 #            close; a run that did not reach the suite is filed too (the
 #            resolve, the lock, a service's build, the deploy)
@@ -56,6 +59,9 @@ kernel_commit=$(printf 'k%.0s' {1..40} | tr k 1)
 kernel_image="us-docker.pkg.dev/jody1-328023/tacplus/kernel:main-${kernel_commit:0:12}@sha256:$(printf '%064d' 7)"
 opa_commit=$(printf '%040d' 2)
 gateway_commit=$(printf '%040d' 3)
+# opa's and the gateway's main heads, read from GitHub: they have no record.
+opa_head=$(printf 'b%.0s' {1..40})
+gateway_head=$(printf 'c%.0s' {1..40})
 
 # The tree heads.sh runs in: this repository's pins and a lock of three services.
 tree() { # DIR
@@ -84,13 +90,13 @@ services:
       repo: https://github.com/tacplus-dev/gateway.git
       commit: $gateway_commit
 EOF
-  # ci/releases.sh heads: tacplus's main release, kernel's, none of opa's or the gateway's;
-  # STUB_RECORDS_FAIL, a record it cannot read.
+  # ci/releases.sh heads: tacplus's main release (STUB_TACPLUS_HEAD, its main head: no record), kernel's,
+  # opa's and the gateway's main heads (no record, image -); STUB_RECORDS_FAIL, a head it cannot read.
   cat > "$1/ci/releases.sh" <<EOF
 #!/usr/bin/env bash
 [ "\$1" = heads ] || { echo "unexpected releases.sh \$*" >&2; exit 3; }
-[ -z "\${STUB_RECORDS_FAIL:-}" ] || { echo "kernel: release-kernel/main/record cannot be read" >&2; exit 1; }
-printf 'tacplus %s\nkernel %s %s\nopa - -\ngateway - -\n' "$tacplus_head" "$kernel_commit" "$kernel_image"
+[ -z "\${STUB_RECORDS_FAIL:-}" ] || { echo "kernel: cannot read its main head from https://github.com/tacplus-dev/kernel.git" >&2; exit 1; }
+printf 'tacplus %s%s\nkernel %s %s\nopa %s -\ngateway %s -\n' "$tacplus_head" "\${STUB_TACPLUS_HEAD:+ -}" "$kernel_commit" "$kernel_image" "$opa_head" "$gateway_head"
 EOF
   # bin/tacplus: fleet build, which writes fleet.lock (kernel at its main release) and build/proto;
   # STUB_LOCK_FAIL, a lock that fails.
@@ -101,6 +107,7 @@ echo "tacplus \$*" >> "\$STUB_LOG"
 [ -z "\${STUB_LOCK_FAIL:-}" ] || { echo 'Error: depends: "coop" needs tacplus 2.9'; exit 1; }
 grep -q "name: kernel" releases.yaml || { echo "no releases.yaml with kernel" >&2; exit 4; }
 sed -i 's/^      commit: $(printf '%040d' 9)$/      commit: $kernel_commit/; s/^      version: 0.2.2$/      version: main-${kernel_commit:0:12}/' fleet.lock
+sed -i 's/^      commit: $opa_commit$/      commit: $opa_head/; s/^      commit: $gateway_commit$/      commit: $gateway_head/; s/^      version: 0.3.1$/      version: main/' fleet.lock
 rm -rf build/proto && mkdir -p build/proto && echo heads > build/proto/heads.proto
 echo "fleet.lock written"
 EOF
@@ -113,7 +120,7 @@ tree "$work/t1"
 out=$(cd "$work/t1" && CI_JOB_TOKEN=job-token ci/heads.sh resolve 2>&1); rc=$?
 check "resolve: passes" "$rc" 0
 check "resolve: the heads, tacplus's stamped from its newest tag, the operator's main head" "$(cat "$HEADS_DIR/heads" 2>&1)" \
-  "$(printf 'tacplus %s v2.8.0-seatrials-heads\noperator %s\nkernel %s %s\nopa - -\ngateway - -' "$tacplus_head" "$operator_head" "$kernel_commit" "$kernel_image")"
+  "$(printf 'tacplus %s v2.8.0-seatrials-heads\noperator %s\nkernel %s %s\nopa %s -\ngateway %s -' "$tacplus_head" "$operator_head" "$kernel_commit" "$kernel_image" "$opa_head" "$gateway_head")"
 pins=$HEADS_DIR/overlay/images/pins.yaml
 check "resolve: pins.yaml takes tacplus's main release, its stamp and the operator's head" \
   "$(sed -n 's/^\(tacplus_commit\|tacplus_version\|operator_commit\): //p' "$pins" | xargs)" \
@@ -121,20 +128,28 @@ check "resolve: pins.yaml takes tacplus's main release, its stamp and the operat
 check "resolve: the rest of pins.yaml is the checkout's" \
   "$(grep -vE '^(tacplus_commit|tacplus_version|operator_commit):' "$pins")" \
   "$(grep -vE '^(tacplus_commit|tacplus_version|operator_commit):' "$here/images/pins.yaml")"
-check "resolve: releases.yaml names each service with a main release, by its commit and image" \
+check "resolve: releases.yaml names each service: a main release by its commit and image, a main head by its commit alone" \
   "$(grep -v '^#' "$HEADS_DIR/overlay/releases.yaml")" \
-  "$(printf 'releases:\n  - name: kernel\n    commit: %s\n    image: %s' "$kernel_commit" "$kernel_image")"
+  "$(printf 'releases:\n  - name: kernel\n    commit: %s\n    image: %s\n  - name: opa\n    commit: %s\n  - name: gateway\n    commit: %s' \
+    "$kernel_commit" "$kernel_image" "$opa_head" "$gateway_head")"
 check "resolve: the overlay is put in the checkout" \
   "$(cmp -s "$pins" "$work/t1/images/pins.yaml" && cmp -s "$HEADS_DIR/overlay/releases.yaml" "$work/t1/releases.yaml" && echo same)" same
 has "resolve: says what it read" "$out" "kernel: its main release main-${kernel_commit:0:12}"
-has "resolve: says who stays on a tag" "$out" "opa: no main release: its tag"
+has "resolve: says which head is main's, with no record" "$out" "opa: its main head ${opa_head:0:12} (no release record)"
 has "resolve: its log" "$(cat "$HEADS_DIR/resolve.log")" "tacplus: its main release ${tacplus_head:0:12}, stamped v2.8.0-seatrials-heads"
 
 rm -rf "$HEADS_DIR"; tree "$work/t1b"
 out=$(cd "$work/t1b" && STUB_RECORDS_FAIL=1 ci/heads.sh resolve 2>&1); rc=$?
-check "resolve: a record it cannot read fails" "$rc" 1
-has "resolve: says why, in its log" "$(cat "$HEADS_DIR/resolve.log")" "release-kernel/main/record cannot be read"
+check "resolve: a head it cannot read fails" "$rc" 1
+has "resolve: says which and why, in its log" "$(cat "$HEADS_DIR/resolve.log")" "kernel: cannot read its main head from https://github.com/tacplus-dev/kernel.git"
 check "resolve: no heads then" "$([ -e "$HEADS_DIR/heads" ] && echo written || echo none)" none
+
+rm -rf "$HEADS_DIR"; tree "$work/t1c"
+out=$(cd "$work/t1c" && STUB_TACPLUS_HEAD=1 ci/heads.sh resolve 2>&1); rc=$?
+check "resolve: tacplus with no record: passes" "$rc" 0
+has "resolve: tacplus with no record: its main head, stamped" "$out" "tacplus: its main head ${tacplus_head:0:12} (no release record), stamped v2.8.0-seatrials-heads"
+check "resolve: tacplus with no record: the heads say so" "$(sed -n 1p "$HEADS_DIR/heads")" "tacplus $tacplus_head v2.8.0-seatrials-heads -"
+check "resolve: tacplus with no record: pins.yaml takes it" "$(sed -n 's/^tacplus_commit: //p' "$work/t1c/images/pins.yaml")" "$tacplus_head"
 
 # --- lock ---
 rm -rf "$HEADS_DIR"; tree "$work/t2"
@@ -192,7 +207,7 @@ cat > "$work/e2e.json" <<'EOF'
 EOF
 out=$(report); rc=$?
 check "report: passes when the suite fails (integration red holds nothing)" "$rc" 0
-line="seatrials heads 2026-12-02: 1 passed, 3 failed, 1 waiting; open failures: tacplus-dev/gateway (2), tacplus-dev/operator (1)"
+line="seatrials heads 2026-12-02: 1 passed, 3 failed, 1 waiting; heads: 3 main heads, 2 main releases; open failures: tacplus-dev/gateway (2), tacplus-dev/operator (1)"
 check "report: the day's line" "$(cat "$HEADS_DIR/line")" "$line"
 check "report: the line is its output's last" "$(tail -n1 <<<"$out")" "$line"
 check "report: one issue to file per failure, on its owner" \
@@ -207,7 +222,8 @@ has "report: the body has the pipeline" "$body" "https://gitlab.example/p/42"
 has "report: the body has tacplus's head, with the build image" "$body" "| tacplus | \`${tacplus_head:0:12}\` v2.8.0-seatrials-heads, \`us-central1-docker.pkg.dev/tacplus-dev/seatrials/ci/tacplus-build@sha256:"
 has "report: the body has the operator's head" "$body" "| operator | \`${operator_head:0:12}\` | its main head |"
 has "report: the body has each service's main release" "$body" "| kernel | \`${kernel_commit:0:12}\` main-${kernel_commit:0:12} | its main release (release-kernel/main/record) |"
-has "report: the body says who stayed on a tag" "$body" "| opa | \`${opa_commit:0:12}\` 0.3.1 | its tag: no main release |"
+has "report: the body says which head is main's, with no record" "$body" "| opa | \`${opa_head:0:12}\` main | its main head (no release record) |"
+has "report: the body says where tacplus came from" "$body" "| its main release (release-tacplus/main/record) |"
 has "report: the body says a pass closes it" "$body" "closes this issue on the first run where it passes"
 check "report: a passed case closes its issue on its owner, and so do the stages the run got past" \
   "$(r '.close[] | "\(.repo) \(.title)"' | sort)" \
@@ -217,8 +233,8 @@ check "report: a passed case closes its issue on its owner, and so do the stages
     "tacplus-dev/opa seatrials heads: build/opa fails" "tacplus-dev/operator seatrials heads: build/operator fails" | sort)"
 check "report: a waiting case neither files nor closes" "$(r '[.file[], .close[] | select(.title | test("records/get"))] | length')" 0
 check "report: the counts" "$(r '.counts | "\(.passed) \(.failed) \(.waiting)"')" "1 3 1"
-check "report: the heads" "$(r '"\(.heads.tacplus.commit) \(.heads.tacplus.version) \(.heads.operator.commit) \(.heads.services | map(.name + ":" + .from) | join(","))"')" \
-  "$tacplus_head v2.8.0-seatrials-heads $operator_head kernel:main release,opa:tag,gateway:tag"
+check "report: the heads, each with where it came from" "$(r '"\(.heads.tacplus.commit) \(.heads.tacplus.version) \(.heads.tacplus.from) \(.heads.operator.commit) \(.heads.operator.from) \(.heads.services | map(.name + ":" + .from + ":" + .image) | join(","))"')" \
+  "$tacplus_head v2.8.0-seatrials-heads main release $operator_head main head kernel:main release:$kernel_image,opa:main head:,gateway:main head:"
 check "report: the owners with open failures" "$(r '[.owners[] | "\(.owner) \(.failed | join(","))"] | join(";")')" \
   "tacplus-dev/gateway tenants/routing-by-route-field,rpcs/through-gateway;tacplus-dev/operator platform/pods-ready"
 check "report: the date, the pipeline and the fleet's commit" "$(r '"\(.date) \(.pipeline) \(.fleet_commit[:4])"')" "2026-12-02 https://gitlab.example/p/42 ffff"
@@ -235,7 +251,7 @@ has "report: a long log keeps its last lines" "$body" "pod line 2999"
 heads_dir suite
 echo '[{"name":"platform/kernel-jwks","what":"its JWKS has keys","owner":"tacplus-dev/kernel","status":"passed","output":"","reason":""}]' > "$work/e2e.json"
 report >/dev/null
-check "report: nothing fails, no open failures" "$(cat "$HEADS_DIR/line")" "seatrials heads 2026-12-02: 1 passed, 0 failed, 0 waiting; open failures: none"
+check "report: nothing fails, no open failures" "$(cat "$HEADS_DIR/line")" "seatrials heads 2026-12-02: 1 passed, 0 failed, 0 waiting; heads: 3 main heads, 2 main releases; open failures: none"
 
 # A run that did not reach the suite.
 heads_dir deploy
@@ -244,7 +260,7 @@ check "report: no suite results: passes" "$rc" 0
 check "report: no suite results: the deploy is filed on the fleet" "$(r '.file[] | "\(.repo) \(.title)"')" \
   "tacplus-dev/fleet-seatrials seatrials heads: heads/deploy fails"
 check "report: no suite results: the line says the suite did not run" "$(cat "$HEADS_DIR/line")" \
-  "seatrials heads 2026-12-02: 0 passed, 1 failed, 0 waiting (the suite did not run: heads/deploy); open failures: tacplus-dev/fleet-seatrials (1)"
+  "seatrials heads 2026-12-02: 0 passed, 1 failed, 0 waiting (the suite did not run: heads/deploy); heads: 3 main heads, 2 main releases; open failures: tacplus-dev/fleet-seatrials (1)"
 check "report: no suite results: the stages before it close, no build is judged" "$(r '[.close[].title] | sort | join(",")')" \
   "seatrials heads: heads/lock fails,seatrials heads: heads/resolve fails"
 
@@ -269,7 +285,8 @@ check "report: a lock that failed is filed on the fleet, with its log" \
   "tacplus-dev/fleet-seatrials seatrials heads: heads/lock fails 1"
 has "report: its heads are the resolved ones" "$(r '.file[0].body')" "| kernel | \`${kernel_commit:0:12}\` | its main release (release-kernel/main/record) |"
 check "report: the line" "$(cat "$HEADS_DIR/line")" \
-  "seatrials heads 2026-12-02: 0 passed, 1 failed, 0 waiting (the suite did not run: heads/lock); open failures: tacplus-dev/fleet-seatrials (1)"
+  "seatrials heads 2026-12-02: 0 passed, 1 failed, 0 waiting (the suite did not run: heads/lock); heads: 3 main heads, 2 main releases; open failures: tacplus-dev/fleet-seatrials (1)"
+has "report: before the lock, a main head is its resolved commit" "$(r '.file[0].body')" "| opa | \`${opa_head:0:12}\` | its main head (no release record) |"
 
 heads_dir resolve
 out=$(report); rc=$?
@@ -278,6 +295,19 @@ check "report: no heads: the resolve is filed on the fleet, with its log" \
   "$(r '.file[] | "\(.repo) \(.title)"') $(r '.file[0].body' | grep -c 'cannot be read')" \
   "tacplus-dev/fleet-seatrials seatrials heads: heads/resolve fails 1"
 check "report: no heads: nothing closes" "$(r '.close | length')" 0
+check "report: no heads: the line says nothing of them" "$(cat "$HEADS_DIR/line")" \
+  "seatrials heads 2026-12-02: 0 passed, 1 failed, 0 waiting (the suite did not run: heads/resolve); open failures: tacplus-dev/fleet-seatrials (1)"
+
+# Every head from GitHub: tacplus too (no record at all).
+rm -rf "$HEADS_DIR" "$work/r"; tree "$work/r"
+(cd "$work/r" && STUB_TACPLUS_HEAD=1 ci/heads.sh resolve >/dev/null 2>&1 && ci/heads.sh lock >/dev/null 2>&1)
+echo '[{"name":"platform/pods-ready","what":"every pod is Ready","owner":"tacplus-dev/operator","status":"failed","output":"x","reason":""}]' > "$work/e2e.json"
+report >/dev/null
+check "report: tacplus from its main head: from" "$(r .heads.tacplus.from)" "main head"
+has "report: tacplus from its main head: the body says so" "$(r '.file[0].body')" \
+  "| tacplus | \`${tacplus_head:0:12}\` v2.8.0-seatrials-heads | its main head (no release record) |"
+check "report: tacplus from its main head: the line" "$(cat "$HEADS_DIR/line")" \
+  "seatrials heads 2026-12-02: 0 passed, 1 failed, 0 waiting; heads: 4 main heads, 1 main release; open failures: tacplus-dev/operator (1)"
 
 # --- publish ---
 cat > "$work/r/bin/curl" <<'EOF'
