@@ -5,6 +5,27 @@ the looper then marks it `promoted` or `declined` here with the date.
 
 ## Open
 - **<title>** (<date>, <issue/run link>): <what and why>
+- **Relock the mains on a schedule** (2026-12-06, the fleet runs the mains): `ci/relock-mains.sh` is run by hand,
+  so the lock is the mains of the day it ran. A daily job (or the looper, as it relocks `tacplus.lock`) runs it with
+  `ci/tools.sh`'s compiler, rebuilds the operator, runs `generate`, and lands `releases.yaml`, `fleet.lock`,
+  `build/proto` and `deploy/bootstrap/services/*.yaml` as one mechanical commit on the full gates; a refused lock
+  files the error on the service whose `depends` or contract it names. `tacplus_commit` (tacplus main's newest
+  green build, `main-green`) and `operator_commit` should move in the same commit. Once main releases are recorded
+  (looper#389), read the records' commits instead of `git ls-remote`, so only green mains are locked.
+- **The heads run's place, now that main deploys the mains** (2026-12-06): the deploy of `main` already runs every
+  service's main head on tacplus main, so the heads run (#112) differs only in reading the records (green builds)
+  and the tacplus main release. Either fold it into the relock above (the scheduled relock is the heads run, and
+  its report the daily line), or keep it as the records' trial until the relock reads them. Today its
+  `ci/heads.sh resolve` overwrites the committed `releases.yaml` with the services that have a record and leaves the
+  others on their tags, which steps back from the lock (no record exists yet).
+- **Line moves no longer need tags** (2026-12-06): eventbus 0.2 (above), and the tags the 2.8 move waited on
+  (llmproxy, coop and stratum patches with a 2.7 floor, #113) matter no more: the fleet locks each main by commit.
+  `fleet.yaml`'s lines stay as the floors a dependent's `depends` is checked against; move one when a service's
+  main declares a newer line in a dependent's floor (the relock refuses it, saying which).
+- **`fleet.yaml`'s launcher and `launcher_commit` are two launchers** (2026-12-06): tacplus 2.8 refuses a fleet with
+  a gateway without `launcher:` (it locks v0.1.0, 0e139ca, for `tacplus fleet gateway`), while `images/build.sh`
+  builds every image under `images/pins.yaml`'s `launcher_commit` (c575e14). Make them one (the fleet gateway's
+  image, #73, is when it matters).
 - **The heads run's attribution is one owner a case** (2026-12-01, #112): `deploy/e2e.yaml` names the component a
   case checks, and the heads run files its failure there. A case whose cause varies (`platform/pods-ready`: any
   pod; the four gateway cases of #99, where the operator's Service or certificate could be the cause) lands on that

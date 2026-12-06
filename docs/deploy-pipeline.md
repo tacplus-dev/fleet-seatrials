@@ -161,11 +161,10 @@ version is a tag's (`0.1.7`) or a main release's (`main-<12 hex>`). The **deploy
   overlap can't put an older set on after a newer one, whichever finishes last. This sits on top of the record's
   own ordering: the release build never moves a record back.
 
-**What doesn't roll yet:** the lock. The operator renders the fleet's contracts (`build/proto`, the generated config)
-from `fleet.lock`, which `tacplus fleet build` resolves at each line's newest tag. Running a main image beside them
-would run main's code against the tag's contracts. So until `tacplus fleet build` can lock a service at a release's
-commit and image (tacplus-dev/tacplus#981), `releases` checks every record and names the release each service would
-roll to, but dev deploys its tags.
+**The lock is at the mains now, by commit** ([below](#the-lock-follows-the-mains)). `fleet.lock` pins every service
+at its main head (`releases.yaml`, `ci/relock-mains.sh`), and the fleet builds every image from that commit
+(`images: source`), so main's code runs against main's contracts. What does not roll yet is the *record*: no main
+release is recorded (looper#389), so `releases` names none and the relock reads the heads from git.
 
 The roll will then generate the lock from the records. It will copy each release image by digest into
 `us-central1-docker.pkg.dev/tacplus-dev/seatrials/schematic/<service>`, which needs the deploy account to read the
@@ -176,6 +175,28 @@ daily schedule as the catch-up.
 There is no rollback by redeploy: a bad main release is undone by a newer one (a revert on main, then the next
 release). Production is not this repository. It rolls from its protected release branch's record
 (`release-<repo>/release-X.Y/record`), through canary, and its version is Jody's.
+
+### The lock follows the mains
+
+The fleet runs every component's main (tacplus-dev/roadmap `decisions/release-cycle-2026-12-01.md`, rules 1, 5, 6):
+the deploy of `main` is the end-to-end proof of the mains, not of the last tags.
+
+- **The services.** `releases.yaml`, beside `fleet.yaml`, names each service at its repository's `main` head, by
+  commit, with no image. [`ci/relock-mains.sh`](../ci/relock-mains.sh) writes it from `git ls-remote` and runs
+  `tacplus fleet build`, which locks each service `pinned: true` at `main-<12 hex>`: its contract, `depends`,
+  contributions and `build/proto` are the commit's. Under `images: source` an entry needs no image (tacplus's
+  `pkg/fleet`), and the lock records none. `fleet.yaml` keeps each line: a dependent's floor is checked against it.
+- **The compiler.** `images/pins.yaml`'s `tacplus_commit` is a commit of tacplus main, stamped
+  `<newest release tag reachable>-seatrials-main`; `fleet.yaml`'s floor is its line (2.8), which that stamp
+  satisfies. The CI image is tacplus's 2.8 build image (`build.lock`).
+- **The operator.** `operator_commit` is the operator's main head, generated against `build/proto`.
+- **The client** generates from the locked contracts: `ci/client-generate.sh` serves a pinned service at its commit.
+
+To relock (by hand until a schedule does it, PROPOSALS.md): `TACPLUS=bin/tacplus GH_TOKEN=... ci/relock-mains.sh`,
+then move `tacplus_commit` and `operator_commit` with them when they move, rebuild the operator
+(`deploy/build-operator.sh`), run `generate` against `deploy/bootstrap`, and commit `releases.yaml`, `fleet.lock`,
+`build/proto` and any rewritten `deploy/bootstrap/services/*.yaml`. `ci/fleet_lock_test.sh` holds the lock to
+`releases.yaml` and the compiler to its stamp; `ci/closure_test.sh` holds every Go service to `build/proto`.
 
 ### Apply goes through the operator
 
@@ -685,7 +706,7 @@ Deploy jobs never share a VM with agent jobs. Every job here, `fleet-plan` inclu
 - A **project runner** registered to tacplus-dev/fleet-seatrials only, not the group. It is locked to the
   project, takes no untagged jobs and has the tag `deploy`. Use the docker-autoscaler executor with
   `max_use_count = 1`, so each job gets a fresh VM, and an image that is multi-arch or built for the VM's
-  architecture (`ghcr.io/tacplus-dev/tacplus/build:2.6.16`, pinned by digest, is both).
+  architecture (`ghcr.io/tacplus-dev/tacplus/build:2.8.1`, pinned by digest, is both).
 - The VMs' own service account has no roles. GCP is reached through federation only.
 - Turn off group runners on this project (Settings → CI/CD → Runners). The tag alone already keeps the
   group's agent runner away, since its tags are `arm64` and `autoscale`.

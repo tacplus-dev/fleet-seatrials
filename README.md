@@ -11,9 +11,12 @@ What it proves:
 2. **A tenant-owned service in two tenant namespaces** is reached correctly: the gateway routes
    each tenant's call to that tenant's instance. (The example service is not written yet.)
 
-`fleet.yaml` names the registries this fleet trusts, the tacplus floor (2.6), and every service the
-fleet runs with the repo implementing it and its release line (`version: MAJOR.MINOR`, its newest
-patch tag) — the smallest set the fleet build's dependency closure allows. `dependencies.yaml` holds
+`fleet.yaml` names the registries this fleet trusts, the tacplus floor (2.8), and every service the
+fleet runs with the repo implementing it and its release line (`version: MAJOR.MINOR`), the floor a
+dependent's is checked against — the smallest set the fleet build's dependency closure allows. The fleet
+runs every service's **main**: `releases.yaml`, written by `ci/relock-mains.sh`, names each at its
+repository's main head, and the lock pins it there (tacplus-dev/roadmap `decisions/release-cycle-2026-12-01.md`;
+[docs/deploy-pipeline.md](docs/deploy-pipeline.md#the-lock-follows-the-mains)). `dependencies.yaml` holds
 the language and tool pins. They are the versions in the manifests tacplus writes for code generated from
 `build/proto`, in the operator build and in each service image. At v2.6.16 these are: every Rust pin, in the
 generated Cargo workspace; zap and grpc, in a generated Go server module; and the TypeScript and Python
@@ -27,14 +30,14 @@ is quoted (`ci/pins_test.sh`).
 leaves `build/proto` as the merged tree the fleet-side services are generated from.
 
 The fleet builds its own images from source (`images: source` in `fleet.yaml`, tacplus#950): the
-lock records each release's tag commit and no image, and `images/build.sh` builds every service at
-that commit. For the first deploy this is how eventbus, stratum, oauth, redo and gateway run at all:
+lock records each service's locked commit (its main head, `pinned: true`) and no image, and `images/build.sh`
+builds every service at that commit. For the first deploy this is how eventbus, stratum, oauth, redo and gateway run at all:
 their releases have no published image yet (#1; Jody, 2026-11-22, tacplus-dev/roadmap
 `decisions/ci-on-gitlab-2026-10-27.md`). Each service moves to its own published image when its
 release workflow lands (tacplus#180's direction is unchanged), and deleting `images: source` returns
-the whole fleet to them. To relock (a new patch, a new line), run `tacplus fleet build` with the
-compiler `images/pins.yaml` pins, then rebuild the operator (`deploy/build-operator.sh`) and run
-`generate` against `deploy/bootstrap`, and commit `fleet.lock`, `build/proto` and any rewritten
+the whole fleet to them. To relock (the mains' new heads), run `ci/relock-mains.sh` (it writes `releases.yaml`
+and runs `tacplus fleet build`) with the compiler `images/pins.yaml` pins, then rebuild the operator (`deploy/build-operator.sh`) and run
+`generate` against `deploy/bootstrap`, and commit `releases.yaml`, `fleet.lock`, `build/proto` and any rewritten
 `deploy/bootstrap/services/*.yaml`. `generate` adds the kernel delegates a new render needs but removes none: when a
 service leaves a namespace (redo the restore tenant's, stratum the platform's, #3), delete its old delegate from
 `services/kernel.yaml` by hand (`deploy/stratum-redo_test.sh` checks the committed file is what `generate` writes).
@@ -94,9 +97,9 @@ The cutover's order and the grants still to come are in
   with no person: [test-idp/README.md](test-idp/README.md).
 - `client/` — `seatrials`, the local client: a tacplus client project. It is not generated from build/proto:
   `tacplus build` fetches the contracts it calls (kernel, tenantecho, doppelganger) and theirs from the registry,
-  each at the release line `fleet.yaml` runs (`kernel@0.1`, ...), never at a contract's main (#14), and
-  `ci/client-generate.sh` resolves each line to the patch `fleet.lock` locks, not to its newest, whose tacplus
-  floor may be past the fleet's compiler (#113: coop v0.2.3 needs 2.7). `ci/client_test.sh` holds those
+  each at the release line `fleet.yaml` runs (`kernel@0.2`, ...), never at a contract's main head of the day (#14),
+  and `ci/client-generate.sh` serves each line the contract `fleet.lock` locks: the service's pinned main commit
+  (a main release), or the patch it locks, not its newest (#113). `ci/client_test.sh` holds those
   lines to `fleet.yaml`'s, and generates, builds and govulnchecks the client with the pinned compiler. It
   authenticates with a credential pair (keygen → the public half goes into the fleet config), gets a kernel
   token through the gateway, administers tenants with the root pair, and runs the two proofs (`ping`, `ask`).
