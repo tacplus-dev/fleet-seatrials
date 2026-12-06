@@ -11,5 +11,10 @@ import "sys/spec.proto";
 option (spec.service) = {name: "seatrials"};
 option (spec.grpc_c2s_client) = {service: "kernel.Mint"};
 option (spec.grpc_c2s_client) = {service: "kernel.TenantAdmin"};
+// The event trace (#132, tacplus-dev/tacplus#265): a trace token from kernel
+// (UserMint.MintTraceToken, kernel#113), the trace watched on eventbus
+// (TraceSession.SubscribeTrace, eventbus#63).
+option (spec.grpc_c2s_client) = {service: "kernel.UserMint"};
+option (spec.grpc_c2s_client) = {service: "eventbus.TraceSession"};
 option (spec.grpc_c2s_client) = {service: "tenantecho.TenantEcho"};
 option (spec.grpc_c2s_client) = {service: "doppelganger.Doppelganger"};

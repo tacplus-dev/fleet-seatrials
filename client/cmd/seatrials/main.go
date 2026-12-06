@@ -24,6 +24,9 @@
 //	seatrials record watch [...] [--from REV] [--until KEY] [--count N] [--timeout D] [--ttl SECONDS]
 //	seatrials pingpeer [--as NAME] [--tenant TID] PEER_TID                 # the tenant's tenantecho pings PEER_TID's over S2S
 //	seatrials ask QUESTION [--as NAME] [--context TEXT]...
+//	seatrials trace start [--as NAME] [--tenant TID] [--scope tenant|platform] [--token-file F] # a trace token (trace.go)
+//	seatrials trace watch --token-file F [--as NAME] [--until KIND|N] [--timeout D]          # the trace's events, a JSON line each
+//	seatrials --trace-token-file F COMMAND ...                            # COMMAND's calls on the trace (or TACPLUS_TRACE_TOKEN_FILE)
 //
 // Every command prints JSON. Keys and tokens live in ~/.seatrials (0600), or
 // in SEATRIALS_HOME when it is set (the pipeline's client-steps job, #77).
@@ -101,10 +104,22 @@ func main() {
 }
 
 func run(args []string) error {
+	traceFile, args, err := globalTraceFlag(args)
+	if err != nil {
+		return err
+	}
 	if len(args) == 0 {
-		return errors.New("usage: seatrials keygen|login|tenant|ping|pingpigeon|pingpeer|record|trackrecord|context|ask ...")
+		return errors.New("usage: seatrials [--trace-token-file F] keygen|login|tenant|ping|pingpigeon|pingpeer|record|trackrecord|context|ask|trace ...")
+	}
+	// The trace commands make and watch a trace; they are not on one.
+	if traceFile != "" && args[0] != "trace" {
+		if err := attachTraceFrom(traceFile); err != nil {
+			return err
+		}
 	}
 	switch args[0] {
+	case "trace":
+		return trace(args[1:])
 	case "keygen":
 		return keygen(args[1:])
 	case "login":
@@ -298,7 +313,11 @@ func dial() (*grpc.ClientConn, error) {
 	if i := strings.LastIndex(host, ":"); i > 0 {
 		host = host[:i]
 	}
-	return grpc.NewClient(gateway, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{RootCAs: pool, ServerName: host, MinVersion: tls.VersionTLS13})))
+	opts := []grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{RootCAs: pool, ServerName: host, MinVersion: tls.VersionTLS13}))}
+	if attachedTrace != "" {
+		opts = append(opts, traceInterceptors()...)
+	}
+	return grpc.NewClient(gateway, opts...)
 }
 
 func tokenPath(name string) (string, error) {
