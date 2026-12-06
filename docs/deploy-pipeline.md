@@ -192,7 +192,7 @@ the deploy of `main` is the end-to-end proof of the mains, not of the last tags.
 - **The operator.** `operator_commit` is the operator's main head, generated against `build/proto`.
 - **The client** generates from the locked contracts: `ci/client-generate.sh` serves a pinned service at its commit.
 
-To relock (by hand until a schedule does it, PROPOSALS.md): `TACPLUS=bin/tacplus GH_TOKEN=... ci/relock-mains.sh`,
+To relock (by hand until a schedule does it, PROPOSALS.md): `TACPLUS=bin/tacplus ci/relock-mains.sh`, with read access to the private registry,
 then move `tacplus_commit` and `operator_commit` with them when they move, rebuild the operator
 (`deploy/build-operator.sh`), run `generate` against `deploy/bootstrap`, and commit `releases.yaml`, `fleet.lock`,
 `build/proto` and any rewritten `deploy/bootstrap/services/*.yaml`. `ci/fleet_lock_test.sh` holds the lock to
