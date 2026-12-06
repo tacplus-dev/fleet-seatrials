@@ -6,19 +6,26 @@
 # rule 6): a pipeline schedule builds every component's head together, deploys
 # it to seatrials with this pipeline and runs the functional suite, and each
 # failing case becomes an issue on the component that owns it. A component's
-# head is its main release, main's head as its own release build published it
-# (release-<repo>/main/record, ci/releases.sh heads): tacplus's, by commit, the
-# compiler every service and the operator are generated and built with, and
-# each service's, by commit and image digest, which `tacplus fleet build` locks
-# it at (releases.yaml, tacplus-dev/tacplus#981). A service with no main release
-# stays on its line's tag; the operator, which publishes none, is at its main
-# head. The fleet builds every image itself from those commits (images: source),
-# in a build image of tacplus's main release, recorded by digest.
+# head (ci/releases.sh heads) is its main release when its release build has
+# recorded one (release-<repo>/main/record), well formed; else its main head,
+# read from GitHub (git ls-remote ... refs/heads/main). That is main's head,
+# not a main proven green: the project looper judges that now, and the records
+# (tacplus-dev/looper#389) cannot be waited on. The fleet needs no record to
+# build a head: it builds tacplus (ci/tools.sh), every image (images: source)
+# and the operator itself from their commits. tacplus's head, by commit, is the
+# compiler every service and the operator are generated and built with; each
+# service's, by commit (and, from a record, its image digest), is what `tacplus
+# fleet build` locks it at (releases.yaml, tacplus-dev/tacplus#981; an entry
+# with no image needs a tacplus that admits one under images: source). The
+# operator, which publishes no release, is at its main head. The build image is
+# built from tacplus's head and recorded by digest.
 #
 #   ci/heads.sh resolve   the heads into $HEADS_DIR (tools, before ci_github: the records need the job
-#                         token): $HEADS_DIR/heads, one line a component, and the overlay, images/pins.yaml
-#                         (tacplus's commit and stamp, the operator's commit) and releases.yaml, put in the
-#                         checkout; its log in $HEADS_DIR/resolve.log
+#                         token): $HEADS_DIR/heads, one line a component (`tacplus <commit> <stamp> [-]`,
+#                         `operator <commit>`, `<service> <commit> <image or ->`, `-` a main head with no
+#                         record), and the overlay, images/pins.yaml (tacplus's commit and stamp, the
+#                         operator's commit) and releases.yaml, put in the checkout; its log in
+#                         $HEADS_DIR/resolve.log
 #   ci/heads.sh lock      once bin/tacplus is built (ci/tools.sh): tacplus fleet build with that
 #                         releases.yaml, its fleet.lock and build/proto into the overlay; lock.log
 #   ci/heads.sh apply     the overlay into the checkout: every later job of the heads run (ci_heads)
@@ -30,13 +37,14 @@
 # did not get past (heads/resolve, heads/lock, build/<service> from the images job's failed builds in
 # $HEADS_DIR/images, heads/deploy when the suite did not run), whether it passed, failed or waits, on its
 # owner (deploy/e2e.yaml's owner; a build's, the service's repository; the run's own stages, this
-# repository). report.json holds the line, the counts, the heads, the cases, the owners with open
+# repository). report.json holds the line, the counts, the heads (each with its `from`: `main release`, its
+# record, or `main head`, main on GitHub; `tag` for a service the heads do not name), the cases, the owners with open
 # failures, `file` (an issue a failure, on its owner: its title, labels and body, with the case, the
 # heads and the log) and `close` (the title of each case that passed, whose issue on its owner closes).
 # The looper files them (tacplus-dev/looper#342, item 4): an open issue of that title gets a comment, a
 # closed or missing one a new issue. The line, last in the job's log:
 #
-#   seatrials heads <date>: <n> passed, <n> failed, <n> waiting; open failures: <owner> (<n>), ...
+#   seatrials heads <date>: <n> passed, <n> failed, <n> waiting; heads: <n> main heads, <n> main releases; open failures: <owner> (<n>), ...
 #
 # Integration red holds nothing: the report passes whatever the suite says, and no merge, here or in a
 # component, waits on this pipeline.
@@ -70,10 +78,10 @@ lock_services() {
 }
 
 resolve() {
-  local tacplus operator tag version g s c i
+  local tacplus tacplus_from operator tag version g s c i
   mkdir -p "$overlay/images"
   "$here/ci/releases.sh" heads > "$tmp/records" || { echo "the heads cannot be read (ci/releases.sh heads)" >&2; return 1; }
-  tacplus=$(awk '$1 == "tacplus" { print $2 }' "$tmp/records")
+  read -r _ tacplus tacplus_from < <(grep '^tacplus ' "$tmp/records") || true
   # tacplus's stamp: its newest release tag at that commit, as a build of main past it.
   g=$tmp/tacplus
   git init -q "$g" && git -C "$g" -c credential.helper= fetch -q --filter=tree:0 --tags "$tacplus_repo" "$tacplus" ||
@@ -83,25 +91,31 @@ resolve() {
   version=$tag-seatrials-heads
   operator=$(git -c credential.helper= ls-remote "$operator_repo" refs/heads/main | awk '{ print $1 }')
   [[ "$operator" =~ ^[0-9a-f]{40}$ ]] || { echo "cannot read the operator's main head ($operator_repo)" >&2; return 1; }
-  echo "tacplus: its main release ${tacplus:0:12}, stamped $version"
+  if [ "$tacplus_from" = - ]; then
+    echo "tacplus: its main head ${tacplus:0:12} (no release record), stamped $version"
+  else
+    echo "tacplus: its main release ${tacplus:0:12}, stamped $version"
+  fi
   echo "operator: its main head ${operator:0:12}"
   sed -e "s/^tacplus_commit: .*/tacplus_commit: $tacplus/" -e "s/^tacplus_version: .*/tacplus_version: $version/" \
     -e "s/^operator_commit: .*/operator_commit: $operator/" "$here/images/pins.yaml" > "$overlay/images/pins.yaml"
-  { echo "# The heads run's (ci/heads.sh, #112): each service's main release, from its record."
+  # A service at its main head has no release image: its entry is its commit alone (images: source builds it).
+  { echo "# The heads run's (ci/heads.sh, #112): each service's main release, from its record, or its main head."
     echo "releases:"
     while read -r s c i; do
-      [ "$s" != tacplus ] && [ "$c" != - ] || continue
-      printf '  - name: %s\n    commit: %s\n    image: %s\n' "$s" "$c" "$i"
+      [ "$s" != tacplus ] || continue
+      printf '  - name: %s\n    commit: %s\n' "$s" "$c"
+      [ "$i" = - ] || printf '    image: %s\n' "$i"
     done < "$tmp/records"; } > "$overlay/releases.yaml"
   grep -q '^  - name:' "$overlay/releases.yaml" || sed -i 's/^releases:$/releases: []/' "$overlay/releases.yaml"
   while read -r s c i; do
-    case $s:$c in
+    case $s:$c:$i in
       tacplus:*) ;;
-      *:-) echo "$s: no main release: its tag" ;;
+      *:-) echo "$s: its main head ${c:0:12} (no release record)" ;;
       *) echo "$s: its main release main-${c:0:12}" ;;
     esac
   done < "$tmp/records"
-  { echo "tacplus $tacplus $version"; echo "operator $operator"; grep -v '^tacplus ' "$tmp/records"; } > "$heads_dir/heads"
+  { echo "tacplus $tacplus $version${tacplus_from:+ $tacplus_from}"; echo "operator $operator"; grep -v '^tacplus ' "$tmp/records"; } > "$heads_dir/heads"
   apply_overlay
 }
 
@@ -137,15 +151,19 @@ report() {
   # The heads: tacplus, the operator, then each service as locked (or, before the lock, as resolved).
   : > "$tmp/heads.jsonl"
   if [ -f "$heads_dir/heads" ]; then
-    read -r _ c v < <(grep '^tacplus ' "$heads_dir/heads")
+    # Each head's `from`: "main release" (its record), "main head" (main on GitHub, no record taken) or "tag".
+    read -r _ c v src < <(grep '^tacplus ' "$heads_dir/heads") || true
     jq -cn --arg commit "$c" --arg version "$v" --arg image "$(cat "$heads_dir/build-image" 2>/dev/null || true)" \
-      '{tacplus: {$commit, $version, build_image: $image}}' >> "$tmp/heads.jsonl"
-    jq -cn --arg commit "$(awk '$1 == "operator" { print $2 }' "$heads_dir/heads")" '{operator: {$commit}}' >> "$tmp/heads.jsonl"
+      --arg from "$([ "${src:-}" = - ] && echo "main head" || echo "main release")" \
+      '{tacplus: {$commit, $version, build_image: $image, $from}}' >> "$tmp/heads.jsonl"
+    jq -cn --arg commit "$(awk '$1 == "operator" { print $2 }' "$heads_dir/heads")" \
+      '{operator: {$commit, from: "main head"}}' >> "$tmp/heads.jsonl"
     while read -r svc r c v; do
       local rec from=tag image=""
       rec=$(awk -v s="$svc" '$1 == s' "$heads_dir/heads")
       if [ -n "$rec" ] && [ "$(cut -d' ' -f2 <<<"$rec")" != - ]; then
         from="main release" image=$(cut -d' ' -f3 <<<"$rec")
+        [ "$image" != - ] || { from="main head" image=""; }
         [ -f "$overlay/fleet.lock" ] || { c=$(cut -d' ' -f2 <<<"$rec"); v=""; }
       fi
       jq -cn --arg name "$svc" --arg repo "$(owner_of "$r")" --arg commit "$c" --arg version "$v" --arg from "$from" --arg image "$image" \
@@ -156,10 +174,10 @@ report() {
   # The run's own stages, each a case of this repository's, and each service's build its own.
   if [ ! -f "$heads_dir/heads" ]; then
     stage=heads/resolve
-    case_ heads/resolve "the heads are read: tacplus's, the operator's and every service's main release" "$fleet_repo" failed \
+    case_ heads/resolve "the heads are read: tacplus's, the operator's and every service's, main release or main head" "$fleet_repo" failed \
       "$([ -f "$heads_dir/resolve.log" ] && echo "$heads_dir/resolve.log" || echo "$tmp/none")"
   else
-    case_ heads/resolve "the heads are read: tacplus's, the operator's and every service's main release" "$fleet_repo" passed "$tmp/none"
+    case_ heads/resolve "the heads are read: tacplus's, the operator's and every service's, main release or main head" "$fleet_repo" passed "$tmp/none"
     if [ ! -f "$overlay/fleet.lock" ]; then
       stage=heads/lock
       tail_of "$heads_dir/lock.log" > "$tmp/lock.log" 2>/dev/null || true
@@ -205,16 +223,24 @@ report() {
         | sort_by(-(.failed | length), .owner)) as $owners
     | def title: "seatrials heads: \(.name) fails";
       def short: .[:12];
+      def from(repo):
+        if .from == "main release" then "its main release (release-\(repo)/main/record)"
+        elif .from == "main head" then "its main head (no release record)"
+        else "its tag: no main release" end;
       def heads_table:
         if $tacplus == null then "The heads could not be read: the run stopped before them.\n"
         else "| Component | Head | From |\n| --- | --- | --- |\n"
           + "| tacplus | `\($tacplus.commit | short)` \($tacplus.version)"
-          + (if $tacplus.build_image != "" then ", `\($tacplus.build_image)`" else "" end) + " | its main release (release-tacplus/main/record) |\n"
+          + (if $tacplus.build_image != "" then ", `\($tacplus.build_image)`" else "" end) + " | \($tacplus | from("tacplus")) |\n"
           + "| operator | `\($operator.commit | short)` | its main head |\n"
           + ($services | map("| \(.name) | `\(.commit | short)`" + (if .version != "" then " \(.version)" else "" end) + " | "
-              + (if .from == "main release" then "its main release (release-\(.repo | split("/")[1])/main/record)"
-                 else "its tag: no main release" end) + " |\n") | join(""))
+              + from(.repo | split("/")[1]) + " |\n") | join(""))
         end;
+      # Where the heads came from, for the line: "heads: 13 main heads, 1 main release".
+      def heads_from:
+        if $tacplus == null then ""
+        else [$tacplus, $operator] + $services | group_by(.from) | map("\(length) \(.[0].from)\(if length > 1 then "s" else "" end)")
+          | "; heads: " + join(", ") end;
       def body:
         "The functional suite'"'"'s case `\(.name)` fails on fleet-seatrials'"'"' heads run of \($date): \(.what).\n\n"
         + "The heads run (tacplus-dev/fleet-seatrials#112; its docs/deploy-pipeline.md, The heads run) builds every "
@@ -228,6 +254,7 @@ report() {
     {date: $date, pipeline: $pipeline, fleet_commit: $fleet,
      line: ("seatrials heads \($date): \($counts.passed) passed, \($counts.failed) failed, \($counts.waiting) waiting"
        + (if $stage != "" then " (the suite did not run: \(if $stage == "build" then "build" else $stage end))" else "" end)
+       + heads_from
        + "; open failures: "
        + (if ($owners | length) == 0 then "none" else ($owners | map("\(.owner) (\(.failed | length))") | join(", ")) end)),
      counts: $counts,

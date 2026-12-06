@@ -17,10 +17,11 @@
 #             a lower tag, a tag after a main release, an older or diverged
 #             main release refused; a newer or the same one passes
 #   record    the set applied, as the deployed set
-#   heads     tacplus's main release and each service's, or none, for the
-#             heads run (#112); a record it cannot read or a malformed one
-#             fails; in the heads run plan, guard and record leave the
-#             deployed set alone
+#   heads     each component's head for the heads run (#112): its main
+#             release when its record is there and well formed, else its
+#             main head from its repository (image -); a component it can
+#             read neither way fails, named; in the heads run plan, guard
+#             and record leave the deployed set alone
 # Needs bash, git and yq.
 #
 #   ci/releases_test.sh
@@ -53,6 +54,12 @@ for r in kernel pigeon; do
   side[$r]=$(git -C "$g" rev-parse HEAD)
   git -C "$g" checkout -q main
 done
+
+# tacplus's repository, for the heads run's main head (TACPLUS_REPO): main at tc[2].
+declare -a tc
+git init -q -b main "$work/repos/tacplus.git"
+for n in 1 2; do git -C "$work/repos/tacplus.git" commit -q --allow-empty -m "tacplus $n"; tc[$n]=$(git -C "$work/repos/tacplus.git" rev-parse HEAD); done
+export TACPLUS_REPO=file://$work/repos/tacplus.git
 
 # The tree releases.sh runs in: a lock of the two services at their tags.
 tree=$work/tree
@@ -147,6 +154,7 @@ record() {
 }
 reset() { rm -rf "$STUB_RECORDS" "$STUB_STATE"/* "$STUB_LOG"; mkdir -p "$STUB_RECORDS"; }
 run() { (cd "$tree" && ci/releases.sh "$@" 2>&1); }
+run_out() { (cd "$tree" && ci/releases.sh "$@" 2>/dev/null); }
 tacplus_commit=$(printf 'a%.0s' {1..40})
 
 # set: fleet.lock's services, in order.
@@ -302,7 +310,7 @@ out=$(STUB_KUBE_FAILS=1 run guard); rc=$?
 check "guard: a deployed set it cannot read refuses" "$rc" 1
 lock "${c1[kernel]}" 0.1.0 "${c1[pigeon]}" 0.1.0
 
-# heads (#112): tacplus's main release and each service's, for the heads run; none deployed is read.
+# heads (#112): each component's main release, or its main head when it has no record it can take; none deployed is read.
 mkdir -p "$work/no-yq"
 printf '#!/usr/bin/env bash\necho "yq unavailable" >&2\nexit 127\n' > "$work/no-yq/yq"
 chmod +x "$work/no-yq/yq"
@@ -310,25 +318,41 @@ out=$(PATH="$work/no-yq:$PATH" "$tree/ci/releases.sh" heads 2>&1); rc=$?
 check "heads: failure to read the lock fails" "$rc" 1
 has "heads: failure to read the lock is explicit" "$out" "cannot read services from fleet.lock"
 reset; record tacplus "$tacplus_commit"; record kernel "${c3[kernel]}" "tacplus $tacplus_commit $(digest 3)"
-out=$(run heads); rc=$?
+out=$(run_out heads); rc=$?
 check "heads: passes" "$rc" 0
-check "heads: tacplus's main release, then each service's, or none" "$out" \
-  "$(printf 'tacplus %s\nkernel %s %s/kernel:main-%s@%s\npigeonhost - -' "$tacplus_commit" "${c3[kernel]}" "$RELEASE_REGISTRY" "${c3[kernel]:0:12}" "$(digest 7)")"
+check "heads: a record wins; a service with none is at its main head, image -" "$out" \
+  "$(printf 'tacplus %s\nkernel %s %s/kernel:main-%s@%s\npigeonhost %s -' "$tacplus_commit" "${c3[kernel]}" "$RELEASE_REGISTRY" "${c3[kernel]:0:12}" "$(digest 7)" "${c3[pigeon]}")"
+has "heads: says a head is main's, not a record's" "$(run heads)" "pigeonhost: no main release (release-pigeon/main/record): its main head"
 if grep -q "^kubectl" "$STUB_LOG"; then fail "heads: reads the cluster"; else ok "heads: reads nothing of the cluster"; fi
 deployed_main kernel "${c3[kernel]}"; record kernel "${c1[kernel]}"
-out=$(run heads); rc=$?
+out=$(run_out heads); rc=$?
 check "heads: a release behind the deployed one is still the head (nothing is deployed by it)" "$rc:$(sed -n 2p <<<"$out" | cut -d' ' -f2)" "0:${c1[kernel]}"
 reset; record kernel "${c3[kernel]}"
+out=$(run_out heads); rc=$?
+check "heads: no tacplus main release: tacplus's main head, read from its repository" "$rc:$(sed -n 1p <<<"$out")" "0:tacplus ${tc[2]} -"
+reset
+out=$(run_out heads); rc=$?
+check "heads: no record at all: every head is main's" "$rc:$out" \
+  "$(printf '0:tacplus %s -\nkernel %s -\npigeonhost %s -' "${tc[2]}" "${c3[kernel]}" "${c3[pigeon]}")"
+reset; record kernel "${c3[kernel]}"
+out=$(TACPLUS_REPO=file://$work/repos/gone.git run heads); rc=$?
+check "heads: no tacplus record and its repository unreachable fails" "$rc" 1
+has "heads: names tacplus and where it looked" "$out" "tacplus: cannot read its main head from file://$work/repos/gone.git"
+reset; record tacplus "$tacplus_commit"
+sed -i "s|file://$work/repos/pigeon.git|file://$work/repos/gone.git|" "$tree/fleet.lock"
 out=$(run heads); rc=$?
-check "heads: no tacplus main release fails" "$rc" 1
-has "heads: says tacplus has none" "$out" "release-tacplus/main/record: no main release of tacplus"
+check "heads: a service with no record and its repository unreachable fails" "$rc" 1
+has "heads: names the service" "$out" "pigeonhost: cannot read its main head from file://$work/repos/gone.git"
+has "heads: says the heads cannot be read" "$out" "the heads cannot be read"
+lock "${c1[kernel]}" 0.1.0 "${c1[pigeon]}" 0.1.0
 reset; record tacplus "$tacplus_commit"; record kernel "${c3[kernel]}"; sed -i 's/^image .*/image elsewhere.example\/kernel:latest/' "$STUB_RECORDS/release-kernel/main/record"
 out=$(run heads); rc=$?
-check "heads: a malformed record fails" "$rc" 1
-has "heads: names the record and why" "$out" "kernel: release-kernel/main/record: image elsewhere.example/kernel:latest is not"
+check "heads: a malformed record is not taken: main's head is" "$rc:$(grep '^kernel ' <<<"$out")" "0:kernel ${c3[kernel]} -"
+has "heads: says why the record was not taken" "$out" "kernel: release-kernel/main/record is malformed (image elsewhere.example/kernel:latest is not"
 reset; record tacplus "$tacplus_commit"; mkdir -p "$STUB_RECORDS/release-pigeon/main"; echo 500 > "$STUB_RECORDS/release-pigeon/main/record.code"
 out=$(run heads); rc=$?
-check "heads: a record it cannot read fails" "$rc" 1
+check "heads: a record it cannot read is not taken: main's head is" "$rc:$(grep '^pigeonhost ' <<<"$out")" "0:pigeonhost ${c3[pigeon]} -"
+has "heads: says the record cannot be read" "$out" "pigeonhost: release-pigeon/main/record: HTTP 500"
 
 # The heads run (FLEET_HEADS=1) deploys the heads, not a set of the lock: plan, guard and record leave the
 # deployed set alone, so the next deploy of the lock puts dev back without being refused.

@@ -44,6 +44,16 @@ the looper then marks it `promoted` or `declined` here with the date.
   record has a commit and no image (tacplus-dev/looper#302), so the heads run builds tacplus and its build image
   from that commit and records the build image's digest. When tacplus-dev/tacplus#1154 publishes main builds by
   digest, take tacplus's own build from it, as `build.lock` will.
+- **The heads run's records as a stronger signal, when they exist** (2026-12-06, #112): the heads run now takes a
+  component's main head from GitHub (`git ls-remote`) when it has no release record, because tacplus-dev/build's
+  branch releases are red and have never recorded tacplus's main (tacplus-dev/looper#389). A main head is main as it
+  is, not a main proven green; the project looper judges that now. What is left: (1) once the records are written
+  again, a record still wins, so watch the day's `heads:` clause move from main heads to main releases. If a record
+  then lags main by days, decide whether a record older than some age should give way to main's head. (2) The
+  looper could pass the commit it judged green per component, for example as a pipeline variable or a file in
+  tacplus-dev/build, and the heads run would take it ahead of both: the parent's verdict in place of the release
+  build's. (3) A malformed or unreadable record now falls back to main's head and only says so in the log. If
+  records come back, a malformed one could be filed on tacplus-dev/build as a case of the report.
 - **The heads run's operator is main's head, not a green release** (2026-12-01, #112): the operator publishes no
   release (tacplus-dev/operator#6), so the heads run takes `main` as it is. Once it publishes a main release
   record, read it with the others (`ci/releases.sh heads`).

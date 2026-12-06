@@ -26,15 +26,24 @@
 #   ci/releases.sh plan       # every service's main release record read and checked (the releases job)
 #   ci/releases.sh guard      # refuses unless `set` is no older than `deployed`, every service (apply)
 #   ci/releases.sh record     # `set` as the deployed set (apply, once applied)
-#   ci/releases.sh heads      # the heads run's (#112, ci/heads.sh): `tacplus <commit>`, tacplus's main
-#                             # release, then `<service> <commit> <image>` a line, its main release, or
-#                             # `<service> - -` when it has none; fails on a record it cannot read or that
-#                             # is malformed, and when tacplus has none. Nothing deployed is read.
+#   ci/releases.sh heads      # the heads run's (#112, ci/heads.sh): `tacplus <commit>`, then
+#                             # `<service> <commit> <image>` a line: each component's main release when its
+#                             # record is there and well formed, else its main head read from GitHub
+#                             # (`git ls-remote <repo> refs/heads/main`), image `-` (tacplus: `tacplus
+#                             # <commit> -`); fails, naming it, on a component it can read neither way.
+#                             # Nothing deployed is read.
 #
-# The heads run (FLEET_HEADS=1, #112) deploys every service's main release
-# together, as a trial, not a set the lock rolls to: plan, guard and record
-# leave the deployed set alone, saying so, so the next deploy of the lock
-# puts dev back where its set says, unrefused.
+# The heads run (FLEET_HEADS=1, #112) deploys every component's head together,
+# as a trial, not a set the lock rolls to: plan, guard and record leave the
+# deployed set alone, saying so, so the next deploy of the lock puts dev back
+# where its set says, unrefused. Its heads need no record: the fleet builds
+# tacplus, every image and the operator itself from their commits (images:
+# source), so a record adds only "main was green there", which the project
+# looper now judges. The branch release builds have not yet recorded
+# tacplus's main (tacplus-dev/looper#389), so without the fallback the run
+# could not start. A head read from GitHub is main's head, not a green main.
+# The repository is the lock's `repo` (https://github.com/tacplus-dev/<repo>.git);
+# tacplus's is TACPLUS_REPO (default GitHub's).
 #
 # Forward only, by ancestry, never by time: a main release rolls when the
 # deployed one is it or its ancestor, never when it is behind or diverged; a
@@ -239,29 +248,46 @@ guard() {
   echo "the set is no older than the one deployed"
 }
 
-heads() {
-  local s repo commit version r rc failed=0
-  lock_services > "$tmp/services" || { echo "cannot read services from fleet.lock" >&2; return 1; }
-  rc=0; fetch tacplus "$tmp/record-tacplus" || rc=$?
+# main_head NAME REPO: REPO's main head, read from the repository itself; fails, saying which.
+main_head() {
+  local c
+  c=$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= ls-remote "$2" refs/heads/main 2>"$tmp/ls-err" | awk '{ print $1 }') || true
+  [[ "$c" =~ ^[0-9a-f]{40}$ ]] ||
+    { echo "$1: cannot read its main head from $2: $(head -c 300 "$tmp/ls-err" | tr '\n' ' ')" >&2; return 1; }
+  echo "$c"
+}
+
+# head_of NAME REPO RECORD-REPO CHECK: NAME's head, `<commit> <image>` (tacplus: `<commit>`) from its record
+# when it has one, well formed (CHECK, check_commit or check_record); else `<commit> -`, main's head
+# from REPO, saying on stderr why the record was not taken. Fails, saying which, when neither is read.
+head_of() {
+  local n=$1 repo=$2 r=$3 chk=$4 rc c
+  rc=0; fetch "$r" "$tmp/record-$n" 2>"$tmp/why" || rc=$?
   case $rc in
-    0) commit=$(check_commit tacplus "$tmp/record-tacplus" 2>"$tmp/why") ||
-         { echo "release-tacplus/main/record: $(cat "$tmp/why")" >&2; failed=1; } ;;
-    1) echo "release-tacplus/main/record: no main release of tacplus to build the heads against" >&2; failed=1 ;;
-    *) failed=1 ;;
+    0) if c=$($chk "$r" "$tmp/record-$n" 2>"$tmp/why"); then
+         if [ "$chk" = check_record ]; then echo "$c $(field "$tmp/record-$n" image)"; else echo "$c"; fi
+         return 0
+       fi
+       echo "$n: release-$r/main/record is malformed ($(cat "$tmp/why")): its main head instead" >&2 ;;
+    1) echo "$n: no main release (release-$r/main/record): its main head" >&2 ;;
+    *) echo "$n: $(cat "$tmp/why"): its main head instead" >&2 ;;
   esac
-  [ "$failed" = 1 ] || echo "tacplus $commit"
+  c=$(main_head "$n" "$repo") || return 1
+  echo "$c -"
+}
+
+heads() {
+  local s repo commit version line failed=0
+  lock_services > "$tmp/services" || { echo "cannot read services from fleet.lock" >&2; return 1; }
+  if line=$(head_of tacplus "${TACPLUS_REPO:-https://github.com/tacplus-dev/tacplus.git}" tacplus check_commit); then
+    echo "tacplus $line"
+  else failed=1; fi
   while read -r s repo commit version; do
-    r=$(repo_name "$repo")
-    rc=0; fetch "$r" "$tmp/record-$s" || rc=$?
-    case $rc in
-      0) commit=$(check_record "$r" "$tmp/record-$s" 2>"$tmp/why") ||
-           { echo "$s: release-$r/main/record: $(cat "$tmp/why")" >&2; failed=1; continue; }
-         echo "$s $commit $(field "$tmp/record-$s" image)" ;;
-      1) echo "$s - -" ;;
-      *) echo "$s: release-$r/main/record cannot be read" >&2; failed=1 ;;
-    esac
+    if line=$(head_of "$s" "$repo" "$(repo_name "$repo")" check_record); then
+      echo "$s $line"
+    else failed=1; fi
   done < "$tmp/services"
-  [ "$failed" = 0 ] || { echo "the heads cannot be read: every record above must be read and well formed" >&2; return 1; }
+  [ "$failed" = 0 ] || { echo "the heads cannot be read: each component above has neither a well-formed record nor a main head it can read" >&2; return 1; }
 }
 
 # heads_run COMMAND: 0, saying so, when this is the heads run, which leaves the deployed set alone.
