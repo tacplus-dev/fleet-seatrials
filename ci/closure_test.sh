@@ -33,6 +33,8 @@ export PATH=$goroot/bin:$PATH GOTOOLCHAIN=local GOCACHE=$tmp/go-build GOMODCACHE
 services=$(yq '.services[] | .name + " " + .version + " " + .repo + " " + .commit' "$lock") && [ -n "$services" ] \
   || { fail "fleet.lock lists its services (yq reads them)"; echo "closure: failed"; exit 1; }
 while read -r name version repo commit; do
+  # A release is v<version>; a main release (pinned, releases.yaml) is main-<12 hex> as it stands.
+  [[ "$version" == main-* ]] || version=v$version
   dir=$tmp/$name
   if ! { git init -q "$dir" && git -C "$dir" fetch -q --depth 1 "$repo" "$commit" 2>/dev/null \
          && git -C "$dir" checkout -q FETCH_HEAD; }; then
@@ -42,16 +44,16 @@ while read -r name version repo commit; do
   lang=$(sed -n 's/^language: *//p' "$dir/tacplus.yaml") main=.
   [ -d "$dir/cmd/$name" ] && main=./cmd/$name
   if [ "$lang" != go ]; then
-    ok "$name v$version: $lang, built by the images job only"; continue
+    ok "$name $version: $lang, built by the images job only"; continue
   fi
   mkdir -p "$dir/.fleet" && cp -R "$here/build/proto" "$dir/.fleet/proto"
   # No CI job token: tacplus would send it to github.com as a GitLab credential, and the registry clone fails.
   if ! (cd "$dir" && env -u CI_JOB_TOKEN "$TACPLUS" build --src .fleet/proto > "$tmp/$name-generate.log" 2>&1); then
-    fail "$name v$version (${commit:0:12}) generates against build/proto:"; sed 's/^/  /' "$tmp/$name-generate.log" | tail -40
+    fail "$name $version (${commit:0:12}) generates against build/proto:"; sed 's/^/  /' "$tmp/$name-generate.log" | tail -40
   elif ! (cd "$dir" && CGO_ENABLED=0 go build -o /dev/null "$main" > "$tmp/$name-build.log" 2>&1); then
-    fail "$name v$version (${commit:0:12}) builds against build/proto, with $go_toolchain:"; sed 's/^/  /' "$tmp/$name-build.log" | tail -40
+    fail "$name $version (${commit:0:12}) builds against build/proto, with $go_toolchain:"; sed 's/^/  /' "$tmp/$name-build.log" | tail -40
   else
-    ok "$name v$version generates against build/proto and builds"
+    ok "$name $version generates against build/proto and builds"
   fi
   chmod -R u+w "$dir" 2>/dev/null; rm -rf "$dir"
 done <<<"$services"
