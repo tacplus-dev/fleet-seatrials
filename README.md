@@ -168,3 +168,9 @@ surface (tacplus-dev/tenantecho#19), the record plane (Get, InsertIfAbsent, Repl
 maps, a resumed Watch), two tenants' stores, a stream ended at its token's expiry, a tenant service refused by
 another tenant's, and each redo durability level over a Stratum restart (waiting until the deploy account may
 delete a tenant's pods). Those need the fleet on tenantecho main and a compiler that takes it (tacplus 2.8).
+The event trace (tacplus-dev/tacplus#265, #132) is proved the same way: `seatrials trace start` gets a trace
+token from kernel (printed on stdout only, or written to a 0600 `--token-file`), `seatrials trace watch
+--token-file F` prints the trace's events as JSON lines, and `seatrials --trace-token-file F COMMAND` (or
+`TACPLUS_TRACE_TOKEN_FILE`) puts the trace's id into field 200 of each call COMMAND makes. The suite's two trace
+items watch two tenants' traces at once and check what each sees; they wait until the halves are in the fleet
+and the watching pair holds a trace role.

@@ -300,5 +300,42 @@ class Strings(unittest.TestCase):
         self.assertEqual(found, {"a.b[0]": "x", "a.b[1].c": "y"})
 
 
+class TraceQuery(unittest.TestCase):
+    """TACPLUS_TRACE_TOKEN_FILE's token as ?trace_id= on the gateway's calls (#132); no error repeats it."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.saved = os.environ.pop("TACPLUS_TRACE_TOKEN_FILE", None)
+
+    def tearDown(self):
+        os.environ.pop("TACPLUS_TRACE_TOKEN_FILE", None)
+        if self.saved is not None:
+            os.environ["TACPLUS_TRACE_TOKEN_FILE"] = self.saved
+
+    def write(self, name, text):
+        path = os.path.join(self.dir, name)
+        with open(path, "w") as f:
+            f.write(text)
+        return path
+
+    def test_unset_is_no_query(self):
+        self.assertEqual(t.trace_query(), "")
+
+    def test_the_token_is_the_parameter(self):
+        os.environ["TACPLUS_TRACE_TOKEN_FILE"] = self.write("token", "head.pay-load_x.sig\n")
+        self.assertEqual(t.trace_query(), "?trace_id=head.pay-load_x.sig")
+
+    def test_empty_or_missing_file_names_the_file_only(self):
+        for path in (self.write("empty", "\n"), os.path.join(self.dir, "none")):
+            os.environ["TACPLUS_TRACE_TOKEN_FILE"] = path
+            with self.assertRaises(t.Failure) as caught:
+                t.trace_query()
+            self.assertIn(path, str(caught.exception))
+
+    def test_failures_leave_the_query_out(self):
+        self.assertEqual(t.strip_query("https://h/oauth/Auth/Authorize?trace_id=head.payload.sig"),
+                         "https://h/oauth/Auth/Authorize")
+
+
 if __name__ == "__main__":
     unittest.main()

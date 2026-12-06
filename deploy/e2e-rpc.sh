@@ -36,6 +36,15 @@
 #   deploy/e2e-rpc.sh redo                          a write at each level, the tenant's Stratum restarted (PodFault Kill), each read back
 #   deploy/e2e-rpc.sh cross-tenant-service          each tenant's tenantecho calling another's over S2S is refused, its own answers
 #
+# The event trace (tacplus-dev/tacplus#265, #132), through the client's trace
+# commands (trace start, trace watch, --trace-token-file):
+#
+#   deploy/e2e-rpc.sh trace-ready          the pairs; the first tenant's pair gets a trace token and may watch it
+#   deploy/e2e-rpc.sh trace-two-terminal   two tenants' watches: a traced ping's hops in order, another tenant's
+#                                          trace as markers only, ?trace_id= refused when malformed or mismatched
+#   deploy/e2e-rpc.sh trace-expiry-ready   trace-ready, and a token that expires within E2E_TRACE_EXPIRY_MAX (480s)
+#   deploy/e2e-rpc.sh trace-expiry         a watch ends at its token's exp, and one opened after it is refused
+#
 # The records keys are e2e-<E2E_ID>-<item>-..., new each run: tenantecho has no
 # delete, so they stay in the tenant's store.
 #
@@ -45,13 +54,15 @@
 # (CI_PIPELINE_ID, else the time), E2E_RESTART_WAIT bounds kernel's and a Stratum's way back (300s),
 # E2E_FAULT_WAIT how long deploymentproxy may take to apply a PodFault (60s),
 # E2E_STREAM_TTL is the stream's token's lifetime (60s) and E2E_STREAM_GRACE how long past it the
-# stream may stay open before it counts as not ended (30s).
+# stream may stay open before it counts as not ended (30s); E2E_TRACE_WAIT how long a trace's event may take
+# to reach its watch (30s), and E2E_TRACE_LOGIN the test IdP's realm and user whose sign-in is traced
+# ("google ada@alpha.test", the first tenant's), when the job has the test IdP's seeds.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 op=$here/deploy/bootstrap/operator.yaml
 die() { echo "e2e-rpc: $*" >&2; exit 1; }
 say() { echo "e2e-rpc: $*"; }
-items="pairs|tenants-create|routing|cross-tenant|through-gateway|s2s|kernel-restart|records-get|records-insert-if-absent|records-replace-if-unchanged|records-apply|records-watch-resume|members-two-tenants|stream-token-expiry|redo-ready|redo|cross-tenant-service"
+items="pairs|tenants-create|routing|cross-tenant|through-gateway|s2s|kernel-restart|records-get|records-insert-if-absent|records-replace-if-unchanged|records-apply|records-watch-resume|members-two-tenants|stream-token-expiry|redo-ready|redo|cross-tenant-service|trace-ready|trace-two-terminal|trace-expiry-ready|trace-expiry"
 [[ "${1:-}" =~ ^($items)$ ]] || { echo "usage: $0 $items" >&2; exit 2; }
 
 home=${SEATRIALS_HOME:-}
@@ -666,6 +677,273 @@ cross_tenant_service() {
       die "pingpeer as e2e-$t: $t's tenantecho calling its own tenant's got $(jq -r '.code_name // "?"' <<<"$out") ($(jq -r '.message // ""' <<<"$out")), served by $(jq -r '.served_by | if . == "" then "nobody" else . end' <<<"$out"): the S2S wiring, not the boundary"
     say "pingpeer as e2e-$t: its own tenant's tenantecho answered, served by $(jq -r .served_by <<<"$out")"
   done
+}
+
+# ---------------------------------------------------------------- the event trace (tacplus-dev/tacplus#265, #132)
+
+# A trace token (kernel#113) is a capability: it and its trace id stay in files
+# of the job's SEATRIALS_HOME (0600, in a 0700 directory, removed at the end),
+# never in an argument, the output or an error. The output names a trace by
+# kernel's audit fingerprint of its id (the first 16 hex characters of its
+# SHA-256), so a run can be matched with kernel's audit lines and nothing more.
+fp() { printf %s "$1" | sha256sum | cut -c1-16; }
+# complete FILE: a watch's lines written so far, the last one only once it is whole.
+complete() { head -n "$(wc -l < "$1")" "$1"; }
+# events FILE: how many events a watch has printed (its last line, how it ended, is none).
+events() { complete "$1" | jq -s '[.[] | select(has("ended") | not)] | length' 2>/dev/null || echo 0; }
+# hops: the events on stdin, one line each, numbered, without the trace id.
+hops() {
+  jq -r 'select(has("ended") | not) | if (keys == ["trace_id"]) then "(the trace id alone)" else
+    [(.kind // "TRACE_EVENT_KIND_UNSPECIFIED" | sub("^TRACE_EVENT_KIND_"; "")), "service=\(.round.service // "")",
+     "rpc=\((.rpc // {}) | [.[] | tostring] | join(","))", "tid=\(.tid // "")", "peer=\(.peer // "")",
+     "status=\(.status // 0)"] | join(" ") end' 2>/dev/null | nl -w1 -s' ' | sed 's/^/  #/'
+}
+# ended FILE: how a watch ended (its last line), else nothing.
+ended() { complete "$1" | jq -c 'select(has("ended"))' 2>/dev/null | tail -n1; }
+# until_seen FILE JQ: waits (E2E_TRACE_WAIT, 30s) for an event the filter JQ selects; fails if the watch ends first.
+until_seen() {
+  local waited=0
+  until complete "$1" | jq -e "select(has(\"ended\") | not) | $2" >/dev/null 2>&1; do
+    [ -z "$(ended "$1")" ] && [ "$waited" -lt "${E2E_TRACE_WAIT:-30}" ] || return 1
+    sleep 1; waited=$((waited + 1))
+  done
+}
+# until_more FILE N: waits (E2E_TRACE_WAIT) for a watch's events to pass N; fails if the watch ends first.
+until_more() {
+  local waited=0
+  until [ "$(events "$1")" -gt "$2" ]; do
+    [ -z "$(ended "$1")" ] && [ "$waited" -lt "${E2E_TRACE_WAIT:-30}" ] || return 1
+    sleep 1; waited=$((waited + 1))
+  done
+}
+# settle FILE: waits until a watch has printed nothing new for three polls a second apart (E2E_TRACE_WAIT bounds it):
+# a call's events reach the watch one by one.
+settle() {
+  local last=-1 now quiet=0 waited=0
+  while [ "$quiet" -lt 3 ] && [ "$waited" -lt "${E2E_TRACE_WAIT:-30}" ]; do
+    now=$(events "$1")
+    if [ "$now" = "$last" ]; then quiet=$((quiet + 1)); else quiet=0 last=$now; fi
+    sleep 1; waited=$((waited + 1))
+  done
+}
+# marker: the filter of a crossed-context marker: the trace id, the kind and the time, nothing else.
+marker='(.kind == "TRACE_EVENT_KIND_CROSSED_CONTEXT") and ((keys - ["trace_id", "kind", "round"]) == [])
+  and (((.round // {}) | keys) - ["timestamp_ms"] == [])'
+
+# trace_ready: the pairs; kernel mints the first tenant's pair a trace token
+# (kernel.UserMint/MintTraceToken, kernel#113); and eventbus lets that pair
+# watch it (TraceSession/SubscribeTrace on a trace token, eventbus#63, which asks
+# kernel's Mint/AuthorizeTraceWatch whether the watcher holds a trace role).
+trace_ready() {
+  pairs >/dev/null
+  local t=${tenants[0]} f=$home/e2e-trace-ready.token code
+  call trace start --as "e2e-$t" --token-file "$f" ||
+    { rm -f "$f"; die "kernel mints e2e-$t no trace token (kernel.UserMint/MintTraceToken, kernel#113): $(why)"; }
+  call trace watch --as "e2e-$t" --token-file "$f" --until 1 --timeout "${E2E_TRACE_WAIT:-30}s" && { rm -f "$f"; return 0; }
+  rm -f "$f"
+  code=$(jq -r 'select(has("ended")) | .code // empty' <<<"$out" 2>/dev/null | tail -n1)
+  case $code in
+    PermissionDenied) die "e2e-$t may not watch its own trace: kernel grants it no trace role (kernel#113's trace_roles: a requester watches its own trace only with requester_may_watch, off by default, and seatrials runs no Skipper): $(why)" ;;
+    Unavailable) die "eventbus refuses the watch, Unavailable: it asks kernel's Mint/AuthorizeTraceWatch, which its kernel client does not have yet (eventbus#63): $(why)" ;;
+    *) die "trace watch as e2e-$t of its own trace: $(why)" ;;
+  esac
+}
+
+# rest PATH QUERYFILE BODY: an HTTP POST of BODY to the gateway's REST route
+# PATH, ?trace_id= the content of QUERYFILE (curl reads the URL from its
+# config on stdin and the body from a file: neither is in an argument), its
+# status in $code and its answer in $dir/rest.body.
+rest() {
+  local host=${SEATRIALS_HOST:-seatrials.tacplus.dev}
+  printf '%s' "$3" > "$dir/rest.req"
+  code=$(printf 'url = "https://%s%s?trace_id=%s"\n' "$host" "$1" "$(cat "$2")" |
+    curl -sS -K - -o "$dir/rest.body" -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data "@$dir/rest.req" 2>&1) ||
+    die "POST $1?trace_id=...: $code"
+}
+# refused400 WHAT FILE...: the REST answer is 400 naming trace_id, and repeats nothing any FILE holds.
+refused400() {
+  local what=$1 f; shift
+  [ "$code" = 400 ] || die "$what: HTTP $code, not 400: $(cut -c1-300 "$dir/rest.body")"
+  grep -q trace_id "$dir/rest.body" || die "$what: refused 400, but the refusal does not name trace_id: $(cut -c1-300 "$dir/rest.body")"
+  for f; do
+    ! grep -qF -f "$f" "$dir/rest.body" || die "$what: the refusal repeats the value it was given"
+  done
+}
+
+# trace_two_terminal: two terminals, as the first tenant's and the second's
+# pairs. Each starts its own trace and watches it (its first event names the
+# trace, alone). The first tenant's ping to its tenantecho, its trace attached
+# (field 200, --trace-token-file), shows on its watch as the gateway's, kernel's
+# and then tenantecho's events in that order, each of its tenant whole, or
+# a crossed-context marker; with the test IdP's seeds in the job, a sign-in
+# through oauth with ?trace_id= (testidp.py) shows on it too. The same ping on
+# the second tenant's trace shows on the second's watch as crossed-context
+# markers only, and the second's pair may not watch the first's trace. At the
+# gateway's REST leg, a ?trace_id= that is no trace token, and one naming another
+# trace than the body's field 200, are refused 400, repeating neither value; a
+# valid one is taken; and the gateway's log holds neither a token nor its id.
+trace_two_terminal() {
+  trace_ready
+  [ "${#tenants[@]}" -ge 2 ] || die "operator.yaml names one tenant: no second terminal"
+  local a=${tenants[0]} b=${tenants[1]} t tr n f platform log i realm login order g k q r
+  dir=$home/e2e-trace
+  rm -rf "$dir"; mkdir -m 700 "$dir"
+  trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$dir"' EXIT
+  for t in "$a" "$b"; do
+    step trace start --as "e2e-$t" --token-file "$dir/$t.token"
+    [ "$(jq -r .scope <<<"$out")" = "$(tid "$t")" ] || die "trace start as e2e-$t: a token of scope $(jq -r .scope <<<"$out"), not $t's tid $(tid "$t")"
+    jq -j .trace_id <<<"$out" > "$dir/$t.id"
+    say "trace start as e2e-$t: trace $(fp "$(cat "$dir/$t.id")"), scope $(tid "$t"), its token expiring in $(($(jq -r .exp <<<"$out") - $(date +%s)))s"
+  done
+  ! cmp -s "$dir/$a.id" "$dir/$b.id" || die "trace start gave e2e-$a and e2e-$b the same trace"
+  for t in "$a" "$b"; do
+    seatrials trace watch --as "e2e-$t" --token-file "$dir/$t.token" --timeout 600s > "$dir/$t.watch" 2>&1 &
+  done
+  for t in "$a" "$b"; do
+    tr=$(cat "$dir/$t.id")
+    until_more "$dir/$t.watch" 0 ||
+      die "trace watch as e2e-$t: no first event after ${E2E_TRACE_WAIT:-30}s: $(ended "$dir/$t.watch" | jq -r '.error // .ended')"
+    complete "$dir/$t.watch" | head -n1 | jq -e --rawfile id "$dir/$t.id" '. == {trace_id: $id}' >/dev/null ||
+      die "trace watch as e2e-$t: its first event is not its trace's id alone:"$'\n'"$(complete "$dir/$t.watch" | head -n1 | hops)"
+    say "trace watch as e2e-$t: its first event names trace $(fp "$tr"), alone"
+  done
+
+  # The traced ping: from the gateway, through kernel (the token exchange the client makes for it), to tenantecho.
+  n=$(events "$dir/$a.watch")
+  routed tenantecho "$a" --trace-token-file "$dir/$a.token" ping --as "e2e-$a" --tenant "$(tid "$a")" "e2e trace $id"
+  served "$a" || die "the traced ping as e2e-$a: served by $(jq -r '.served_by // "nobody"' <<<"$out"), not $a's instance"
+  until_seen "$dir/$a.watch" 'select(.round.service == "tenantecho" and .kind == "TRACE_EVENT_KIND_INTERNAL_RESPONSE")' ||
+    die "trace watch as e2e-$a: no tenantecho response ${E2E_TRACE_WAIT:-30}s after the traced ping; its events:"$'\n'"$(complete "$dir/$a.watch" | hops)"
+  settle "$dir/$a.watch"
+  complete "$dir/$a.watch" | jq -c 'select(has("ended") | not)' | tail -n +$((n + 1)) > "$dir/ping"
+  trace_hops "$dir/ping" "$a" "the traced ping"
+  # trace_hops checked each hop's tenant; the order of the services:
+  order=$(jq -rs --arg tid "$(tid "$a")" '
+    def at(f): (to_entries | map(select(.value | f)) | first | .key) // -1;
+    [at(.round.service == "gateway" and .tid == $tid), at(.round.service == "kernel" and .tid == $tid),
+     at(.round.service == "tenantecho" and .kind == "TRACE_EVENT_KIND_INTERNAL_REQUEST"),
+     at(.round.service == "tenantecho" and .kind == "TRACE_EVENT_KIND_INTERNAL_RESPONSE")] | map(. + 1) | join(" ")' "$dir/ping")
+  read -r g k q r <<<"$order"
+  [ "$g" -gt 0 ] || die "trace watch as e2e-$a: no event of the gateway's with $a's tid for the traced ping (the gateway publishes none yet, gateway PROPOSALS \"The gateway's own trace events go nowhere\"; or its hop carries no tenant, and a tenant's watch sees it as a marker); the ping's events:"$'\n'"$(hops < "$dir/ping")"
+  [ "$k" -gt 0 ] || die "trace watch as e2e-$a: no event of kernel's with $a's tid for the traced ping (the token exchange it makes); the ping's events:"$'\n'"$(hops < "$dir/ping")"
+  [ "$g" -lt "$k" ] && [ "$k" -lt "$q" ] && [ "$q" -lt "$r" ] ||
+    die "trace watch as e2e-$a: the traced ping's events are not gateway, kernel, tenantecho's request, its response, in order (#$g, #$k, #$q, #$r):"$'\n'"$(hops < "$dir/ping")"
+  say "trace watch as e2e-$a: the traced ping's events in order, gateway (#$g), kernel (#$k), tenantecho's request (#$q) and response (#$r), each with $a's tid ($(tid "$a")), $(jq -s "map(select($marker)) | length" "$dir/ping") crossed-context markers"
+
+  # A sign-in through oauth with ?trace_id= (the test IdP's user of the first tenant's realm), when the job has its seeds.
+  read -r realm login <<<"${E2E_TRACE_LOGIN:-google ada@alpha.test}"
+  if [ -n "${TEST_IDP_SEED:-}" ] && [ -n "${TEST_IDP_CLIENT_SEED:-}" ]; then
+    n=$(events "$dir/$a.watch")
+    TACPLUS_TRACE_TOKEN_FILE=$dir/$a.token python3 "$here/test-idp/testidp.py" tacplus "${SEATRIALS_HOST:-seatrials.tacplus.dev}" \
+      "https://idp.test.tacplus.dev:8443/realms/$realm" <(yq -o=json . "$here/test-idp/realms/$realm.yaml") "$login" > "$dir/login.out" 2>&1 ||
+      die "the sign-in of $login with ?trace_id= failed: $(tail -n3 "$dir/login.out")"
+    until_more "$dir/$a.watch" "$n" ||
+      die "trace watch as e2e-$a: no event ${E2E_TRACE_WAIT:-30}s after $login signed in with ?trace_id="
+    settle "$dir/$a.watch"
+    complete "$dir/$a.watch" | jq -c 'select(has("ended") | not)' | tail -n +$((n + 1)) > "$dir/login"
+    trace_hops "$dir/login" "$a" "the sign-in with ?trace_id="
+    say "trace watch as e2e-$a: $login's sign-in with ?trace_id= gave $(jq -s length "$dir/login") events ($(jq -rs 'map(.round.service // empty) | unique | join(", ") | if . == "" then "no service named" else . end' "$dir/login"); $(jq -s "map(select($marker)) | length" "$dir/login") crossed-context markers, hops in no tenant)"
+  else
+    say "the sign-in with ?trace_id=: not run, the test IdP's seeds are not in this job (TEST_IDP_SEED, TEST_IDP_CLIENT_SEED)"
+  fi
+
+  # Another tenant's trace: the first tenant's ping attached to the second's shows there only as markers.
+  n=$(events "$dir/$b.watch")
+  routed tenantecho "$a" --trace-token-file "$dir/$b.token" ping --as "e2e-$a" --tenant "$(tid "$a")" "e2e trace on $b's trace $id"
+  until_more "$dir/$b.watch" "$n" || true
+  settle "$dir/$b.watch"
+  complete "$dir/$b.watch" | jq -c 'select(has("ended") | not)' | tail -n +2 > "$dir/foreign"
+  jq -se --rawfile id "$dir/$b.id" "all(.trace_id == \$id and $marker)" "$dir/foreign" >/dev/null ||
+    die "trace watch as e2e-$b: e2e-$a's ping on $b's trace shows there as more than crossed-context markers:"$'\n'"$(hops < "$dir/foreign")"
+  say "trace watch as e2e-$b: e2e-$a's ping on $b's trace shows only as $(jq -s length "$dir/foreign") crossed-context markers (the trace id, the kind, the time), nothing of $a's whole"
+  if call trace watch --as "e2e-$b" --token-file "$dir/$a.token" --until 1 --timeout "${E2E_TRACE_WAIT:-30}s"; then
+    die "trace watch as e2e-$b of $a's trace: allowed (its events: $(hops <<<"$out" | wc -l)), not refused"
+  fi
+  [ "$(jq -r 'select(has("ended")) | .code' <<<"$out" 2>/dev/null)" = PermissionDenied ] ||
+    die "trace watch as e2e-$b of $a's trace: failed, but not refused PermissionDenied: $(why)"
+  say "trace watch as e2e-$b of $a's trace: refused (PermissionDenied)"
+
+  # The gateway's REST leg: ?trace_id= refused when it is no token, or names another trace than the body.
+  printf 'not-a-trace-token' > "$dir/malformed"
+  rest /oauth/Auth/ListProviders "$dir/malformed" '{}'
+  refused400 "POST /oauth/Auth/ListProviders?trace_id=not-a-trace-token" "$dir/malformed"
+  say "POST /oauth/Auth/ListProviders?trace_id=not-a-trace-token: refused 400, naming trace_id, the value not repeated"
+  rest /oauth/Auth/Authorize "$dir/$a.token" "{\"provider_index\":0,\"callback_url\":\"https://${SEATRIALS_HOST:-seatrials.tacplus.dev}/\",\"traceId\":\"$(cat "$dir/$b.id")\"}"
+  refused400 "POST /oauth/Auth/Authorize?trace_id=<$a's token> with $b's trace id in the body" "$dir/$a.token" "$dir/$a.id" "$dir/$b.id"
+  say "POST /oauth/Auth/Authorize?trace_id=<$a's token>, the body naming $b's trace: refused 400, naming trace_id, neither value repeated"
+  rest /oauth/Auth/ListProviders "$dir/$a.token" '{}'
+  [ "$code" = 200 ] || die "POST /oauth/Auth/ListProviders?trace_id=<$a's token>: HTTP $code, not 200: $(cut -c1-300 "$dir/rest.body")"
+  say "POST /oauth/Auth/ListProviders?trace_id=<$a's token>: answered 200"
+
+  # Neither a token nor a trace id in the gateway's log.
+  for f in "$dir/$a.token" "$dir/$b.token" "$dir/$a.id" "$dir/$b.id"; do printf '%s\n' "$(cat "$f")"; done > "$dir/needles"
+  if platform=$("$here/deploy/namespaces.sh" platform); then
+    for ((i = 0; i < $(yq '.topology.gateway_nodes // 1' "$op"); i++)); do
+      if log=$(kubectl logs -n "$platform" "deployment/gateway$i" --since=15m 2>&1); then
+        ! grep -qF -f "$dir/needles" <<<"$log" || die "gateway$i's log holds a trace token or a trace id of this run"
+        say "gateway$i's log (15 minutes): no trace token and no trace id of this run in it"
+      else
+        say "gateway$i's log: not read ($(head -n1 <<<"$log" | cut -c1-200)), so not checked"
+      fi
+    done
+  fi
+
+  # Each watch kept to its own trace, then both are stopped.
+  kill -TERM $(jobs -p) 2>/dev/null; wait
+  for t in "$a" "$b"; do
+    complete "$dir/$t.watch" | jq -se --rawfile id "$dir/$t.id" 'map(select(has("ended") | not)) | all(.trace_id == $id)' >/dev/null ||
+      die "trace watch as e2e-$t: an event of another trace than its own"
+  done
+  say "each watch saw its own trace only"
+}
+
+# trace_hops FILE T WHAT: each event of FILE names the trace of tenant T's
+# watch and is T's whole (its tid) or a crossed-context marker; one of another
+# tenant's ends the item, naming it.
+trace_hops() {
+  local bad
+  bad=$(jq -c --arg tid "$(tid "$2")" --rawfile id "$dir/$2.id" "select((.trace_id != \$id) or ((.tid // \"\") != \$tid and ($marker | not)))" "$1")
+  [ -z "$bad" ] || die "trace watch as e2e-$2: $3 shows an event of another trace, or another tenant's whole:"$'\n'"$(hops <<<"$bad")"
+}
+
+# trace_expiry_ready: trace_ready, and a trace token that expires soon enough
+# for the item to wait for it (E2E_TRACE_EXPIRY_MAX, 480s, under E2E_TIMEOUT's 600s).
+trace_expiry_ready() {
+  trace_ready
+  local t=${tenants[0]} f=$home/e2e-trace-expiry.token in
+  step trace start --as "e2e-$t" --token-file "$f"; rm -f "$f"
+  in=$(($(jq -r .exp <<<"$out") - $(date +%s)))
+  [ "$in" -le "${E2E_TRACE_EXPIRY_MAX:-480}" ] ||
+    die "kernel's trace tokens expire ${in}s after they are minted (kernel#113: exp is iat + 3600, and no shorter lifetime can be asked for), longer than the item may wait (${E2E_TRACE_EXPIRY_MAX:-480}s): a watch at its token's exp, and one opened after it, cannot be waited for"
+}
+
+# trace_expiry: a watch of the first tenant's trace is ended by eventbus at its
+# token's exp, not before; a watch opened after it is refused Unauthenticated
+# (trace token: expired); so nothing of the trace is reachable after its exp.
+trace_expiry() {
+  trace_expiry_ready
+  local t=${tenants[0]} in end secs
+  dir=$home/e2e-trace
+  rm -rf "$dir"; mkdir -m 700 "$dir"
+  trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$dir"' EXIT
+  step trace start --as "e2e-$t" --token-file "$dir/$t.token"
+  in=$(($(jq -r .exp <<<"$out") - $(date +%s)))
+  seatrials trace watch --as "e2e-$t" --token-file "$dir/$t.token" --timeout "$((in + ${E2E_STREAM_GRACE:-30}))s" > "$dir/$t.watch" 2>&1
+  end=$(ended "$dir/$t.watch")
+  secs=$(jq -r '.seconds // 0 | floor' <<<"$end" 2>/dev/null)
+  case $(jq -r .ended <<<"$end" 2>/dev/null) in
+    server) ;;
+    timeout) die "trace watch as e2e-$t: still open ${E2E_STREAM_GRACE:-30}s past its token's exp (${in}s): eventbus did not end it" ;;
+    *) die "trace watch as e2e-$t: $(jq -r '.error // "no end"' <<<"$end" 2>/dev/null)" ;;
+  esac
+  [ "$secs" -ge "$((in - 5))" ] || die "trace watch as e2e-$t: ended after ${secs}s, before its token's exp (${in}s): $(jq -r '.code' <<<"$end")"
+  say "trace watch as e2e-$t: ended by eventbus after ${secs}s, at its token's exp (${in}s, $(jq -r .code <<<"$end"))"
+  if call trace watch --as "e2e-$t" --token-file "$dir/$t.token" --until 1 --timeout "${E2E_TRACE_WAIT:-30}s"; then
+    die "trace watch as e2e-$t after its token's exp: allowed, not refused"
+  fi
+  [ "$(jq -r 'select(has("ended")) | .code' <<<"$out" 2>/dev/null)" = Unauthenticated ] ||
+    die "trace watch as e2e-$t after its token's exp: failed, but not refused Unauthenticated: $(why)"
+  say "trace watch as e2e-$t after its token's exp: refused, Unauthenticated ($(jq -r 'select(has("ended")) | .message' <<<"$out"))"
 }
 
 "${1//-/_}"

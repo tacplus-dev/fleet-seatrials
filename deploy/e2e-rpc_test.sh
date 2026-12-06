@@ -18,7 +18,13 @@
 # watch repeating or missing a change, two tenants sharing a store, a stream
 # left open past its token or ended otherwise, a LOCAL write lost on a Stratum
 # restart, a PodFault deploymentproxy refuses or never applies, a cross-tenant
-# S2S call answered). No private key or token reaches the output.
+# S2S call answered). The event trace (#132): a stub kernel's trace tokens and
+# a stub eventbus's watches, each trace's events a file the traced calls append
+# to; each trace check passes on a fleet that keeps a trace to its tenant and
+# fails, naming what came, on one that does not (a hop missing or out of order,
+# another tenant's watch seeing a hop whole or watching a trace not its own, a
+# malformed or mismatched ?trace_id= taken, a token in the gateway's log, a watch
+# not ended at its token's exp). No private key, token or trace id reaches the output.
 #
 #   deploy/e2e-rpc_test.sh    # needs bash, jq and yq
 set -uo pipefail
@@ -29,6 +35,7 @@ failed=0
 fail() { echo "FAIL $*"; failed=1; }
 ok() { echo "ok   $*"; }
 mkdir -p "$work/bin"
+real_sleep=$(command -v sleep)
 
 # The client, flags first as Go's flag package takes them. The kernel is
 # $STUB_KERNEL: a tenant is a directory (its tid in .tid), sub-tenants below
@@ -64,6 +71,86 @@ home=${SEATRIALS_HOME:?}
 tidof() { case $1 in alpha) echo 741kqltx ;; beta) echo ewqybj38 ;; esac; }
 nameof() { case $1 in 741kqltx) echo alpha ;; ewqybj38) echo beta ;; esac; }
 tenantof() { [ -f "$home/$1.token" ] || err "not logged in as $1"; jq -r .tenant "$home/$1.cred.json"; }
+# The event trace. A token is $STUB_KERNEL/trace/tokens/TOKEN: its trace id,
+# scope (a tid), requester (a credential) and exp; a trace's events are
+# $STUB_KERNEL/trace/ID.events. Trace ids are tacplus's vectors
+# (cross-test/fixtures/trace_id_vectors.json), drawn in turn. STUB_TRACE_NO_MINT=1:
+# kernel has no MintTraceToken; STUB_TRACE_TTL: a token's lifetime (3600);
+# STUB_TRACE_UNAVAILABLE=1: eventbus refuses every watch Unavailable;
+# STUB_TRACE_NO_ROLE=1: kernel grants no watch; STUB_TRACE_ANY_WATCHER=1: any
+# pair may watch any trace; STUB_TRACE_LEAK=1: a watch shows every hop whole;
+# STUB_TRACE_NO_END=1: a watch outlives its token. A traced ping's hops:
+# gateway, kernel (the token exchange), tenantecho, each with the caller's tid;
+# STUB_TRACE_GATEWAY=none publishes no gateway hop, =notenant one with no tid;
+# STUB_TRACE_ORDER=tenantecho-first puts tenantecho's before kernel's.
+traced=""
+if [ "${1:-}" = --trace-token-file ]; then
+  traced=$(cat "$2") && [ -f "$STUB_KERNEL/trace/tokens/$traced" ] || err "trace token file $2: not a trace token"; shift 2
+fi
+hop() { # hop TRACE SERVICE KIND TID: an event of the trace
+  jq -cn --arg id "$1" --arg s "$2" --arg k "TRACE_EVENT_KIND_$3" --arg tid "$4" --argjson ms "$(date +%s%3N)" \
+    '{trace_id: $id, round: {service: $s, timestamp_ms: $ms}, kind: $k} + (if $tid == "" then {} else {tid: $tid, peer: "/tenants/\($tid)/x"} end)
+     + (if $s == "tenantecho" then {rpc: {tenantecho: "TENANTECHO_RPCS_PING"}} else {} end)' >> "$STUB_KERNEL/trace/$1.events"
+}
+traced_ping() { # traced_ping TID: the hops of a ping as tenant TID on the attached trace
+  [ -n "$traced" ] || return 0
+  local id gtid=$1; read -r id _ < "$STUB_KERNEL/trace/tokens/$traced"
+  [ "${STUB_TRACE_GATEWAY:-}" != notenant ] || gtid=""
+  [ "${STUB_TRACE_GATEWAY:-}" = none ] || hop "$id" gateway EXTERNAL_REQUEST "$gtid"
+  if [ "${STUB_TRACE_ORDER:-}" = tenantecho-first ]; then
+    hop "$id" tenantecho INTERNAL_REQUEST "$1"; hop "$id" tenantecho INTERNAL_RESPONSE "$1"
+    hop "$id" kernel INTERNAL_REQUEST "$1"; hop "$id" kernel INTERNAL_RESPONSE "$1"
+  else
+    hop "$id" kernel INTERNAL_REQUEST "$1"; hop "$id" kernel INTERNAL_RESPONSE "$1"
+    hop "$id" tenantecho INTERNAL_REQUEST "$1"; hop "$id" tenantecho INTERNAL_RESPONSE "$1"
+  fi
+  [ "${STUB_TRACE_GATEWAY:-}" = none ] || hop "$id" gateway EXTERNAL_RESPONSE "$gtid"
+}
+if [ "$1" = trace ]; then
+  cmd=$2; shift 2
+  as="" file="" until="" timeout=60
+  while [[ "${1:-}" == --* ]]; do
+    case $1 in --as) as=$2 ;; --token-file) file=$2 ;; --until) until=$2 ;; --timeout) timeout=${2%s} ;; *) err "unexpected flag $1" ;; esac; shift 2
+  done
+  caller=$(tenantof "$as") || exit 1; mytid=$(tidof "${caller#/tenants/}")
+  mkdir -p "$STUB_KERNEL/trace/tokens"
+  case $cmd in
+    start)
+      [ -z "${STUB_TRACE_NO_MINT:-}" ] || err "rpc error: code = Unimplemented desc = unknown method MintTraceToken for service kernel.UserMint"
+      ids=(paJayzqos0_8ZJp_FJp3rg Jp7xiQADgGIzqqKs6SJV9g nO0bQFINYxpW6itbcBpIaw Zk3-_q9TmW0xR7vB2nL8cY q9Zx_3LmP0Zq_x9mL3P0qZ ABCDEFGHIJKq9Zx_3mP0wT)
+      n=$(( $(cat "$STUB_KERNEL/trace/.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB_KERNEL/trace/.n"
+      id=${ids[n % 6]} tok=TRACE-TOKEN-OF-$as-$n exp=$(( $(date +%s) + ${STUB_TRACE_TTL:-3600} ))
+      echo "$id $mytid $as $exp" > "$STUB_KERNEL/trace/tokens/$tok"; touch "$STUB_KERNEL/trace/$id.events"
+      echo "$tok" > "$file"
+      jq -cn --arg id "$id" --arg s "$mytid" --argjson e "$exp" --arg f "$file" '{trace_id: $id, scope: $s, exp: $e, token_file: $f}' ;;
+    watch)
+      end() { jq -cn --arg e "$1" --arg c "${2:-}" --arg m "${3:-}" --argjson n "$n" --argjson s "$(($(date +%s) - opened))" '{ended: $e, events: $n, seconds: $s}
+        + (if $c == "" then {} else {code: $c} end) + (if $m == "" then {} else {message: $m, error: "rpc error: code = \($c) desc = \($m)"} end)'; }
+      n=0 opened=$(date +%s)
+      [ -z "${STUB_TRACE_UNAVAILABLE:-}" ] || { end server Unavailable "kernel not available"; exit 1; }
+      read -r id scope requester exp < "$STUB_KERNEL/trace/tokens/$(cat "$file")"
+      [ "$(date +%s)" -lt "$exp" ] || { end server Unauthenticated "trace token: expired"; exit 1; }
+      { [ "$requester" = "$as" ] || [ -n "${STUB_TRACE_ANY_WATCHER:-}" ]; } && [ -z "${STUB_TRACE_NO_ROLE:-}" ] ||
+        { end server PermissionDenied "no trace role covers the token's scope"; exit 1; }
+      trap 'end stopped; exit 0' TERM
+      jq -cn --arg id "$id" '{trace_id: $id}'; n=1
+      [ "$until" != 1 ] || { end until; exit 0; }
+      seen=0
+      while :; do
+        mapfile -t batch < <(tail -n +$((seen + 1)) "$STUB_KERNEL/trace/$id.events")
+        if [ "${#batch[@]}" -gt 0 ]; then
+          seen=$((seen + ${#batch[@]})) n=$((n + ${#batch[@]}))
+          printf '%s\n' "${batch[@]}" | jq -c --arg scope "$scope" --arg leak "${STUB_TRACE_LEAK:-}" \
+            'if (.tid // "") == $scope or $leak != "" then . else {trace_id, kind: "TRACE_EVENT_KIND_CROSSED_CONTEXT", round: {timestamp_ms: .round.timestamp_ms}} end'
+        fi
+        [ "$(date +%s)" -lt "$exp" ] || [ -n "${STUB_TRACE_NO_END:-}" ] || { end server OK; exit 0; }
+        [ "$(($(date +%s) - opened))" -lt "$timeout" ] || { end timeout DeadlineExceeded; exit 0; }
+        "$REAL_SLEEP" 0.05
+      done ;;
+    *) err "unexpected seatrials trace $cmd" ;;
+  esac
+  exit 0
+fi
 if [ "$1" = record ] || [ "$1" = pingpeer ]; then
   cmd=$1; [ "$1" != record ] || { cmd="record $2"; shift; }; shift
   as="" tenant="" level=memory from=0 until="" ttl=0 revision=0 timeout=60
@@ -201,6 +288,7 @@ case "$1 ${2:-}" in
       [ -n "${STUB_CROSS:-}" ] || err "rpc error: code = PermissionDenied desc = not a member of $target"
     fi
     [ -z "${STUB_MISROUTE:-}" ] || target=alpha
+    traced_ping "$(tidof "${caller#/tenants/}")"
     printf '{"served_by":"spiffe://tacplus.dev/tenants/%s/services/tenantecho","caller_namespace":"%s","result":"%s","pigeon_spiffe_id":"spiffe://tacplus.dev/tenants/%s/pigeons/echo"}\n' \
       "$target" "$caller" "${STUB_PIGEON:-pong}" "$target" ;;
   "trackrecord --as")
@@ -296,7 +384,7 @@ if [ "$1 $2" = "get pods" ]; then
   cat "$STUB_LOGS/$4/.pigeons.json" 2>/dev/null || echo '{"items":[]}'; exit 0
 fi
 if [ "$1" = logs ]; then
-  [ "$2" = -n ] && [[ "${@: -1}" == --tail=* ]] || { echo "unexpected kubectl $*" >&2; exit 1; }
+  [ "$2" = -n ] && [[ "${@: -1}" == --tail=* || "${@: -1}" == --since=* ]] || { echo "unexpected kubectl $*" >&2; exit 1; }
   [ -z "${STUB_LOGS_REFUSED:-}" ] || { echo "Error from server (Forbidden): pods/log is forbidden in $3" >&2; exit 1; }
   if [ "$5" = --tail=12 ] && [[ "$4" == pigeon-* ]]; then
     f=$STUB_LOGS/$3/$4
@@ -323,8 +411,42 @@ case "$1 $2" in
   *) echo "unexpected kubectl $*" >&2; exit 1 ;;
 esac
 EOF
-printf '#!/bin/sh\n' > "$work/bin/sleep"
-chmod +x "$work/bin/seatrials" "$work/bin/kubectl" "$work/bin/sleep"
+printf '#!/bin/sh\nexec "%s" 0.05\n' "$real_sleep" > "$work/bin/sleep"
+# curl: the gateway's REST leg (gateway#101), the URL from its config on stdin
+# (-K -), the body from a file. A ?trace_id= that is not one of the stub
+# kernel's tokens is refused 400; a token whose trace the body's traceId does
+# not name, too; else 200. STUB_GATEWAY_TAKES_MALFORMED=1 answers a malformed
+# one 200; STUB_GATEWAY_ECHOES=1 repeats the value in the refusal.
+cat > "$work/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+echo "curl $*" >> "$STUB_CALLS"
+url=$(sed -n 's/^url = "\(.*\)"$/\1/p') out="" data=""
+while [ $# -gt 0 ]; do case $1 in -o) out=$2; shift ;; --data) data=$(cat "${2#@}"); shift ;; esac; shift; done
+param=${url#*trace_id=}
+refuse() { printf '{"code":3,"message":"%s%s"}' "$1" "${STUB_GATEWAY_ECHOES:+ ($param)}" > "$out"; printf 400; exit 0; }
+if [ ! -f "$STUB_KERNEL/trace/tokens/$param" ]; then
+  [ -n "${STUB_GATEWAY_TAKES_MALFORMED:-}" ] || refuse "trace_id: not a trace token"
+else
+  read -r id _ < "$STUB_KERNEL/trace/tokens/$param"
+  body=$(jq -r '.traceId // ""' <<<"$data")
+  [ -z "$body" ] || [ "$body" = "$id" ] || refuse "trace_id: the query parameter and the request's trace_id name different traces"
+fi
+echo '{"providers":[]}' > "$out"; printf 200
+EOF
+# python3: testidp.py's traced sign-in (only the event trace's item calls it): the gateway's, oauth's and kernel's
+# hops, in no tenant.
+cat > "$work/bin/python3" <<'EOF'
+#!/usr/bin/env bash
+echo "python3 $*" >> "$STUB_CALLS"
+[ "$2" = tacplus ] && [ -f "${TACPLUS_TRACE_TOKEN_FILE:-}" ] || { echo "FAIL unexpected python3 $*"; exit 1; }
+read -r id _ < "$STUB_KERNEL/trace/tokens/$(cat "$TACPLUS_TRACE_TOKEN_FILE")"
+for s in gateway oauth kernel oauth gateway; do
+  jq -cn --arg id "$id" --arg s "$s" --argjson ms "$(date +%s%3N)" '{trace_id: $id, round: {service: $s, timestamp_ms: $ms}, kind: "TRACE_EVENT_KIND_INTERNAL_REQUEST"}' \
+    >> "$STUB_KERNEL/trace/$id.events"
+done
+echo "ok   tacplus $3 Test Google/$6: kernel session"
+EOF
+chmod +x "$work/bin/seatrials" "$work/bin/kubectl" "$work/bin/sleep" "$work/bin/curl" "$work/bin/python3"
 
 # The checkout: the script, namespaces.sh, and an operator.yaml of two tenants.
 src=$work/src
@@ -354,7 +476,7 @@ run() {
   local item=$1; shift
   : > "$work/calls"
   env PATH="$work/bin:$PATH" SEATRIALS_HOME="$work/home" STUB_KERNEL="$work/kernel" STUB_CALLS="$work/calls" E2E_ID=7 \
-    STUB_LOGS="$work/logs" \
+    STUB_LOGS="$work/logs" REAL_SLEEP="$real_sleep" E2E_TRACE_WAIT=60 \
     E2E_RESTART_WAIT=30 "$@" "$src/deploy/e2e-rpc.sh" "$item" > "$work/out" 2>&1
 }
 # passes NAME ITEM EXPECT... [-- VAR=VALUE...]: the item passes, every EXPECT in its output.
@@ -371,6 +493,8 @@ check() {
     grep -qF -- "$e" "$work/out" || { fail "$name: no [$e] in: $(cat "$work/out")"; return; }
   done
   ! grep -q 'PRIVATE-KEY\|TOKEN-OF' "$work/out" || { fail "$name: a key or token in the output"; return; }
+  ! grep -qE 'paJayzqos0_8ZJp_FJp3rg|Jp7xiQADgGIzqqKs6SJV9g|nO0bQFINYxpW6itbcBpIaw|Zk3-_q9TmW0xR7vB2nL8cY|q9Zx_3LmP0Zq_x9mL3P0qZ|ABCDEFGHIJKq9Zx_3mP0wT' "$work/out" ||
+    { fail "$name: a trace id in the output"; return; }
   ok "$name"
 }
 passes() { check pass "$@"; }
@@ -759,6 +883,93 @@ fresh
 fails "cross-tenant-service: a refusal with the tenant's own call refused too is the wiring, not the boundary" cross-tenant-service \
   "pingpeer as e2e-alpha: alpha's tenantecho calling its own tenant's got Unavailable (no route to tenantecho), served by nobody: the S2S wiring, not the boundary" \
   -- STUB_PEER_OWN_REFUSED=1
+
+# The event trace (#132). The gateway's log for its check: no token and no trace id in it.
+echo '{"level":"INFO","message":"request","path":"/oauth/Auth/ListProviders"}' > "$work/logs/tac-seatrials/gateway0"
+fresh
+passes "trace-two-terminal: a traced ping's hops in order on its tenant's watch; another tenant's trace as markers only; ?trace_id= refused when malformed or mismatched" \
+  trace-two-terminal \
+  "trace start as e2e-alpha: trace " ", scope 741kqltx, its token expiring in 3600s" \
+  "trace watch as e2e-alpha: its first event names trace " "trace watch as e2e-beta: its first event names trace " \
+  "trace watch as e2e-alpha: the traced ping's events in order, gateway (#1), kernel (#2), tenantecho's request (#4) and response (#5), each with alpha's tid (741kqltx), 0 crossed-context markers" \
+  "the sign-in with ?trace_id=: not run, the test IdP's seeds are not in this job" \
+  "trace watch as e2e-beta: e2e-alpha's ping on beta's trace shows only as 6 crossed-context markers (the trace id, the kind, the time), nothing of alpha's whole" \
+  "trace watch as e2e-beta of alpha's trace: refused (PermissionDenied)" \
+  "POST /oauth/Auth/ListProviders?trace_id=not-a-trace-token: refused 400, naming trace_id, the value not repeated" \
+  "POST /oauth/Auth/Authorize?trace_id=<alpha's token>, the body naming beta's trace: refused 400, naming trace_id, neither value repeated" \
+  "POST /oauth/Auth/ListProviders?trace_id=<alpha's token>: answered 200" \
+  "gateway0's log (15 minutes): no trace token and no trace id of this run in it" \
+  "each watch saw its own trace only"
+grep -q '^seatrials --trace-token-file .*/e2e-trace/alpha.token ping --as e2e-alpha --tenant 741kqltx ' "$work/calls" &&
+  grep -q '^seatrials --trace-token-file .*/e2e-trace/beta.token ping --as e2e-alpha --tenant 741kqltx ' "$work/calls" &&
+  ok "trace-two-terminal pings as alpha's pair on alpha's trace, then on beta's" || fail "trace-two-terminal: $(cat "$work/calls")"
+! grep -qE 'TRACE-TOKEN-OF|paJayzqos0_8ZJp_FJp3rg|Jp7xiQADgGIzqqKs6SJV9g|nO0bQFINYxpW6itbcBpIaw|Zk3-_q9TmW0xR7vB2nL8cY' "$work/calls" &&
+  ok "no trace token or trace id is in an argument (curl and seatrials read them from files)" || fail "an argument holds one: $(cat "$work/calls")"
+[ ! -e "$work/home/e2e-trace" ] && [ ! -e "$work/home/e2e-trace-ready.token" ] &&
+  ok "trace-two-terminal leaves no trace token behind" || fail "left: $(ls "$work/home")"
+fresh
+passes "trace-two-terminal: with the test IdP's seeds, a sign-in with ?trace_id= shows on the watch" trace-two-terminal \
+  "trace watch as e2e-alpha: ada@alpha.test's sign-in with ?trace_id= gave 5 events (no service named; 5 crossed-context markers, hops in no tenant)" \
+  -- TEST_IDP_SEED=s TEST_IDP_CLIENT_SEED=c
+grep -q '^python3 .*/test-idp/testidp.py tacplus seatrials.tacplus.dev https://idp.test.tacplus.dev:8443/realms/google /dev/fd/[0-9]* ada@alpha.test$' "$work/calls" &&
+  ok "the traced sign-in is testidp.py's tacplus check of ada@alpha.test, TACPLUS_TRACE_TOKEN_FILE set" || fail "the sign-in: $(cat "$work/calls")"
+fresh
+fails "trace-two-terminal: no gateway hop fails, saying why there may be none, and listing the hops" trace-two-terminal \
+  "trace watch as e2e-alpha: no event of the gateway's with alpha's tid for the traced ping (the gateway publishes none yet" \
+  "#1 INTERNAL_REQUEST service=kernel rpc= tid=741kqltx" "#3 INTERNAL_REQUEST service=tenantecho rpc=TENANTECHO_RPCS_PING tid=741kqltx" \
+  -- STUB_TRACE_GATEWAY=none
+fresh
+fails "trace-two-terminal: a gateway hop in no tenant is a marker to the tenant's watch, and fails the same" trace-two-terminal \
+  "no event of the gateway's with alpha's tid for the traced ping" "#1 CROSSED_CONTEXT service= rpc= tid= peer=" -- STUB_TRACE_GATEWAY=notenant
+fresh
+fails "trace-two-terminal: hops out of order fail, listing them" trace-two-terminal \
+  "the traced ping's events are not gateway, kernel, tenantecho's request, its response, in order (#1, #4, #2, #3)" -- STUB_TRACE_ORDER=tenantecho-first
+fresh
+fails "trace-two-terminal: another tenant's watch seeing a hop whole fails, naming it" trace-two-terminal \
+  "trace watch as e2e-beta: e2e-alpha's ping on beta's trace shows there as more than crossed-context markers:" \
+  "#1 EXTERNAL_REQUEST service=gateway rpc= tid=741kqltx" -- STUB_TRACE_LEAK=1
+fresh
+fails "trace-two-terminal: a pair watching another tenant's trace fails" trace-two-terminal \
+  "trace watch as e2e-beta of alpha's trace: allowed" -- STUB_TRACE_ANY_WATCHER=1
+fresh
+fails "trace-two-terminal: a malformed ?trace_id= answered fails" trace-two-terminal \
+  "POST /oauth/Auth/ListProviders?trace_id=not-a-trace-token: HTTP 200, not 400" -- STUB_GATEWAY_TAKES_MALFORMED=1
+fresh
+fails "trace-two-terminal: a refusal repeating the value fails" trace-two-terminal \
+  "POST /oauth/Auth/ListProviders?trace_id=not-a-trace-token: the refusal repeats the value it was given" -- STUB_GATEWAY_ECHOES=1
+fresh; echo '{"level":"DEBUG","message":"trace","trace_id":"nO0bQFINYxpW6itbcBpIaw"}' > "$work/logs/tac-seatrials/gateway0"
+fails "trace-two-terminal: a trace id in the gateway's log fails" trace-two-terminal \
+  "gateway0's log holds a trace token or a trace id of this run"
+[ ! -e "$work/home/e2e-trace" ] && ok "a failed trace-two-terminal leaves no trace token behind" || fail "left: $(ls "$work/home/e2e-trace")"
+rm -f "$work/logs/tac-seatrials/gateway0"
+fresh
+passes "trace-two-terminal: a gateway log the deploy account may not read is said, not checked" trace-two-terminal \
+  "gateway0's log: not read (Error from server (NotFound): deployments.apps \"gateway0\" not found), so not checked"
+
+fresh
+passes "trace-ready: the first tenant's pair gets a trace token and watches it" trace-ready
+fails "trace-ready: no MintTraceToken waits, saying so" trace-ready \
+  "kernel mints e2e-alpha no trace token (kernel.UserMint/MintTraceToken, kernel#113): rpc error: code = Unimplemented" -- STUB_TRACE_NO_MINT=1
+[ "$(head -n1 "$work/out")" = "e2e-rpc: kernel mints e2e-alpha no trace token (kernel.UserMint/MintTraceToken, kernel#113): rpc error: code = Unimplemented desc = unknown method MintTraceToken for service kernel.UserMint" ] &&
+  ok "trace-ready's reason is its first line" || fail "first line: $(head -n1 "$work/out")"
+fails "trace-ready: no trace role waits, naming kernel's trace_roles" trace-ready \
+  "e2e-alpha may not watch its own trace: kernel grants it no trace role (kernel#113's trace_roles: a requester watches its own trace only with requester_may_watch, off by default" \
+  -- STUB_TRACE_NO_ROLE=1
+fails "trace-ready: eventbus refusing every watch waits, naming its missing kernel call" trace-ready \
+  "eventbus refuses the watch, Unavailable: it asks kernel's Mint/AuthorizeTraceWatch, which its kernel client does not have yet (eventbus#63)" \
+  -- STUB_TRACE_UNAVAILABLE=1
+[ ! -e "$work/home/e2e-trace-ready.token" ] && ok "trace-ready leaves no trace token behind" || fail "trace-ready left its token"
+
+fresh
+fails "trace-expiry-ready: an hour's token waits, saying the item cannot wait for it" trace-expiry-ready \
+  "kernel's trace tokens expire 3600s after they are minted (kernel#113: exp is iat + 3600, and no shorter lifetime can be asked for), longer than the item may wait (480s)"
+passes "trace-expiry-ready: a token the item can wait for" trace-expiry-ready -- STUB_TRACE_TTL=3
+fresh
+passes "trace-expiry: a watch ends at its token's exp, and one opened after it is refused Unauthenticated" trace-expiry \
+  "at its token's exp (3s, OK)" "trace watch as e2e-alpha after its token's exp: refused, Unauthenticated (trace token: expired)" -- STUB_TRACE_TTL=3
+fresh
+fails "trace-expiry: a watch left open past its token's exp fails" trace-expiry \
+  "trace watch as e2e-alpha: still open 1s past its token's exp (3s): eventbus did not end it" -- STUB_TRACE_TTL=3 STUB_TRACE_NO_END=1 E2E_STREAM_GRACE=1
 
 rm -rf "$work/home"; mkdir -p "$work/home"
 fails "no root credential: refused, naming ci_crypto root" routing "no root credential in \$SEATRIALS_HOME/root.cred.json: the test job's ci_crypto root places it"

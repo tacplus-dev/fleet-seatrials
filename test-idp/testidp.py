@@ -31,7 +31,9 @@ message.
 
 Seeds come from the environment, never from an argument: TEST_IDP_SEED (user
 passwords, the admin password) and TEST_IDP_CLIENT_SEED (the tacplus-dev
-clients' secrets, the pairwise salts).
+clients' secrets, the pairwise salts). With TACPLUS_TRACE_TOKEN_FILE set, the
+tacplus sign-in's calls to the gateway carry ?trace_id= the trace token that
+file holds (tacplus-dev/tacplus#265, #132), which no message repeats.
 """
 
 import base64
@@ -509,6 +511,23 @@ def find_strings(value, path=""):
         yield path, value
 
 
+def trace_query():
+    """?trace_id= the trace token TACPLUS_TRACE_TOKEN_FILE holds, for the
+    gateway's REST calls (its entry point, gateway#101), or "" when it is not
+    set. The token is a capability: an error names the file, never it."""
+    path = os.environ.get("TACPLUS_TRACE_TOKEN_FILE", "")
+    if not path:
+        return ""
+    try:
+        with open(path) as f:
+            token = f.read().strip()
+    except OSError as err:
+        raise Failure(f"TACPLUS_TRACE_TOKEN_FILE {path}: {err.strerror}") from None
+    if not token:
+        raise Failure(f"TACPLUS_TRACE_TOKEN_FILE {path} is empty")
+    return "?" + urllib.parse.urlencode({"trace_id": token})
+
+
 def tacplus_check(host, issuer, realm, username, refused=False):
     """The full sign-in at tacplus.dev, as a browser does it: the realm's
     provider from ListProviders, Authorize, the realm's login page, the
@@ -518,17 +537,19 @@ def tacplus_check(host, issuer, realm, username, refused=False):
 
     With refused, the user is one no tenant claims (a personal account at a
     realm that is none of kernel's people issuers): the same steps, and
-    MintCallbackTokens must refuse, with no session."""
+    MintCallbackTokens must refuse, with no session. Each call to the gateway
+    carries trace_query()."""
     base = f"https://{host}"
+    traced = trace_query()
     name = PROVIDER_NAMES[realm["realm"]]
     expect = claims_check(issuer, realm, username)
     browser = Http()
-    listed = browser.json("POST", f"{base}/oauth/Auth/ListProviders", {})
+    listed = browser.json("POST", f"{base}/oauth/Auth/ListProviders{traced}", {})
     index = next((p.get("providerIndex", p.get("provider_index", 0)) for p in listed.get("providers", [])
                   if p.get("name") == name), None)
     if index is None:
         raise Failure(f"{host} lists no provider {name} (its client secret is not in place?)")
-    auth = browser.json("POST", f"{base}/oauth/Auth/Authorize", {"provider_index": index, "callback_url": base + "/"})
+    auth = browser.json("POST", f"{base}/oauth/Auth/Authorize{traced}", {"provider_index": index, "callback_url": base + "/"})
     redirect = auth.get("redirectUrl") or auth.get("redirect_url") or ""
     if not redirect.startswith(issuer + "/"):
         raise Failure(f"{name}'s Authorize does not send to {issuer}")
@@ -536,7 +557,7 @@ def tacplus_check(host, issuer, realm, username, refused=False):
         raise Failure(f"{name}'s Authorize does not name client_id {TACPLUS_CLIENT}")
     got = sign_in_at_idp(browser, redirect, username, secret(f"user/{realm['realm']}/{username}"), base + "/")
     if refused:
-        status, _, body = browser.request("POST", f"{base}/oauth/Auth/MintCallbackTokens",
+        status, _, body = browser.request("POST", f"{base}/oauth/Auth/MintCallbackTokens{traced}",
                                           {"code": got["code"], "state": got["state"]})
         if status == 200:
             raise Failure(f"{name}/{username}: MintCallbackTokens gave a session to a user no tenant claims")
@@ -544,7 +565,7 @@ def tacplus_check(host, issuer, realm, username, refused=False):
             raise Failure(f"{name}/{username}: MintCallbackTokens answered HTTP {status} with a token in its body")
         print(f"ok   tacplus {host} {name}/{username}: no tenant claims this user, and no session is given (HTTP {status})")
         return
-    minted = browser.json("POST", f"{base}/oauth/Auth/MintCallbackTokens", {"code": got["code"], "state": got["state"]})
+    minted = browser.json("POST", f"{base}/oauth/Auth/MintCallbackTokens{traced}", {"code": got["code"], "state": got["state"]})
     access = minted.get("accessToken") or minted.get("access_token")
     if not access or not (minted.get("refreshToken") or minted.get("refresh_token")):
         raise Failure(f"{name}/{username}: MintCallbackTokens returned no kernel session")

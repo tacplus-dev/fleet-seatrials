@@ -203,13 +203,29 @@ tests:
     ready: deploy/e2e-rpc.sh redo-ready
     run: deploy/e2e-rpc.sh redo
 
-  # The event trace (tacplus#265): start a trace with the fleet CLI, log in with
-  # --trace through the test IdP, and see gateway, kernel and oauth events in
-  # order; another user's trace_id is ignored; nothing is retained after expiry.
+  # The event trace (tacplus-dev/tacplus#265, #132), through the client's `trace start`, `trace watch` and
+  # `--trace-token-file` (a trace token from kernel, kernel#113; the watch on eventbus, eventbus#63; `?trace_id=` at
+  # the gateway, gateway#101), as the e2e-T pairs of two tenants, each its own terminal. The ready check is the
+  # pairs, a trace token minted, and the first tenant's pair allowed to watch it: a watch needs a trace role
+  # (kernel's trace_roles: the Skipper's, the Admiral's, or the requester's when requester_may_watch is on), and
+  # until one is granted the items wait, saying so. The sign-in with ?trace_id= runs when the job has the test
+  # IdP's seeds, and its hops (oauth's, kernel's for a person) are in no tenant: a tenant's watch sees them as
+  # markers. A gateway hop is required; today's gateway publishes none (gateway PROPOSALS), so the item fails,
+  # saying so, once it runs.
   - name: trace/two-terminal
-    what: a login with --trace shows gateway, kernel and oauth events in order, ignores another user's trace_id, and keeps nothing after expiry
+    what: a tenant's ping with its trace attached shows on its watch as the gateway's, kernel's and tenantecho's events in that order, each with its tid (and a test-IdP sign-in with ?trace_id= as events too, with the seeds); another tenant's watch sees that ping on its own trace only as crossed-context markers and may not watch the first's; a malformed ?trace_id=, or one naming another trace than the body, is refused 400 without repeating it; the gateway's log holds no token or id
     owner: tacplus-dev/tacplus
-    waits_on: [tacplus-dev/tacplus#265]
+    waits_on: [tacplus-dev/tacplus#265, tacplus-dev/kernel#113, tacplus-dev/eventbus#63, tacplus-dev/gateway#101, "#132"]
+    ready: deploy/e2e-rpc.sh trace-ready
+    run: deploy/e2e-rpc.sh trace-two-terminal
+  # Nothing of a trace after its token's exp: kernel's tokens live an hour (kernel#113, no shorter one asked for),
+  # past E2E_TIMEOUT, so the item waits, saying so, until a token expires within E2E_TRACE_EXPIRY_MAX (480s).
+  - name: trace/nothing-retained
+    what: a watch of a trace is ended by eventbus at its token's exp, not before, and a watch opened after it is refused Unauthenticated
+    owner: tacplus-dev/eventbus
+    waits_on: [tacplus-dev/tacplus#265, tacplus-dev/kernel#113, tacplus-dev/eventbus#63, "#132"]
+    ready: deploy/e2e-rpc.sh trace-expiry-ready
+    run: deploy/e2e-rpc.sh trace-expiry
 
   # Last: it deletes kernel's pods, so sign-in is down on the fleet until kernel is Ready again, which it waits for.
   - name: kernel/restart-keeps-data

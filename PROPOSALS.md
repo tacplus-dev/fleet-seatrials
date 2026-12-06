@@ -485,7 +485,29 @@ the looper then marks it `promoted` or `declined` here with the date.
     pings as a test-IdP user (ada@alpha.test, bo@beta.test) need either `testidp.py` calling
     `tenantecho.TenantEcho/Ping` as JSON with the session, which waits on the gateway's JSON route for a
     tenant-owned service (the 2026-11-03 entry above), or `seatrials` taking a session token.
-  - **`trace/two-terminal`** needs `eventbus.TraceSession` in the client and the CLI's trace (tacplus#265).
+  - **The event trace's items** (2026-12-06, #132, built on `project/trace-e2e`: `seatrials trace start|watch`,
+    `--trace-token-file`, `deploy/e2e-rpc.sh trace-*`, `trace/two-terminal` and `trace/nothing-retained`). Left:
+    - the four halves landed (tacplus#265's tacplus, kernel#113, eventbus#63 with its call to kernel's
+      `AuthorizeTraceWatch`, gateway#101) and the fleet relocked to them, so `bin/seatrials` generates with
+      `kernel.UserMint` and `eventbus.TraceSession` (client/proto/clients/seatrials.proto names both, and does
+      not generate against today's lock);
+    - a trace role for the watching pair: kernel's `trace_roles` in `deploy/bootstrap/services/kernel.yaml`
+      (`requester_may_watch: true`, with `tenant_services: [skipper]` and `platform_services: [admiral]` kept, since
+      a set `trace_roles` is exactly what it lists), or a Skipper in seatrials. Jody's call: end users watching
+      their own traces is a policy a fleet turns on;
+    - the gateway publishing its own hops (gateway PROPOSALS, "The gateway's own trace events go nowhere"), and
+      their tenant: a gateway hop in no tenant is a marker to a tenant's watch, and `two-terminal` requires one
+      with the caller's tid;
+    - a trace token that expires within an item's time (kernel issues exp = iat + 3600; a shorter lifetime asked
+      for, or a test-only fleet setting), for `trace/nothing-retained` to run;
+    - the sign-in's hops (oauth's, kernel's for a person) are in no tenant, so a tenant's watch sees them only as
+      markers (eventbus#63's question 2);
+    - **the fleet CLI from tacplus's CLI library**, which #132 names ("the fleet CLI from tacplus"): tacplus's
+      docs/USER.md (on `trace-265`) speaks of "the CLI's `--trace` flag or `TACPLUS_TRACE_ID`", but no code on tacplus
+      main (f73c7b4) or `trace-265` implements either, and tacplus has no client CLI library (tacplus's half left
+      the CLI out). So the trace commands are the fleet's own client's (`--trace-token-file`,
+      `TACPLUS_TRACE_TOKEN_FILE`: a file, since a token in an argument or the environment of every child is
+      easier to leak). If tacplus grows that CLI, the items can move to it.
   - **`tenants/pods-ready`** still names tacplus-dev/deploymentproxy#39 and tacplus-dev/cluster#70, both closed
     now. Its `ready` check decides, but the item should name what it still waits on (#85).
 - **A person's tenant credential, installed by the pipeline** (2026-11-24, #77): the root credential is the

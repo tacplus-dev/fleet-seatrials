@@ -190,7 +190,7 @@ else
     tenants/create tenants/routing-by-route-field tenants/cross-tenant-user-refused tenants/cross-tenant-service-refused \
     rpcs/through-gateway rpcs/s2s \
     records/get records/insert-if-absent records/replace-if-unchanged records/apply-across-maps records/watch-resume \
-    members/two-tenants streams/end-at-token-expiry redo/durability-levels kernel/restart-keeps-data trace/two-terminal; do
+    members/two-tenants streams/end-at-token-expiry redo/durability-levels kernel/restart-keeps-data trace/two-terminal trace/nothing-retained; do
     grep -qx "$want" <<<"$out" || { echo "FAIL deploy/e2e.yaml has no item $want"; failures=$((failures + 1)); }
   done
 fi
@@ -210,6 +210,11 @@ bad=$(jq -r '.[] | (.run // ""), (.ready // "") | select(startswith("deploy/e2e-
   grep -vxE "$takes")
 [ -n "$takes" ] && [ -z "$bad" ] && echo "ok   every deploy/e2e-rpc.sh run names one of its items" ||
   { echo "FAIL deploy/e2e-rpc.sh items [$takes], the manifest asks for [$bad]"; failures=$((failures + 1)); }
+# The event trace's items (#132) run, each behind its ready check, and wait on the halves and on #132.
+trace=$(jq -r '.[] | select(.name | startswith("trace/")) | select((.run // "") == "" or (.ready // "") == ""
+  or ((.waits_on // []) | (index("tacplus-dev/tacplus#265") and index("#132")) | not)) | .name' <<<"$items")
+[ -z "$trace" ] && echo "ok   the trace items each have a run and a ready check, and wait on tacplus#265 and #132" ||
+  { echo "FAIL trace items without a run, a ready check or tacplus#265 and #132: $trace"; failures=$((failures + 1)); }
 # #99's four cases fail in the gateway's route to a tenant's instance: they are the gateway's (#112).
 gw=$(jq -r '[.[] | select(.name == ("tenants/routing-by-route-field", "tenants/cross-tenant-user-refused",
   "rpcs/through-gateway", "rpcs/s2s")) | .owner] | unique | join(" ")' <<<"$items")
