@@ -6,15 +6,15 @@
 # No image: the fleet builds every image from the commit (images: source).
 releases:
   - name: kernel
-    commit: bda0add675a4e9b86e16eb6d31d083744a735e51
+    commit: e5aa8c5089516d62de6086f7bb5acd777189d927
   - name: opa
     commit: bcb101b165e9f6f8fb49edb7e991f7ace6902d25
   - name: gateway
-    commit: 3e62b8776541f68eeb337c275b70c89c903808de
+    commit: 1ea98418416f10e93c66956348dcffab848ca15b
   - name: eventbus
-    commit: 799e9bd9da8e184de41a2049e8790b2392562a5f
+    commit: 5d29d8cb008d25407cee3df5d66e09fd317b2061
   - name: stratum
-    commit: a70ab348ed0b41aa8147ba9513032432e69788b0
+    commit: fb5b04aeedd79555ada2d71a42012c61f44677e8
   - name: oauth
     commit: 04789c0f1a7d6e50f35d83e6d97d84ea2c48d648
   - name: llmproxy
