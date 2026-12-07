@@ -16,16 +16,16 @@ releases:
   - name: stratum
     commit: da81fe702fe0e086210866c2dca5292d844bb004
   - name: oauth
-    commit: 04789c0f1a7d6e50f35d83e6d97d84ea2c48d648
+    commit: 39bf7dc0f35dea95aa00c6c0f7577f66cb54c4ab
   - name: llmproxy
-    commit: 7f50a9d274c00394e7071dbeaa7a2709d4ca58c2
+    commit: 4cea19c3008f44f067f49654111ebe64bc809e24
   - name: doppelganger
-    commit: 0c4dd14aab2cc82230f38d9131ac4a3bfe50e6b6
+    commit: e73520c529dd3ae242ac3beb5cbfb8a68dc77c6d
   - name: tenantecho
-    commit: 5e39b7a1843efb2f80c08f462228b5df6bd4027f
+    commit: f402c9dfeeeffabcc4ac0e9bf452b42245394f4c
   - name: coop
-    commit: 366b4cc5f54f1b74c8c99897cecf58cb9d8a1a30
+    commit: 08306aab0373a789a429026d7b0897f83f507624
   - name: pigeonhost
-    commit: ed07d3602173c68839d9a18fbf5e674dbf0bdfc4
+    commit: b9730d76562be043ae851974cd344714d0552402
   - name: redo
-    commit: ccd5059da8c66f5390e7c8a45b0761b5a6e5419f
+    commit: 5b38532991859f968f80e24237b9462d54374a12
