@@ -6,7 +6,7 @@
 # No image: the fleet builds every image from the commit (images: source).
 releases:
   - name: kernel
-    commit: 80295199e33e90a8afe34225b2d2b1461491f884
+    commit: 4915f24e7992222400341a79a4829a086b231dbb
   - name: opa
     commit: bcb101b165e9f6f8fb49edb7e991f7ace6902d25
   - name: gateway

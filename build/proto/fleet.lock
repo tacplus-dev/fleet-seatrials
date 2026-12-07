@@ -7,11 +7,11 @@ registries:
 services:
     - name: kernel
       id: 8
-      version: main-80295199e33e
+      version: main-4915f24e7992
       repo: https://github.com/tacplus-dev/kernel.git
-      commit: 80295199e33e90a8afe34225b2d2b1461491f884
+      commit: 4915f24e7992222400341a79a4829a086b231dbb
       contract: https://github.com/tacplus-dev/kernel.git
-      contract_commit: 80295199e33e90a8afe34225b2d2b1461491f884
+      contract_commit: 4915f24e7992222400341a79a4829a086b231dbb
       depends:
         - opa
         - oauth
