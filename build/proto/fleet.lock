@@ -7,11 +7,11 @@ registries:
 services:
     - name: kernel
       id: 8
-      version: main-e5aa8c508951
+      version: main-6e7004737a1d
       repo: https://github.com/tacplus-dev/kernel.git
-      commit: e5aa8c5089516d62de6086f7bb5acd777189d927
+      commit: 6e7004737a1df6e833cd352d688f4c058fbbc1a6
       contract: https://github.com/tacplus-dev/kernel.git
-      contract_commit: e5aa8c5089516d62de6086f7bb5acd777189d927
+      contract_commit: 6e7004737a1df6e833cd352d688f4c058fbbc1a6
       depends:
         - opa
         - oauth
@@ -32,11 +32,11 @@ services:
       pinned: true
     - name: gateway
       id: 7
-      version: main-1ea98418416f
+      version: main-d4a8151814d6
       repo: https://github.com/tacplus-dev/gateway.git
-      commit: 1ea98418416f10e93c66956348dcffab848ca15b
+      commit: d4a8151814d6274b6e3abf4415f1db1602baff78
       contract: https://github.com/tacplus-dev/gateway.git
-      contract_commit: 1ea98418416f10e93c66956348dcffab848ca15b
+      contract_commit: d4a8151814d6274b6e3abf4415f1db1602baff78
       depends:
         - kernel
         - eventbus
@@ -44,11 +44,11 @@ services:
       pinned: true
     - name: eventbus
       id: 18
-      version: main-5d29d8cb008d
+      version: main-f3b7be5f57c0
       repo: https://github.com/tacplus-dev/eventbus.git
-      commit: 5d29d8cb008d25407cee3df5d66e09fd317b2061
+      commit: f3b7be5f57c04aa16af6d756392d670c8e805b68
       contract: https://github.com/tacplus-dev/eventbus.git
-      contract_commit: 5d29d8cb008d25407cee3df5d66e09fd317b2061
+      contract_commit: f3b7be5f57c04aa16af6d756392d670c8e805b68
       depends:
         - kernel
       inputs_digest: e67d62a5fefa8fffbdd7a6257496889f39788e62fecdc4002f46dcaa6a3f36a4
