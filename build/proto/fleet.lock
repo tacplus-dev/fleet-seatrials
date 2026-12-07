@@ -64,11 +64,11 @@ services:
       pinned: true
     - name: oauth
       id: 21
-      version: main-19ac3bb5ccb5
+      version: main-2ffcad52252c
       repo: https://github.com/tacplus-dev/oauth.git
-      commit: 19ac3bb5ccb56ffe0035fba1348527e00971eaa6
+      commit: 2ffcad52252c7ecad6ded9acc4a3f157cc930cb4
       contract: https://github.com/tacplus-dev/oauth.git
-      contract_commit: 19ac3bb5ccb56ffe0035fba1348527e00971eaa6
+      contract_commit: 2ffcad52252c7ecad6ded9acc4a3f157cc930cb4
       depends:
         - kernel
       inputs_digest: 4e07bfed46a626fb4961918c0a0a287e3efd0c2387f637a3a89bbbb1b102a885

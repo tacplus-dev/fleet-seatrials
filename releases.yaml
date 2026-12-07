@@ -16,7 +16,7 @@ releases:
   - name: stratum
     commit: da81fe702fe0e086210866c2dca5292d844bb004
   - name: oauth
-    commit: 19ac3bb5ccb56ffe0035fba1348527e00971eaa6
+    commit: 2ffcad52252c7ecad6ded9acc4a3f157cc930cb4
   - name: llmproxy
     commit: 2774138816e3e141595728bb8f636f03f3f4fe2b
   - name: doppelganger
