@@ -8,13 +8,13 @@ releases:
   - name: kernel
     commit: d989309fbdae7f5afcfb06a90e8a2c9de85817e2
   - name: opa
-    commit: bcb101b165e9f6f8fb49edb7e991f7ace6902d25
+    commit: 01420175387cd5e063e5df4918033cd9e862e02a
   - name: gateway
     commit: c09edc6fcaf081c1d0f91edde1ed351337e928e2
   - name: eventbus
     commit: f24841a18d906291af0f3ebeedc755143a2eb3ce
   - name: stratum
-    commit: da81fe702fe0e086210866c2dca5292d844bb004
+    commit: 79375f7bd6a5dea8f6330ce1071d6f9c9eca3de0
   - name: oauth
     commit: 2ffcad52252c7ecad6ded9acc4a3f157cc930cb4
   - name: llmproxy

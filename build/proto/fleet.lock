@@ -21,11 +21,11 @@ services:
       pinned: true
     - name: opa
       id: 29
-      version: main-bcb101b165e9
+      version: main-01420175387c
       repo: https://github.com/tacplus-dev/opa.git
-      commit: bcb101b165e9f6f8fb49edb7e991f7ace6902d25
+      commit: 01420175387cd5e063e5df4918033cd9e862e02a
       contract: https://github.com/tacplus-dev/opa.git
-      contract_commit: bcb101b165e9f6f8fb49edb7e991f7ace6902d25
+      contract_commit: 01420175387cd5e063e5df4918033cd9e862e02a
       depends:
         - kernel
       inputs_digest: e67d62a5fefa8fffbdd7a6257496889f39788e62fecdc4002f46dcaa6a3f36a4
@@ -55,11 +55,11 @@ services:
       pinned: true
     - name: stratum
       id: 34
-      version: main-da81fe702fe0
+      version: main-79375f7bd6a5
       repo: https://github.com/tacplus-dev/stratum.git
-      commit: da81fe702fe0e086210866c2dca5292d844bb004
+      commit: 79375f7bd6a5dea8f6330ce1071d6f9c9eca3de0
       contract: https://github.com/tacplus-dev/stratum.git
-      contract_commit: da81fe702fe0e086210866c2dca5292d844bb004
+      contract_commit: 79375f7bd6a5dea8f6330ce1071d6f9c9eca3de0
       inputs_digest: e67d62a5fefa8fffbdd7a6257496889f39788e62fecdc4002f46dcaa6a3f36a4
       pinned: true
     - name: oauth
