@@ -65,11 +65,11 @@
 # command line. Ancestry is read from the services' public repositories.
 #
 #   RELEASE_RECORDS   the generic packages of tacplus-dev/build (default: tacplus-dev/build, by its path)
-#   RELEASE_REGISTRY  where the release images are (default us-docker.pkg.dev/jody1-328023/tacplus)
+#   RELEASE_REGISTRY  where the release images are (default us-central1-docker.pkg.dev/tacplus-ci/releases, the release build's registry: tacplus-dev/cloud#15, #115)
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 records=${RELEASE_RECORDS:-${CI_API_V4_URL:-https://gitlab.com/api/v4}/projects/tacplus-dev%2Fbuild/packages/generic}
-registry=${RELEASE_REGISTRY:-us-docker.pkg.dev/jody1-328023/tacplus}
+registry=${RELEASE_REGISTRY:-us-central1-docker.pkg.dev/tacplus-ci/releases}
 configmap=seatrials-releases
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

@@ -317,9 +317,28 @@ done
 # Debian's own), and a service build's first step, as root, hands it the
 # root-owned /workspace and /builder/home it writes.
 check "the build image's last USER" "$(sed -n 's/^USER //p' "$here/tacplus-build.Dockerfile" | tail -1)" build
-check "the build image creates build, uid and gid 1000, before its USER" \
-  "$(sed -n '/^RUN groupadd /,/^USER /p' "$here/tacplus-build.Dockerfile" | grep -v '^#' | xargs)" \
-  'RUN groupadd --gid 1000 build && useradd --uid 1000 --gid 1000 --create-home build USER build'
+# The user step reuses a build the base image already carries (tacplus's build
+# image does, uid 1000, for Rootless BuildKit) and refuses one with other ids;
+# without one it creates it. Checked by running the step's shell against three
+# stubbed getent results: a matching build, one with other ids, none.
+step=$(sed -n '/^RUN if getent group build/,/^USER /p' "$here/tacplus-build.Dockerfile" | grep -v '^#')
+check "the build image's user step ends at USER build" "$(printf '%s\n' "$step" | tail -1)" 'USER build'
+step_sh=$(printf '%s\n' "$step" | sed '$d; s/^RUN //; s/\\$//' | tr '\n' ' ')
+user_step() { # user_step GROUP-LINE PASSWD-LINE: runs the step with getent, groupadd and useradd stubbed; prints its rc and the adds
+  local d; d=$(mktemp -d)
+  printf '#!/bin/sh\ncase "$1" in group) [ -n "%s" ] && echo "%s" ;; passwd) [ -n "%s" ] && echo "%s" ;; esac\n' "$1" "$1" "$2" "$2" > "$d/getent"
+  printf '#!/bin/sh\necho "groupadd $*" >> "%s/log"\n' "$d" > "$d/groupadd"
+  printf '#!/bin/sh\necho "useradd $*" >> "%s/log"\n' "$d" > "$d/useradd"
+  chmod +x "$d"/*; : > "$d/log"
+  local rc=0; PATH="$d:$PATH" sh -c "$step_sh" > /dev/null 2>&1 || rc=$?
+  echo "rc=$rc $(xargs < "$d/log")" | sed 's/ *$//'; rm -rf "$d"
+}
+check "the user step reuses a base image's build with uid and gid 1000" \
+  "$(user_step 'build:x:1000:' 'build:x:1000:1000::/home/build:/bin/bash')" 'rc=0'
+check "the user step refuses a build with other ids" \
+  "$(user_step 'build:x:999:' 'build:x:999:999::/home/build:/bin/sh' | cut -d' ' -f1)" 'rc=1'
+check "the user step creates build, uid and gid 1000, when the base image has none" \
+  "$(user_step '' '')" 'rc=0 groupadd --gid 1000 build useradd --uid 1000 --gid 1000 --create-home build'
 check "a service build's first step hands /workspace and \$HOME to it" \
   "$(awk '/^steps:/ { s = 1 } s && /^  - id: / { n++ } s && n == 1 && /^    (name|entrypoint|args):/' "$here/service.cloudbuild.yaml" | xargs)" \
   'name: gcr.io/cloud-builders/docker entrypoint: chown args: [-R, 1000:1000, /workspace, /builder/home]'

@@ -127,7 +127,7 @@ repository's main release by digest and records it in tacplus-dev/build's generi
 repo <repo>
 branch main
 commit <40 hex>
-image us-docker.pkg.dev/jody1-328023/tacplus/<repo>:main-<commit, 12 hex>@sha256:<64 hex>
+image us-central1-docker.pkg.dev/tacplus-ci/releases/<repo>:main-<commit, 12 hex>@sha256:<64 hex>
 tacplus <40 hex> <image by digest>      the tacplus it was built with (tacplus-dev/looper#262)
 run <the pipeline>
 at <UTC time>

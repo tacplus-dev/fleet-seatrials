@@ -139,7 +139,7 @@ EOF
 chmod +x "$work/bin/curl" "$work/bin/kubectl"
 export PATH=$work/bin:$PATH STUB_LOG=$work/log STUB_RECORDS=$work/records STUB_STATE=$work/state
 export RELEASE_RECORDS=https://gitlab.example/api/v4/projects/1/packages/generic
-export RELEASE_REGISTRY=us-docker.pkg.dev/jody1-328023/tacplus
+export RELEASE_REGISTRY=us-central1-docker.pkg.dev/tacplus-ci/releases
 export CI_JOB_TOKEN=job-token-value
 mkdir -p "$STUB_STATE"
 
