@@ -6,17 +6,17 @@
 # No image: the fleet builds every image from the commit (images: source).
 releases:
   - name: kernel
-    commit: d989309fbdae7f5afcfb06a90e8a2c9de85817e2
+    commit: bb993c86a14a524ea41147b827c0331b42205162
   - name: opa
-    commit: 01420175387cd5e063e5df4918033cd9e862e02a
+    commit: 8ef536b37bd5ce400ca0cff9e6c560bc0235b345
   - name: gateway
     commit: c09edc6fcaf081c1d0f91edde1ed351337e928e2
   - name: eventbus
-    commit: f24841a18d906291af0f3ebeedc755143a2eb3ce
+    commit: 56f72d8147bb5f0d0bd18a250e808199aa323129
   - name: stratum
-    commit: 79375f7bd6a5dea8f6330ce1071d6f9c9eca3de0
+    commit: b5c1f484ac9231a6fa2729d4fd3b2a6bebd5eecf
   - name: oauth
-    commit: 2ffcad52252c7ecad6ded9acc4a3f157cc930cb4
+    commit: 94bba780dbd98e498b390c3549b5aa37134fcbb2
   - name: llmproxy
     commit: 2774138816e3e141595728bb8f636f03f3f4fe2b
   - name: doppelganger
@@ -28,4 +28,4 @@ releases:
   - name: pigeonhost
     commit: 3cef4e9f9d15ebcb18f74ffe2e8921a5123d5063
   - name: redo
-    commit: f888a1fc1f64d0fd867e04c2e7d337f5d57d0ec2
+    commit: 6ba811d8f9a07f04aa7a210367abdfd38b99dc1b
