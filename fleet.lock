@@ -84,11 +84,11 @@ services:
       pinned: true
     - name: doppelganger
       id: 101
-      version: main-232f274b9918
+      version: main-820b7c6832d7
       repo: https://github.com/tacplus-dev/doppelganger.git
-      commit: 232f274b99187ee9ea957098a891e5fc735effb4
+      commit: 820b7c6832d73f3462ba1f35be5ca6678f28fefa
       contract: https://github.com/tacplus-dev/doppelganger.git
-      contract_commit: 232f274b99187ee9ea957098a891e5fc735effb4
+      contract_commit: 820b7c6832d73f3462ba1f35be5ca6678f28fefa
       depends:
         - llmproxy
         - eventbus
@@ -97,11 +97,11 @@ services:
       pinned: true
     - name: tenantecho
       id: 103
-      version: main-aa2a9b1772db
+      version: main-fbbc1efd13e7
       repo: https://github.com/tacplus-dev/tenantecho.git
-      commit: aa2a9b1772db168e156b73ecefac15ae8cc3e713
+      commit: fbbc1efd13e79ec3c00dc779e437e0b2ef29db27
       contract: https://github.com/tacplus-dev/tenantecho.git
-      contract_commit: aa2a9b1772db168e156b73ecefac15ae8cc3e713
+      contract_commit: fbbc1efd13e79ec3c00dc779e437e0b2ef29db27
       depends:
         - coop
         - eventbus
@@ -116,11 +116,11 @@ services:
       pinned: true
     - name: coop
       id: 106
-      version: main-210d43e0e3ee
+      version: main-8b025fb83262
       repo: https://github.com/tacplus-dev/coop.git
-      commit: 210d43e0e3eec196aec9e4a8192885f779c0d141
+      commit: 8b025fb832629aa1d595e7794d17c6039593aa55
       contract: https://github.com/tacplus-dev/coop.git
-      contract_commit: 210d43e0e3eec196aec9e4a8192885f779c0d141
+      contract_commit: 8b025fb832629aa1d595e7794d17c6039593aa55
       depends:
         - kernel
         - eventbus
@@ -129,11 +129,11 @@ services:
       pinned: true
     - name: pigeonhost
       id: 107
-      version: main-3cef4e9f9d15
+      version: main-08c0e1b7f7ff
       repo: https://github.com/tacplus-dev/pigeon.git
-      commit: 3cef4e9f9d15ebcb18f74ffe2e8921a5123d5063
+      commit: 08c0e1b7f7ffc84cee371965e6fb84c40c4b4424
       contract: https://github.com/tacplus-dev/pigeon.git
-      contract_commit: 3cef4e9f9d15ebcb18f74ffe2e8921a5123d5063
+      contract_commit: 08c0e1b7f7ffc84cee371965e6fb84c40c4b4424
       depends:
         - coop
         - eventbus

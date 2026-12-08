@@ -20,12 +20,12 @@ releases:
   - name: llmproxy
     commit: 3684084b7ae589b01238e1c4bfdb3c3b9f627216
   - name: doppelganger
-    commit: 232f274b99187ee9ea957098a891e5fc735effb4
+    commit: 820b7c6832d73f3462ba1f35be5ca6678f28fefa
   - name: tenantecho
-    commit: aa2a9b1772db168e156b73ecefac15ae8cc3e713
+    commit: fbbc1efd13e79ec3c00dc779e437e0b2ef29db27
   - name: coop
-    commit: 210d43e0e3eec196aec9e4a8192885f779c0d141
+    commit: 8b025fb832629aa1d595e7794d17c6039593aa55
   - name: pigeonhost
-    commit: 3cef4e9f9d15ebcb18f74ffe2e8921a5123d5063
+    commit: 08c0e1b7f7ffc84cee371965e6fb84c40c4b4424
   - name: redo
     commit: 6ba811d8f9a07f04aa7a210367abdfd38b99dc1b
