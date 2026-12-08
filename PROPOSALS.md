@@ -527,6 +527,12 @@ the looper then marks it `promoted` or `declined` here with the date.
   Proposal: `apply` installs the operator's own chart in `tac-seatrials`, and the operator, under its own
   account, applies the release. Open: the operator image (tacplus-dev/operator#6) and what the render digest
   covers then.
+- **Read the tenant namespaces' Deployments and StatefulSets in the post-deploy checks** (2026-12-08, #141):
+  `deploy/checks.sh pods` and `tenant-pods` require each Deployment and StatefulSet to have its replicas Ready,
+  but deploymentproxy's `deploymentproxy-tenant-reader` ClusterRole grants the deploy account only `pods`,
+  `pods/log` and `events` in `tac-seatrials-<tid>`, so `tenant-pods` says the refusal there and judges the pods
+  alone until the Role grants `apps` `deployments`, `statefulsets` `get, list, watch` (read only):
+  tacplus-dev/deploymentproxy#65, then the cluster repo's copy of the Role (pinned by release today).
 - **Read the tenant namespaces' pods in the post-deploy checks** (2026-11-23, #4; taken up by #85, 2026-11-28):
   `deploy/checks.sh tenant-pods` (e2e `tenants/pods-ready`) and `apply`'s pod table read every tenant namespace
   `deploy/namespaces.sh` lists, but `seatrials-deploy` has its Role in `tac-seatrials` only and deploymentproxy

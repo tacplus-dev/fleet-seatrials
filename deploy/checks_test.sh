@@ -12,6 +12,9 @@
 # namespace's (people's and restore's too, #85), and fails, saying so, where
 # the deploy account may not. Both count no finished pod: a Job's that
 # Succeeded, or one Failed that its controller has replaced, which they name (#96).
+# Both require each Deployment and StatefulSet to have the replicas it wants Ready, not
+# only the pods that exist (#141: an evicted gateway never replaced left none), one
+# that wants none aside, and fail, saying so, where the deploy account may not read them.
 #
 #   deploy/checks_test.sh
 set -uo pipefail
@@ -25,7 +28,8 @@ alpha=$platform-741kqltx beta=$platform-ewqybj38 people=$platform-00000001 resto
 # kubectl answers for the platform namespace, and for a tenant namespace only
 # where STUB_TENANTS holds its pods: elsewhere the deploy account is forbidden,
 # as it is in the tenant namespaces until deploymentproxy binds it there. -A
-# would be forbidden.
+# would be forbidden. Deployments and StatefulSets the same, from STUB_WORKLOADS
+# and STUB_TENANTS' NAMESPACE.workloads.json.
 cat > "$work/bin/kubectl" <<EOF
 #!/usr/bin/env bash
 case "\$*" in
@@ -33,6 +37,14 @@ case "\$*" in
   "get pods -n $platform-"*" -o json")
     [ -f "\$STUB_TENANTS/\$4.json" ] && exec cat "\$STUB_TENANTS/\$4.json"
     echo "Error from server (Forbidden): pods is forbidden: User \"seatrials-deploy@tacplus-dev.iam.gserviceaccount.com\" cannot list resource \"pods\" in API group \"\" in the namespace \"\$4\"" >&2
+    exit 1 ;;
+  "get deployments,statefulsets -n $platform -o json")
+    [ -f "\$STUB_WORKLOADS" ] && exec cat "\$STUB_WORKLOADS"
+    echo "Error from server (Forbidden): deployments.apps is forbidden: User \"seatrials-deploy@tacplus-dev.iam.gserviceaccount.com\" cannot list resource \"deployments\" in API group \"apps\" in the namespace \"$platform\"" >&2
+    exit 1 ;;
+  "get deployments,statefulsets -n $platform-"*" -o json")
+    [ -f "\$STUB_TENANTS/\$4.workloads.json" ] && exec cat "\$STUB_TENANTS/\$4.workloads.json"
+    echo "Error from server (Forbidden): deployments.apps is forbidden: User \"seatrials-deploy@tacplus-dev.iam.gserviceaccount.com\" cannot list resource \"deployments\" in API group \"apps\" in the namespace \"\$4\"" >&2
     exit 1 ;;
   "get events -n $alpha --field-selector involvedObject.name=stratum-alpha-0 -o json")
     echo '{"items":[{"type":"Warning","reason":"BackOff","message":"Back-off restarting failed container stratum","lastTimestamp":"2026-11-28T17:00:00Z"}]}' ;;
@@ -79,6 +91,22 @@ pod() { # NAMESPACE NAME PHASE READY
     state: {waiting: {reason: "CrashLoopBackOff", message: "back-off 5m0s restarting failed container"}},
     lastState: {terminated: {reason: "Error", exitCode: 1}}}]'; } | jq -s '{items: .}' > "$work/pods-bad.json"
 echo '{"items": []}' > "$work/pods-none.json"
+# The issue's case (#141): the kernel Ready, the gateway's only pod evicted and never replaced.
+{ pod "$platform" kernel0-a Running True
+  pod "$platform" gateway0-old Failed False | jq '.status.reason = "Evicted"'; } | jq -s '{items: .}' > "$work/pods-evicted.json"
+
+workload() { # KIND NAME WANT(a number, or null: unset) READY(a number, or null: none yet)
+  jq -n --arg k "$1" --arg n "$2" --argjson w "$3" --argjson r "$4" \
+    '{kind: $k, metadata: {name: $n}, spec: {replicas: $w}, status: {readyReplicas: $r}} | del(.. | nulls)'
+}
+workloads() { jq -s '{kind: "List", items: .}'; }
+{ workload StatefulSet kernel0 1 1; workload Deployment tenantecho 1 1; } | workloads > "$work/workloads-ok.json"
+{ workload StatefulSet kernel0 1 1; workload Deployment gateway0 1 null; } | workloads > "$work/workloads-evicted.json"
+{ workload StatefulSet kernel0 2 1; workload Deployment tenantecho 1 1; } | workloads > "$work/workloads-short.json"
+{ workload StatefulSet kernel0 1 1; workload Deployment tenantecho 1 1; workload Deployment zero 0 null; } |
+  workloads > "$work/workloads-zero.json"
+{ workload StatefulSet kernel0 1 1; workload Deployment tenantecho null null; } | workloads > "$work/workloads-unset.json"
+{ workload StatefulSet kernel0 1 1; workload Deployment tenantecho 1 2; } | workloads > "$work/workloads-surge.json"
 
 # The tenant namespaces' pods: each tenant's Stratum, doppelganger and
 # tenantecho, people's Stratum, nothing in restore's.
@@ -86,9 +114,13 @@ mkdir -p "$work/tenants-ok" "$work/tenants-bad" "$work/tenants-empty" "$work/ten
 for t in alpha:"$alpha" beta:"$beta"; do
   { pod "${t#*:}" "stratum-${t%%:*}-0" Running True; pod "${t#*:}" doppelganger-7d9f-x2 Running True
     pod "${t#*:}" tenantecho-5c4b-q8 Running True; } | jq -s '{items: .}' > "$work/tenants-ok/${t#*:}.json"
+  { workload StatefulSet "stratum-${t%%:*}" 1 1; workload Deployment doppelganger 1 1; workload Deployment tenantecho 1 1; } |
+    workloads > "$work/tenants-ok/${t#*:}.workloads.json"
 done
 pod "$people" stratum-people-0 Running True | jq -s '{items: .}' > "$work/tenants-ok/$people.json"
+workload StatefulSet stratum-people 1 1 | workloads > "$work/tenants-ok/$people.workloads.json"
 echo '{"items": []}' > "$work/tenants-ok/$restore.json"
+echo '{"kind": "List", "items": []}' > "$work/tenants-ok/$restore.workloads.json"
 cp "$work/tenants-ok/"* "$work/tenants-bad/"
 { pod "$alpha" stratum-alpha-0 Running False | jq '.status.containerStatuses = [{name: "stratum", ready: false, restartCount: 4,
     state: {waiting: {reason: "CrashLoopBackOff", message: "back-off 2m40s restarting failed container"}},
@@ -97,7 +129,21 @@ cp "$work/tenants-ok/"* "$work/tenants-bad/"
   jq -s '{items: .}' > "$work/tenants-bad/$alpha.json"
 cp "$work/tenants-ok/"* "$work/tenants-empty/"
 echo '{"items": []}' > "$work/tenants-empty/$beta.json"
-cp "$work/tenants-ok/$platform-"* "$work/tenants-forbidden/"; rm "$work/tenants-forbidden/$people.json"
+{ workload StatefulSet stratum-beta 1 null; workload Deployment doppelganger 1 null; workload Deployment tenantecho 1 null; } |
+  workloads > "$work/tenants-empty/$beta.workloads.json"
+cp "$work/tenants-ok/$platform-"* "$work/tenants-forbidden/"; rm "$work/tenants-forbidden/$people."*json
+# The deploy account reads the pods but not the Deployments and StatefulSets (deploymentproxy's reader Role).
+mkdir -p "$work/tenants-pods-only" "$work/tenants-stratum-gone"
+cp "$work/tenants-ok/"* "$work/tenants-pods-only/"; rm "$work/tenants-pods-only/"*.workloads.json
+# The same, alpha's first pod not Ready: the pods are still judged where the workloads cannot be read.
+mkdir -p "$work/tenants-pods-only-notready"; cp "$work/tenants-pods-only/"* "$work/tenants-pods-only-notready/"
+jq '.items[0].status.conditions |= map(if .type == "Ready" then .status = "False" else . end)' \
+  "$work/tenants-pods-only/$alpha.json" > "$work/tenants-pods-only-notready/$alpha.json"
+# alpha's Stratum pod gone and not remade: its doppelganger and tenantecho Ready.
+cp "$work/tenants-ok/"* "$work/tenants-stratum-gone/"
+jq '.items |= map(select(.metadata.name | startswith("stratum") | not))' "$work/tenants-ok/$alpha.json" > "$work/tenants-stratum-gone/$alpha.json"
+{ workload StatefulSet stratum-alpha 1 0; workload Deployment doppelganger 1 1; workload Deployment tenantecho 1 1; } |
+  workloads > "$work/tenants-stratum-gone/$alpha.workloads.json"
 # Failed pods their Deployment already replaced, kept until pod GC (seatrials deploys U and V, 2026-11-29: #96).
 mkdir -p "$work/tenants-stale" "$work/tenants-only-failed"
 cp "$work/tenants-ok/"* "$work/tenants-stale/"
@@ -107,6 +153,7 @@ cp "$work/tenants-ok/"* "$work/tenants-stale/"
 cp "$work/tenants-ok/"* "$work/tenants-only-failed/"
 pod "$beta" doppelganger-684f859f64-p46bv Failed False | jq '.status.reason = "Evicted"' | jq -s '{items: .}' \
   > "$work/tenants-only-failed/$beta.json"
+cp "$work/tenants-empty/$beta.workloads.json" "$work/tenants-only-failed/"
 
 h=$work/http
 echo '{"issuer":"https://seatrials.tacplus.dev","jwks_uri":"https://seatrials.tacplus.dev/.well-known/jwks.json"}' \
@@ -169,7 +216,7 @@ run() {
   local args=() envs=()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do args+=("$1"); shift; done
   [ "${1:-}" = -- ] && { shift; envs=("$@"); }
-  out=$(env PATH="$work/bin:$PATH" STUB_PODS="$work/pods-ok.json" STUB_TENANTS="$work/tenants-ok" STUB_HTTP="$work/http" "${envs[@]}" \
+  out=$(env PATH="$work/bin:$PATH" STUB_PODS="$work/pods-ok.json" STUB_WORKLOADS="$work/workloads-ok.json" STUB_TENANTS="$work/tenants-ok" STUB_HTTP="$work/http" "${envs[@]}" \
     "$here/checks.sh" "${args[@]}" 2>&1)
   status=$?
   if { [ "$want" = pass ] && [ "$status" -ne 0 ]; } || { [ "$want" = fail ] && [ "$status" -eq 0 ]; } ||
@@ -189,6 +236,20 @@ run "pods: the running log when the ended run's cannot be had" fail "log| gatewa
 run "pods: none at all" fail "none in $platform" pods -- STUB_PODS="$work/pods-none.json"
 run "pods: the Ready pods are named" pass "all 2 Ready in $platform: kernel0-a, tenantecho-1" pods
 run "pods: no tenant namespace read" pass "all 2 Ready" pods -- STUB_TENANTS="$work/tenants-forbidden"
+run "pods: every workload has its replicas Ready, each named" pass \
+  "ok   pods: every workload has its replicas Ready in $platform: deployment/tenantecho 1/1, statefulset/kernel0 1/1" pods
+run "pods: a workload whose only pod was evicted and not replaced (#141)" fail \
+  "FAIL pods: workloads short of Ready replicas in $platform:
+       deployment/gateway0 (0 of 1 Ready)" pods -- STUB_PODS="$work/pods-evicted.json" STUB_WORKLOADS="$work/workloads-evicted.json"
+run "pods: and the evicted pod is still named, not counted" fail \
+  "terminated, not counted: $platform/gateway0-old (Failed, Evicted)" pods -- STUB_PODS="$work/pods-evicted.json" STUB_WORKLOADS="$work/workloads-evicted.json"
+run "pods: a StatefulSet that wants 2 with 1 Ready" fail "statefulset/kernel0 (1 of 2 Ready)" pods -- STUB_WORKLOADS="$work/workloads-short.json"
+run "pods: a workload that wants 0 replicas is not required" pass \
+  "every workload has its replicas Ready in $platform: deployment/tenantecho 1/1, statefulset/kernel0 1/1" pods -- STUB_WORKLOADS="$work/workloads-zero.json"
+run "pods: replicas unset is 1" fail "deployment/tenantecho (0 of 1 Ready)" pods -- STUB_WORKLOADS="$work/workloads-unset.json"
+run "pods: more Ready than wanted (a rollout's surge) is enough" pass "deployment/tenantecho 2/1" pods -- STUB_WORKLOADS="$work/workloads-surge.json"
+run "pods: a pod not Ready and its workload short both said" fail "statefulset/kernel0 (1 of 2 Ready)" pods -- \
+  STUB_PODS="$work/pods-bad.json" STUB_WORKLOADS="$work/workloads-short.json"
 run "tenant-pods: a tenant's pods all Ready, named in its namespace" pass \
   "tenant-pods: all 3 Ready in $alpha: doppelganger-7d9f-x2, stratum-alpha-0, tenantecho-5c4b-q8" tenant-pods
 run "tenant-pods: the other tenant's" pass "all 3 Ready in $beta: doppelganger-7d9f-x2, stratum-beta-0, tenantecho-5c4b-q8" tenant-pods
@@ -218,6 +279,19 @@ run "tenant-pods: and names them" fail \
 run "tenant-pods: a namespace the deploy account may not read" fail \
   "FAIL tenant-pods: $people: the deploy account may not read its pods" tenant-pods -- STUB_TENANTS="$work/tenants-forbidden"
 run "tenant-pods: says the API server's refusal" fail 'cannot list resource "pods"' tenant-pods -- STUB_TENANTS="$work/tenants-forbidden"
+run "tenant-pods: each tenant's workloads have their replicas Ready" pass \
+  "every workload has its replicas Ready in $alpha: deployment/doppelganger 1/1, deployment/tenantecho 1/1, statefulset/stratum-alpha 1/1" tenant-pods
+run "tenant-pods: restore's wants none" pass "tenant-pods: no workload in $restore wants a replica" tenant-pods
+run "tenant-pods: a tenant's Stratum with no pod at all" fail "statefulset/stratum-alpha (0 of 1 Ready)" tenant-pods -- \
+  STUB_TENANTS="$work/tenants-stratum-gone"
+run "tenant-pods: a namespace with no pod says its workloads short" fail "statefulset/stratum-beta (0 of 1 Ready)" tenant-pods -- \
+  STUB_TENANTS="$work/tenants-empty"
+run "tenant-pods: workloads the deploy account may not read are said, the pods judged alone (deploymentproxy#65)" pass \
+  "     tenant-pods: $alpha: the deploy account may not read its Deployments and StatefulSets (tacplus-dev/deploymentproxy#65), so only its pods are judged" tenant-pods -- STUB_TENANTS="$work/tenants-pods-only"
+run "tenant-pods: and the API server's refusal" pass 'cannot list resource "deployments"' tenant-pods -- STUB_TENANTS="$work/tenants-pods-only"
+run "tenant-pods: a pod not Ready still fails where the workloads cannot be read" fail "not Ready in $alpha" tenant-pods -- STUB_TENANTS="$work/tenants-pods-only-notready"
+run "pods: the platform namespace's workloads the deploy account may not read fail: its Role grants the read" fail \
+  "FAIL pods: $platform: the deploy account may not read its Deployments and StatefulSets" pods -- STUB_WORKLOADS=forbidden
 run "cert: verifies, not expiring" pass "subject=CN=seatrials.tacplus.dev" cert
 run "cert: expiring" fail "expires within 14 days" cert -- STUB_EXPIRING=1
 run "cert: does not verify" fail "does not serve a certificate that verifies" cert -- STUB_VERIFY=no

@@ -5,9 +5,10 @@
 # The post-deploy checks of seatrials, the deploy pipeline's test stage. Each
 # needs no person and prints no secret.
 #
-#   deploy/checks.sh pods          # every pod of the fleet's platform namespace Ready
-#   deploy/checks.sh tenant-pods   # every pod of each tenant namespace (people's and
-#                                  # restore's too) Ready, each namespace's named
+#   deploy/checks.sh pods          # every pod of the fleet's platform namespace Ready, and
+#                                  # each of its Deployments and StatefulSets with its replicas Ready
+#   deploy/checks.sh tenant-pods   # the same in each tenant namespace (people's and
+#                                  # restore's too), each namespace's pods named
 #   deploy/checks.sh cert          # the gateway serves a publicly trusted certificate
 #                                  # for the host, valid for CERT_MIN_DAYS (14) more days
 #   deploy/checks.sh jwks          # OIDC discovery names the host as issuer; its JWKS has keys
@@ -24,7 +25,9 @@ host=${SEATRIALS_HOST:-seatrials.tacplus.dev}
 # The platform namespace operator.yaml names (deploy/namespaces.sh, #4), where
 # the deploy account has its Role, and its tenant namespaces, deploymentproxy's,
 # where the deploy account reads pods, their logs and events only once
-# deploymentproxy binds it there (#85, tacplus-dev/deploymentproxy#39).
+# deploymentproxy binds it there (#85, tacplus-dev/deploymentproxy#39); its
+# Deployments and StatefulSets, which tenant-pods reads too (#141), not until
+# tacplus-dev/deploymentproxy#65 (until then it says so and judges the pods alone).
 namespace=${CHECK_NAMESPACE:-$("$here/deploy/namespaces.sh" platform)}
 min_days=${CERT_MIN_DAYS:-14}
 failed=0
@@ -70,7 +73,7 @@ pods_why() { # NAMESPACE PODS-JSON
 # unless EMPTY_WHY says why the namespace runs nothing. Finished is Succeeded or Failed: a Failed pod never runs
 # again, its controller has replaced it, and the cluster keeps it until pod GC (seatrials deploys U and V,
 # 2026-11-29, #96: the crash-loop of tacplus-dev/operator#61 left them). Each is named, not counted; its
-# replacement is, as any pod.
+# replacement is, as any pod. Then NAMESPACE's workloads (check_workloads): a pod never made is none of the above.
 check_pods() {
   local check=$1 ns=$2 empty_why=${3:-} json err not_ready total
   if ! json=$(kubectl get pods -n "$ns" -o json 2>/dev/null); then
@@ -89,13 +92,43 @@ check_pods() {
     | "\(.metadata.namespace)/\(.metadata.name) (\(.status.phase))"' <<<"$json")
   if [ "$total" -eq 0 ]; then
     if [ -n "$empty_why" ]; then good "$check: none in $ns ($empty_why)"; else bad "$check: none in $ns"; fi
-    return
+    check_workloads "$check" "$ns"; return
   fi
   if [ -n "$not_ready" ]; then
     bad "$check: not Ready in $ns:"; sed 's/^/       /' <<<"$not_ready"
-    pods_why "$ns" "$json"; return
+    pods_why "$ns" "$json"
+  else
+    good "$check: all $total Ready in $ns: $(jq -r '[.items[] | select(.status.phase | IN("Succeeded", "Failed") | not) | .metadata.name] | sort | join(", ")' <<<"$json")"
   fi
-  good "$check: all $total Ready in $ns: $(jq -r '[.items[] | select(.status.phase | IN("Succeeded", "Failed") | not) | .metadata.name] | sort | join(", ")' <<<"$json")"
+  check_workloads "$check" "$ns"
+}
+
+# check_workloads CHECK NAMESPACE: each Deployment and StatefulSet of NAMESPACE (what the operator renders there:
+# a service's, a tenant's Stratum) has as many Ready replicas as it wants. The pods that exist being Ready is not
+# enough (#141): a gateway evicted and not replaced, or never created, leaves no pod to be not Ready. One that
+# wants 0 replicas (spec.replicas unset is 1) is not required. Jobs are no workload: pigeons' run and finish.
+check_workloads() {
+  local check=$1 ns=$2 json err short
+  if ! json=$(kubectl get deployments,statefulsets -n "$ns" -o json 2>/dev/null); then
+    err=$(kubectl get deployments,statefulsets -n "$ns" -o json 2>&1 >/dev/null || true)
+    if [[ "$err" == *Forbidden* && "$ns" != "$namespace" ]]; then
+      # A tenant namespace: deploymentproxy's reader Role grants pods, their logs and events, not apps
+      # (tacplus-dev/deploymentproxy#65 asks for the read). Said, and the pods judged alone, as before #141;
+      # the moment the grant is live the read succeeds and the workloads are judged too.
+      echo "     $check: $ns: the deploy account may not read its Deployments and StatefulSets (tacplus-dev/deploymentproxy#65), so only its pods are judged:"
+    elif [[ "$err" == *Forbidden* ]]; then
+      bad "$check: $ns: the deploy account may not read its Deployments and StatefulSets, so whether each has its replicas is unknown (its Role grants the read: tacplus-dev/cluster's render):"
+    else bad "$check: $ns: its Deployments and StatefulSets cannot be read:"; fi
+    head -n3 <<<"$err" | cut -c1-400 | sed 's/^/       /'; return
+  fi
+  json=$(jq '[.items[] | {name: "\(.kind | ascii_downcase)/\(.metadata.name)",
+    want: (.spec.replicas // 1), ready: (.status.readyReplicas // 0)} | select(.want > 0)] | sort_by(.name)' <<<"$json")
+  short=$(jq -r '.[] | select(.ready < .want) | "\(.name) (\(.ready) of \(.want) Ready)"' <<<"$json")
+  if [ -n "$short" ]; then
+    bad "$check: workloads short of Ready replicas in $ns:"; sed 's/^/       /' <<<"$short"; return
+  fi
+  if [ "$(jq length <<<"$json")" -eq 0 ]; then good "$check: no workload in $ns wants a replica"; return; fi
+  good "$check: every workload has its replicas Ready in $ns: $(jq -r 'map("\(.name) \(.ready)/\(.want)") | join(", ")' <<<"$json")"
 }
 
 # Each tenant namespace of operator.yaml, people's and restore's (deploy/namespaces.sh): each tenant's Stratum,

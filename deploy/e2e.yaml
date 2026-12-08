@@ -33,13 +33,13 @@
 tests:
   # The fleet is up.
   - name: platform/pods-ready
-    what: every pod of the fleet's platform namespace is Ready
+    what: every pod of the fleet's platform namespace is Ready, and each of its Deployments and StatefulSets has the replicas it wants Ready
     owner: tacplus-dev/operator
     run: deploy/checks.sh pods
   # Each tenant's Stratum, doppelganger and tenantecho, and people's Stratum (#85). The deploy account reads the
   # tenant namespaces once deploymentproxy binds it there; until then the item waits, saying so.
   - name: tenants/pods-ready
-    what: every pod of each tenant namespace of the fleet (people's and restore's too) is Ready, each namespace's pods named, and why one is not
+    what: every pod of each tenant namespace of the fleet (people's and restore's too) is Ready, each namespace's pods named, and why one is not, and each of its Deployments and StatefulSets has the replicas it wants Ready
     owner: tacplus-dev/operator
     waits_on: [tacplus-dev/deploymentproxy#39, tacplus-dev/cluster#70]
     ready: |

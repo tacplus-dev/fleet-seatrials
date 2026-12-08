@@ -702,7 +702,13 @@ certificate and no account key is carried over.
   (#96). `apply` lists them after the platform's. Both need deploymentproxy to bind the deploy account read-only
   (pods, their logs, events) in the tenant namespaces (tacplus-dev/deploymentproxy#39, tacplus-dev/cluster#70):
   until then `apply` shows the refusal and the item waits, its ready check `kubectl auth can-i list pods` in
-  each tenant namespace.
+  each tenant namespace. Both then require each Deployment and StatefulSet of the namespace to have the
+  replicas it wants Ready (`.status.readyReplicas` against `.spec.replicas`, unset 1; one that wants 0 is not
+  required), not only the pods that exist: a gateway evicted and never replaced leaves no pod to be not Ready
+  (#141). The deploy account reads them in `tac-seatrials` (its Role); deploymentproxy's reader Role in the
+  tenant namespaces grants pods, their logs and events only (tacplus-dev/deploymentproxy#65 asks for the
+  read), so there `tenant-pods` says the deploy account may not read its Deployments and StatefulSets and
+  judges the pods alone, as before #141, until that Role grants them; the platform namespace's refusal fails.
 - **The certificate.** The move orders nothing: the certificate is the pipeline's (#35), a version of
   `tls-seatrials` the deploy installs, whatever the namespace. The duplicate-certificate budget that was nearly
   spent is the old letsencrypt's, for the set `seatrials.tacplus.dev`, which nothing orders any more. The `cert`
@@ -886,8 +892,8 @@ its token's namespace (#99). A failed connect gives the same text. So the eviden
   The gateway logs both only as `transport error`.
 
 The instance's log is read by its pods' label, `app=<instance>`: the deploy account may read pods and `pods/log`
-in a tenant's namespace (tacplus-dev/deploymentproxy#39, cluster#70), but not its Deployments. A refused read
-is said, and the failure stands.
+in a tenant's namespace (tacplus-dev/deploymentproxy#39, cluster#70), but not its Deployments
+(tacplus-dev/deploymentproxy#65). A refused read is said, and the failure stands.
 
 A `PingPigeon` (`rpcs/s2s`) that the gateway answers `Unavailable` also shows the hop behind the instance. The
 gateway can reach tenantecho and still lose the call: tenantecho asks coop for a pigeon, which coop runs as a Job
