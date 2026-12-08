@@ -4,7 +4,10 @@
 # Stamped as ci/heads.sh stamps a main build: its newest release tag reachable, then -seatrials-main
 # (ci/tools.sh and images/tacplus-build.cloudbuild.yaml give it; ci/fleet_lock_test.sh checks it). Before
 # the mains, v2.6.16 (7319ce5), stamped v2.6.16-seatrials (#1, #3). operator_commit is operator main
-# 0ccea54, whose pkg/helm/generator.go mounts each pod's bootstrap at /etc/tacplus/bootstrap.yaml too
+# ee60476 (tacplus-dev/operator#86): an operator that a kernel refuses the read of its tenant records
+# (PermissionDenied: no fleet-seatrials kernel's contract names the operator as an importer of
+# kernel.ConfigState) upgrades the release with operator.yaml's tenants alone instead of waiting forever,
+# which the first deploy of the mains did (tacplus-dev/tacplus#1169). Before it 0ccea54, whose pkg/helm/generator.go mounts each pod's bootstrap at /etc/tacplus/bootstrap.yaml too
 # (bootstrapConfigPath, tacplus-dev/operator#78): a chassis of tacplus 2.7 or later reads it there, and
 # boots without config otherwise (#115). Before it ae399c0 (operator#61, part 5, tacplus-dev/operator#66),
 # v0.3.0 plus tacplus-dev/operator#61, and v0.3.0 5e8e316 (#3, tacplus-dev/operator#58): each tenant's
@@ -13,7 +16,7 @@
 # (tacplus-dev/operator#47, #83) and the three hub/v0.1.0-volume-minimum fixes (tacplus-dev/operator#53).
 tacplus_commit: 5e7e5901
 tacplus_version: v2.8.0-seatrials-main
-operator_commit: 0ccea54586b461ef9c554245ef11e5e40f49e329
+operator_commit: ee60476d964970da4de7c6c3645695b44f7f727c
 launcher_commit: c575e147eeb1b5fc7f242a41578831f61bbcf708
 # The image of the operator chart's extract-config init container, which unpacks
 # the config bundle (deploy/apply.sh, #76): the chart says busybox:latest, and
