@@ -4,8 +4,9 @@
 #
 # Tests deploy/diagnose.sh (#140) against a stub kubectl that records every call (and the real jq, yq and
 # deploy/namespaces.sh): every namespace of operator.yaml has its ReplicaSets and pods listed; only the pod
-# that is not Ready is described, with its Environment and Environment Variables from values redacted, and
-# its containers' logs read, the current run's and the previous one's, the last 80 lines each; nothing asks
+# that is not Ready and the Ready one that restarted within the last hour are described, with their
+# Environment and Environment Variables from values redacted, and their containers' logs read, the current
+# run's and the previous one's, the last 80 lines each (a Ready pod whose restarts are older is not); nothing asks
 # kubectl for a Secret, a ConfigMap or YAML, and the pods' JSON is never printed; a namespace the deploy
 # account is refused is named and the rest still read; it exits 0 whatever kubectl does, and says how long
 # it took.
@@ -50,6 +51,9 @@ case "\$*" in
     echo 'Error from server (BadRequest): previous terminated container "migrate" in pod "web-new-7c9d-x2" not found' >&2; exit 1 ;;
   "logs -n $platform web-new-7c9d-x2 -c app --tail=80") echo "app: the run that is: waiting for kernel" ;;
   "logs -n $platform web-new-7c9d-x2 -c app --previous --tail=80") echo "app: the run that ended: no certificate at /tls/tls.crt" ;;
+  "describe pod -n $platform oauth0-r-9k") printf 'Name:             oauth0-r-9k\nStatus:           Running\nContainers:\n  app:\n    Environment:\n      FOO:          restartedsecretvalue\n' ;;
+  "logs -n $platform oauth0-r-9k -c app --tail=80") echo "app: serving since the launcher restarted me" ;;
+  "logs -n $platform oauth0-r-9k -c app --previous --tail=80") echo "launcher: health: 127.0.0.1:8444 not serving for 5m0s — killing child" ;;
   *) echo "unexpected kubectl \$*" >&2; exit 3 ;;
 esac
 EOF
@@ -70,7 +74,14 @@ pod() { # NAME READY: a pod of the platform namespace, whose spec holds an env v
     spec: {initContainers: [{name: "migrate"}], containers: [{name: "app", env: [{name: "FOO", value: "jsonsecretvalue"}]}]},
     status: {phase: "Running", conditions: [{type: "Ready", status: $r}]}}'
 }
+restarted() { # NAME RESTARTS FINISHED-AT: a Ready pod of the platform namespace (one container, app) whose last
+  # run ended at FINISHED-AT, RESTARTS times in all
+  pod "$1" True | jq --argjson n "$2" --arg at "$3" '.spec.initContainers = [] |
+    .status.containerStatuses = [{name: "app", restartCount: $n, lastState: {terminated: {finishedAt: $at}}}]'
+}
 { pod web-old-5f6b-q1 True; pod web-new-7c9d-x2 False; pod job-done False | jq '.status.phase = "Succeeded"'
+  restarted oauth0-r-9k 33 "$(date -u -d '-7 minutes' +%FT%TZ)"   # the launcher's kill loop: Ready between kills
+  restarted old-ok-2b 2 "$(date -u -d '-3 days' +%FT%TZ)"         # restarted long ago: serving, nothing to read
 } | jq -s '{items: .}' > "$work/pods.json"
 # kubectl describe pod as it prints one: a multi-line value goes on, indented, under its name.
 cat > "$work/describe" <<'EOF'
@@ -146,15 +157,20 @@ section "$platform" | grep -q 'event-40$' && section "$platform" | grep -q 'even
   section "$platform" | grep -q 'LAST SEEN' &&
   ok "the last 30 events, by time, with their header" || fail "events: $(section "$platform" | grep event)"
 
-[ "$(grep ' describe ' "$work/log")" = "--request-timeout=10s describe pod -n $platform web-new-7c9d-x2" ] &&
-  ok "only the pod that is not Ready is described (not the Ready one, not the Succeeded one)" ||
+[ "$(grep ' describe ' "$work/log")" = "--request-timeout=10s describe pod -n $platform web-new-7c9d-x2
+--request-timeout=10s describe pod -n $platform oauth0-r-9k" ] &&
+  ok "only the pod not Ready and the Ready one restarted within the hour are described (not the Ready one, not the one restarted days ago, not the Succeeded one)" ||
   fail "describe calls: $(grep describe "$work/log")"
+grep -q -- "--- Ready, but restarted within the last 60 min (33 restarts in all): kubectl describe pod oauth0-r-9k (environment values redacted)" "$work/out" &&
+  grep -q -- '--- not Ready: kubectl describe pod web-new-7c9d-x2' "$work/out" && ! grep -q 'old-ok-2b' "$work/out" &&
+  ok "a restarted pod's heading says so, with its restart count; the pod not Ready keeps its heading" ||
+  fail "headings: $(grep -- '--- .*describe pod' "$work/out")"
 grep -q '^ *FOO: <redacted>$' "$work/out" && grep -q '^ *PEM: <redacted>$' "$work/out" && grep -q '^ *BAR: <redacted>$' "$work/out" &&
   grep -q '^ *EMPTY: <redacted>$' "$work/out" && grep -q '^ *POD_IP: <redacted>$' "$work/out" &&
   ok "describe's Environment names are kept, their values <redacted>" || fail "environment: $(grep -A8 'Environment:$' "$work/out")"
 grep -q '^ *app-config: <redacted>$' "$work/out" && ! grep -q 'ConfigMap  Optional' "$work/out" &&
   ok "Environment Variables from: names kept, the rest <redacted>" || fail "env from: $(grep -A2 'Variables from' "$work/out")"
-leaked=$(grep -E 'supersecretvalue|secondlinesecret|BEGIN KEY|web-db|annotatedsecretvalue|jsonsecretvalue' "$work/out")
+leaked=$(grep -E 'supersecretvalue|secondlinesecret|BEGIN KEY|web-db|annotatedsecretvalue|jsonsecretvalue|restartedsecretvalue' "$work/out")
 [ -z "$leaked" ] && ok "no environment value is printed: describe's, a multi-line one's, the last applied configuration's, the pods' JSON" ||
   fail "printed: $leaked"
 grep -q '^ *Environment: *<none>$' "$work/out" && grep -q '^ *Mounts:$' "$work/out" && grep -q '/tls from tls (ro)' "$work/out" &&
@@ -163,10 +179,14 @@ grep -q '^ *Environment: *<none>$' "$work/out" && grep -q '^ *Mounts:$' "$work/o
 
 want=$(for c in migrate app; do
   echo "--request-timeout=10s logs -n $platform web-new-7c9d-x2 -c $c --tail=80"
-  echo "--request-timeout=10s logs -n $platform web-new-7c9d-x2 -c $c --previous --tail=80"; done)
+  echo "--request-timeout=10s logs -n $platform web-new-7c9d-x2 -c $c --previous --tail=80"; done
+  echo "--request-timeout=10s logs -n $platform oauth0-r-9k -c app --tail=80"
+  echo "--request-timeout=10s logs -n $platform oauth0-r-9k -c app --previous --tail=80")
 [ "$(grep ' logs ' "$work/log")" = "$want" ] &&
-  ok "each container of the pod not Ready, by name, has its log read, current and previous, --tail=80, and no other pod's" ||
+  ok "each container of the pod not Ready and of the restarted one, by name, has its log read, current and previous, --tail=80, and no other pod's" ||
   fail "logs calls: $(grep ' logs ' "$work/log")"
+grep -q '| launcher: health: 127.0.0.1:8444 not serving for 5m0s' "$work/out" &&
+  ok "the restarted pod's previous run's log is printed (why the launcher killed it)" || fail "restarted logs: $(grep -A1 'oauth0-r-9k/app (previous' "$work/out")"
 grep -q 'logs web-new-7c9d-x2/app (previous run, last 80 lines)' "$work/out" && grep -q '| app: the run that ended: no certificate' "$work/out" &&
   grep -q '| app: the run that is: waiting for kernel' "$work/out" && grep -q 'logs web-new-7c9d-x2/migrate (current run' "$work/out" &&
   ok "the logs are printed, each container and run named" || fail "logs: $(section "$platform")"

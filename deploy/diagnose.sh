@@ -10,9 +10,11 @@
 #   - its ReplicaSets and pods (kubectl get rs,pods -o wide): an old ReplicaSet Ready beside a new one not;
 #   - its last 30 events, by time;
 #   - for each pod that is not Ready (as deploy/checks.sh decides it: not Succeeded or Failed, and no
-#     Ready=True condition), kubectl describe pod, with every Environment and Environment Variables from
-#     value printed as <redacted> (the names kept), and the last 80 lines of each of its containers' logs,
-#     the current run's and the previous one's.
+#     Ready=True condition), and for each pod that is Ready but one of whose containers ended a run within
+#     the last hour (a service the launcher kills and restarts every few minutes is Ready between the kills;
+#     its previous run's log says why), kubectl describe pod, with every Environment and Environment
+#     Variables from value printed as <redacted> (the names kept), and the last 80 lines of each of its
+#     containers' logs, the current run's and the previous one's.
 #
 # Nothing else: no Secret, no ConfigMap (a tenant's config holds credentials), no pod as YAML or JSON (its
 # env values). Where the deploy account is refused (a tenant namespace before deploymentproxy binds it
@@ -24,6 +26,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 started=$SECONDS
 tail_lines=80
 events=30
+restart_window=3600 # seconds: a Ready pod whose container ended a run this recently is described too
 
 echo "=== deploy/diagnose.sh: the fleet's pods, read-only, because the test job failed (#140)"
 echo "=== (no Secret, ConfigMap or pod YAML is read; describe's environment values are <redacted>)"
@@ -76,11 +79,19 @@ redact() {
     { print }'
 }
 
-# not_ready PODS-JSON: each pod not Ready, a line NAME CONTAINER..., its init containers first.
-not_ready() {
-  jq -r '.items[] | select(.status.phase | IN("Succeeded", "Failed") | not)
-    | select([.status.conditions[]? | select(.type == "Ready" and .status == "True")] | length == 0)
-    | [.metadata.name, (.spec.initContainers[]?.name), (.spec.containers[]?.name)] | join(" ")' <<<"$1"
+# to_describe PODS-JSON: each pod to describe, a line WHY RESTARTS NAME CONTAINER... (its init containers
+# first): WHY is not-Ready (no Ready=True condition; RESTARTS 0), or restarted (Ready, but a container of its
+# ended a run less than restart_window seconds ago; RESTARTS the sum of its containers' restart counts). A
+# pod Ready whose last restart is older is nothing to read: it is serving.
+to_describe() {
+  jq -r --argjson window "$restart_window" '.items[] | select(.status.phase | IN("Succeeded", "Failed") | not)
+    | (([.status.conditions[]? | select(.type == "Ready" and .status == "True")] | length) > 0) as $ready
+    | ([.status.containerStatuses[]?, .status.initContainerStatuses[]? | .lastState.terminated.finishedAt? // empty
+        | try fromdateiso8601 catch empty | select(. > (now - $window))] | length) as $recent
+    | ([.status.containerStatuses[]?, .status.initContainerStatuses[]? | .restartCount? // 0] | add // 0) as $restarts
+    | select(($ready | not) or $recent > 0)
+    | [(if $ready then "restarted" else "not-Ready" end), ($restarts | tostring), .metadata.name,
+       (.spec.initContainers[]?.name), (.spec.containers[]?.name)] | join(" ")' <<<"$1"
 }
 
 # logs NAMESPACE POD CONTAINER [--previous]: the last lines of the container's log; none of the run before
@@ -114,14 +125,18 @@ diagnose() { # NAMESPACE
   else
     { head -n1 <<<"$out"; tail -n +2 <<<"$out" | tail -n "$events"; } | cut -c1-1000 | sed 's/^/    /'
   fi
-  # The pods once more, to decide which is not Ready: read here, never printed (they hold env values).
+  # The pods once more, to decide which to describe: read here, never printed (they hold env values).
   if ! json=$(k get pods -n "$ns" -o json 2>"$err"); then
     refused "$ns" "its pods" "$(cat "$err")"; rm -f "$err"; return
   fi
   rm -f "$err"
-  while read -r pod containers; do
+  while read -r why restarts pod containers; do
     [ -n "$pod" ] || continue
-    echo "  --- not Ready: kubectl describe pod $pod (environment values redacted)"
+    if [ "$why" = restarted ]; then
+      echo "  --- Ready, but restarted within the last $((restart_window / 60)) min ($restarts restarts in all): kubectl describe pod $pod (environment values redacted)"
+    else
+      echo "  --- not Ready: kubectl describe pod $pod (environment values redacted)"
+    fi
     err=$(mktemp)
     if out=$(k describe pod -n "$ns" "$pod" 2>"$err"); then
       redact <<<"$out" | cut -c1-1000 | sed 's/^/    /'
@@ -131,7 +146,7 @@ diagnose() { # NAMESPACE
       logs "$ns" "$pod" "$c"
       logs "$ns" "$pod" "$c" --previous
     done
-  done < <(not_ready "$json")
+  done < <(to_describe "$json")
 }
 
 if [ $# -gt 0 ]; then
