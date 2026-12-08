@@ -97,11 +97,11 @@ services:
       pinned: true
     - name: tenantecho
       id: 103
-      version: main-e1b546ff42bc
+      version: main-dd6cf295cd82
       repo: https://github.com/tacplus-dev/tenantecho.git
-      commit: e1b546ff42bcbfef26e0db8aae2ba79259011608
+      commit: dd6cf295cd820035885510fc284de046e9dd222b
       contract: https://github.com/tacplus-dev/tenantecho.git
-      contract_commit: e1b546ff42bcbfef26e0db8aae2ba79259011608
+      contract_commit: dd6cf295cd820035885510fc284de046e9dd222b
       depends:
         - coop
         - eventbus
@@ -116,11 +116,11 @@ services:
       pinned: true
     - name: coop
       id: 106
-      version: main-8a71ec442105
+      version: main-cbf39e2bc7ed
       repo: https://github.com/tacplus-dev/coop.git
-      commit: 8a71ec4421057aa0e32473a7200e9df14b4736cc
+      commit: cbf39e2bc7ed5ba54e97d3b6b9fdf300b00dd884
       contract: https://github.com/tacplus-dev/coop.git
-      contract_commit: 8a71ec4421057aa0e32473a7200e9df14b4736cc
+      contract_commit: cbf39e2bc7ed5ba54e97d3b6b9fdf300b00dd884
       depends:
         - kernel
         - eventbus
