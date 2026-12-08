@@ -342,6 +342,11 @@ check "the user step creates build, uid and gid 1000, when the base image has no
 check "a service build's first step hands /workspace and \$HOME to it" \
   "$(awk '/^steps:/ { s = 1 } s && /^  - id: / { n++ } s && n == 1 && /^    (name|entrypoint|args):/' "$here/service.cloudbuild.yaml" | xargs)" \
   'name: gcr.io/cloud-builders/docker entrypoint: chown args: [-R, 1000:1000, /workspace, /builder/home]'
+# gateway's release builds need more than E2_HIGHCPU_8's 8 GB (the first build on
+# the mains died there, INTERNAL_ERROR mid-compile; tacplus-dev/tacplus#1169): every
+# service builds on the default pool's largest machine, 32 vCPUs and 32 GB.
+check "a service build runs on E2_HIGHCPU_32, 32 GB for gateway's release builds" \
+  "$(sed -n 's/^  machineType: //p' "$here/service.cloudbuild.yaml")" E2_HIGHCPU_32
 
 # A service's Dockerfile builds as it does in its own CI (#69): not on the
 # BuildKit of Cloud Build's docker daemon, whose old dockerfile frontend cannot

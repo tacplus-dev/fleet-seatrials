@@ -158,6 +158,12 @@ steps:
         retry docker buildx imagetools create --prefer-index \
           --tag="$$repo:${_FLEET_COMMIT}" --tag="$$repo:local" --tag="$$repo:fp-${_FINGERPRINT}" $$sources
         docker buildx imagetools inspect "$$repo:fp-${_FINGERPRINT}"
+# The default pool's largest machine, 32 vCPUs and 32 GB. gateway's two release
+# builds (x86_64 and aarch64, cargo's release profile over gateway-model and the
+# binary's link) outgrew E2_HIGHCPU_8's 8 GB: on main 7975bf2 Cloud Build ended
+# that build mid-compile with INTERNAL_ERROR and a log cut at gateway-model while
+# the other 13 passed in minutes (tacplus-dev/tacplus#1169). A build is billed
+# for its own minutes, and the Go and Java ones take few.
 options:
-  machineType: E2_HIGHCPU_8
+  machineType: E2_HIGHCPU_32
 timeout: 3600s
