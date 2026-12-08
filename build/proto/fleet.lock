@@ -55,11 +55,11 @@ services:
       pinned: true
     - name: stratum
       id: 34
-      version: main-af97b6d3fa12
+      version: main-f027cda51c65
       repo: https://github.com/tacplus-dev/stratum.git
-      commit: af97b6d3fa1215245168ca8c16cf65362f4f79fe
+      commit: f027cda51c6533b6901a33d20966f8d7a251a80a
       contract: https://github.com/tacplus-dev/stratum.git
-      contract_commit: af97b6d3fa1215245168ca8c16cf65362f4f79fe
+      contract_commit: f027cda51c6533b6901a33d20966f8d7a251a80a
       inputs_digest: f6fe63f08afca5a34d7b63d2a4e7a70cd4b6717103e76d017ea7f9aa978dc837
       pinned: true
     - name: oauth

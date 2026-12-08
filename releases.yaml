@@ -14,7 +14,7 @@ releases:
   - name: eventbus
     commit: aba47f8bb3dbc7f6c83b20bf4b130e0bfa642952
   - name: stratum
-    commit: af97b6d3fa1215245168ca8c16cf65362f4f79fe
+    commit: f027cda51c6533b6901a33d20966f8d7a251a80a
   - name: oauth
     commit: 91e18051beeb2d55a64be86095485695ec2fb0d5
   - name: llmproxy
