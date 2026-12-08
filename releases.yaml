@@ -14,11 +14,11 @@ releases:
   - name: eventbus
     commit: aba47f8bb3dbc7f6c83b20bf4b130e0bfa642952
   - name: stratum
-    commit: c08b9a2854d2fc43cb6ffa6a569db0ed0473fe7d
+    commit: af97b6d3fa1215245168ca8c16cf65362f4f79fe
   - name: oauth
     commit: a7a6f61fee4302cb1c5d595c4d7012627c9d3131
   - name: llmproxy
-    commit: ed8d8e0d8a3ff3caf31c176ca57006a8e7dd1b5b
+    commit: 9f4a5c138b653ff39d36a4be779c5e2a5f1b6fc1
   - name: doppelganger
     commit: 67a2023f6a6eb97d6b4fd4778a7d5790efd4b1e0
   - name: tenantecho
