@@ -8,9 +8,9 @@ releases:
   - name: kernel
     commit: bb993c86a14a524ea41147b827c0331b42205162
   - name: opa
-    commit: 8ef536b37bd5ce400ca0cff9e6c560bc0235b345
+    commit: 43f144cfc222978f391218c8c18d379de9398d4e
   - name: gateway
-    commit: c09edc6fcaf081c1d0f91edde1ed351337e928e2
+    commit: efe090f5dd12081484a9b3389b289e7d92835ac1
   - name: eventbus
     commit: 56f72d8147bb5f0d0bd18a250e808199aa323129
   - name: stratum
@@ -18,7 +18,7 @@ releases:
   - name: oauth
     commit: 94bba780dbd98e498b390c3549b5aa37134fcbb2
   - name: llmproxy
-    commit: 2774138816e3e141595728bb8f636f03f3f4fe2b
+    commit: 3684084b7ae589b01238e1c4bfdb3c3b9f627216
   - name: doppelganger
     commit: 232f274b99187ee9ea957098a891e5fc735effb4
   - name: tenantecho

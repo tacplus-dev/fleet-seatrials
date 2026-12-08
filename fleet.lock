@@ -21,22 +21,22 @@ services:
       pinned: true
     - name: opa
       id: 29
-      version: main-8ef536b37bd5
+      version: main-43f144cfc222
       repo: https://github.com/tacplus-dev/opa.git
-      commit: 8ef536b37bd5ce400ca0cff9e6c560bc0235b345
+      commit: 43f144cfc222978f391218c8c18d379de9398d4e
       contract: https://github.com/tacplus-dev/opa.git
-      contract_commit: 8ef536b37bd5ce400ca0cff9e6c560bc0235b345
+      contract_commit: 43f144cfc222978f391218c8c18d379de9398d4e
       depends:
         - kernel
       inputs_digest: f6fe63f08afca5a34d7b63d2a4e7a70cd4b6717103e76d017ea7f9aa978dc837
       pinned: true
     - name: gateway
       id: 7
-      version: main-c09edc6fcaf0
+      version: main-efe090f5dd12
       repo: https://github.com/tacplus-dev/gateway.git
-      commit: c09edc6fcaf081c1d0f91edde1ed351337e928e2
+      commit: efe090f5dd12081484a9b3389b289e7d92835ac1
       contract: https://github.com/tacplus-dev/gateway.git
-      contract_commit: c09edc6fcaf081c1d0f91edde1ed351337e928e2
+      contract_commit: efe090f5dd12081484a9b3389b289e7d92835ac1
       depends:
         - kernel
         - eventbus
@@ -75,11 +75,11 @@ services:
       pinned: true
     - name: llmproxy
       id: 75
-      version: main-2774138816e3
+      version: main-3684084b7ae5
       repo: https://github.com/tacplus-dev/llmproxy.git
-      commit: 2774138816e3e141595728bb8f636f03f3f4fe2b
+      commit: 3684084b7ae589b01238e1c4bfdb3c3b9f627216
       contract: https://github.com/tacplus-dev/llmproxy.git
-      contract_commit: 2774138816e3e141595728bb8f636f03f3f4fe2b
+      contract_commit: 3684084b7ae589b01238e1c4bfdb3c3b9f627216
       inputs_digest: cdd1ea9c91dff53a4cce75358895ce658f1f96030684cb784e500d8f3a59ee10
       pinned: true
     - name: doppelganger
