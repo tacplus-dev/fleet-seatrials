@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 Jody Scott
+# SPDX-License-Identifier: Apache-2.0
+#
+# Tests deploy/diagnose.sh (#140) against a stub kubectl that records every call (and the real jq, yq and
+# deploy/namespaces.sh): every namespace of operator.yaml has its ReplicaSets and pods listed; only the pod
+# that is not Ready is described, with its Environment and Environment Variables from values redacted, and
+# its containers' logs read, the current run's and the previous one's, the last 80 lines each; nothing asks
+# kubectl for a Secret, a ConfigMap or YAML, and the pods' JSON is never printed; a namespace the deploy
+# account is refused is named and the rest still read; it exits 0 whatever kubectl does, and says how long
+# it took.
+#
+#   deploy/diagnose_test.sh
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+failed=0
+fail() { echo "FAIL $*"; failed=1; }
+ok() { echo "ok   $*"; }
+mkdir -p "$work/bin"
+platform=$("$here/namespaces.sh" platform)
+mapfile -t namespaces < <("$here/namespaces.sh")
+forbidden=${namespaces[1]}
+
+# The platform namespace: web's old ReplicaSet Ready, its new one's pod not Ready (an init container, and app,
+# which has restarted); the other namespaces empty, but one the deploy account is refused. STUB_FAIL_ALL: every
+# call fails.
+cat > "$work/bin/kubectl" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "\$STUB_LOG"
+[ -z "\${STUB_FAIL_ALL:-}" ] || { echo "The connection to the server localhost:8080 was refused" >&2; exit 1; }
+[ "\$1" = --request-timeout=10s ] && shift
+ns=; prev=
+for a in "\$@"; do [ "\$prev" = -n ] && ns=\$a; prev=\$a; done
+if [ "\$ns" = "$forbidden" ]; then
+  echo "Error from server (Forbidden): \$2 is forbidden: User \"seatrials-deploy@tacplus-dev.iam.gserviceaccount.com\" cannot list resource \"\$2\" in API group \"\" in the namespace \"\$ns\"" >&2
+  exit 1
+fi
+case "\$*" in
+  "get rs,pods -n $platform -o wide") cat "$work/listing" ;;
+  "get rs,pods -n "*" -o wide") echo "No resources found in \$ns namespace." >&2 ;;
+  "get events -n $platform --sort-by=.lastTimestamp") cat "$work/events" ;;
+  "get events -n "*) echo "No resources found in \$ns namespace." >&2 ;;
+  "get pods -n $platform -o json") cat "$work/pods.json" ;;
+  "get pods -n "*" -o json") echo '{"apiVersion": "v1", "items": []}' ;;
+  "describe pod -n $platform web-new-7c9d-x2") cat "$work/describe" ;;
+  "logs -n $platform web-new-7c9d-x2 -c migrate --tail=80") echo "migrate: done" ;;
+  "logs -n $platform web-new-7c9d-x2 -c migrate --previous --tail=80")
+    echo 'Error from server (BadRequest): previous terminated container "migrate" in pod "web-new-7c9d-x2" not found' >&2; exit 1 ;;
+  "logs -n $platform web-new-7c9d-x2 -c app --tail=80") echo "app: the run that is: waiting for kernel" ;;
+  "logs -n $platform web-new-7c9d-x2 -c app --previous --tail=80") echo "app: the run that ended: no certificate at /tls/tls.crt" ;;
+  *) echo "unexpected kubectl \$*" >&2; exit 3 ;;
+esac
+EOF
+chmod +x "$work/bin/kubectl"
+
+cat > "$work/listing" <<'EOF'
+NAME                                DESIRED   CURRENT   READY   AGE   CONTAINERS   IMAGES        SELECTOR
+replicaset.apps/web-old-5f6b        1         1         1       2d    app          web:1         app=web
+replicaset.apps/web-new-7c9d        1         1         0       9m    app          web:2         app=web
+NAME                   READY   STATUS                  RESTARTS      AGE   IP          NODE
+pod/web-old-5f6b-q1    1/1     Running                 0             2d    10.0.0.4    n1
+pod/web-new-7c9d-x2    0/1     Init:CrashLoopBackOff   6 (1m ago)    9m    10.0.0.5    n2
+EOF
+{ echo "LAST SEEN   TYPE      REASON    OBJECT                MESSAGE"
+  for i in $(seq 1 40); do echo "${i}m         Warning   BackOff   pod/web-new-7c9d-x2   event-$i"; done; } > "$work/events"
+pod() { # NAME READY: a pod of the platform namespace, whose spec holds an env value
+  jq -n --arg ns "$platform" --arg n "$1" --arg r "$2" '{metadata: {namespace: $ns, name: $n},
+    spec: {initContainers: [{name: "migrate"}], containers: [{name: "app", env: [{name: "FOO", value: "jsonsecretvalue"}]}]},
+    status: {phase: "Running", conditions: [{type: "Ready", status: $r}]}}'
+}
+{ pod web-old-5f6b-q1 True; pod web-new-7c9d-x2 False; pod job-done False | jq '.status.phase = "Succeeded"'
+} | jq -s '{items: .}' > "$work/pods.json"
+# kubectl describe pod as it prints one: a multi-line value goes on, indented, under its name.
+cat > "$work/describe" <<'EOF'
+Name:             web-new-7c9d-x2
+Namespace:        tac-seatrials
+Annotations:      kubectl.kubernetes.io/last-applied-configuration: {"spec":{"containers":[{"env":[{"name":"FOO","value":"annotatedsecretvalue"}]}]}}
+Status:           Pending
+Init Containers:
+  migrate:
+    Image:          web:2
+    State:          Terminated
+    Environment:    <none>
+    Mounts:         <none>
+Containers:
+  app:
+    Image:          web:2
+    State:          Waiting
+      Reason:       PodInitializing
+    Environment Variables from:
+      app-config  ConfigMap  Optional: false
+    Environment:
+      FOO:          supersecretvalue
+      PEM:          -----BEGIN KEY-----
+                    secondlinesecret
+      BAR:          <set to the key 'password' in secret 'web-db'>  Optional: false
+      EMPTY:
+      POD_IP:        (v1:status.podIP)
+    Mounts:
+      /tls from tls (ro)
+Conditions:
+  Type              Status
+  Ready             False
+Events:
+  Type     Reason   Age   From     Message
+  Warning  BackOff  1m    kubelet  Back-off restarting failed container migrate
+EOF
+
+run() { # ENV... : deploy/diagnose.sh, its output in $work/out, its kubectl calls in $work/log, its exit in $rc
+  : > "$work/log"
+  rc=0
+  env STUB_LOG="$work/log" PATH="$work/bin:$PATH" "$@" "$here/diagnose.sh" > "$work/out" 2>&1 || rc=$?
+}
+section() { # NAMESPACE: the output's section of NAMESPACE
+  awk -v h="===== namespace $1" '$0 == h { f = 1; next } /^===== / { f = 0 } f' "$work/out"
+}
+
+run
+[ "$rc" = 0 ] && ok "it exits 0 though kubectl is refused a namespace (Forbidden)" || fail "exit $rc: $(cat "$work/out")"
+head -n1 "$work/out" | grep -q 'because the test job failed (#140)' &&
+  ok "it says at the top what it is and why (#140)" || fail "its first line: $(head -n1 "$work/out")"
+grep -qE '^=== deploy/diagnose.sh: done in [0-9]+s$' "$work/out" && [ "$(tail -n1 "$work/out" | cut -c1-28)" = "=== deploy/diagnose.sh: done" ] &&
+  ok "it ends saying how long it took" || fail "no runtime line last: $(tail -n2 "$work/out")"
+missing=
+for ns in "${namespaces[@]}"; do
+  grep -qx "===== namespace $ns" "$work/out" && grep -qx -- "--request-timeout=10s get rs,pods -n $ns -o wide" "$work/log" ||
+    missing="$missing $ns"
+done
+[ -z "$missing" ] && [ "${#namespaces[@]}" -ge 4 ] &&
+  ok "each of the ${#namespaces[@]} namespaces of operator.yaml has its ReplicaSets and pods listed (get rs,pods -o wide)" ||
+  fail "not listed:$missing"
+section "$platform" | grep -q 'replicaset.apps/web-old-5f6b' && section "$platform" | grep -q 'pod/web-new-7c9d-x2 .*Init:CrashLoopBackOff' &&
+  ok "the listing shows the old ReplicaSet beside the new one's pod not Ready" || fail "listing: $(section "$platform")"
+section "$forbidden" | grep -q "$forbidden: the deploy account may not read its ReplicaSets or pods here (deploymentproxy binds it there: tacplus-dev/deploymentproxy#39)" &&
+  section "$forbidden" | grep -q 'Error from server (Forbidden)' &&
+  ok "a namespace the deploy account is refused is named, with kubectl's refusal" || fail "forbidden: $(section "$forbidden")"
+[ "$(grep -c -- " -n $forbidden " "$work/log")" = 3 ] && [ "$(section "$forbidden" | grep -c 'the deploy account may not read')" = 3 ] &&
+  ok "a refused read does not skip the namespace's others: rs,pods, events and pods each tried, each refusal named" ||
+  fail "in $forbidden: $(grep -- " -n $forbidden " "$work/log")"
+[ "$(grep -n "===== namespace ${namespaces[2]}" "$work/out" | cut -d: -f1)" -gt "$(grep -n "===== namespace $forbidden" "$work/out" | cut -d: -f1)" ] 2>/dev/null &&
+  grep -qx -- "--request-timeout=10s get pods -n ${namespaces[-1]} -o json" "$work/log" &&
+  ok "after a refused namespace it goes on to the next" || fail "it stopped at $forbidden: $(tail -n5 "$work/out")"
+section "$platform" | grep -q 'event-40$' && section "$platform" | grep -q 'event-11$' && ! section "$platform" | grep -q 'event-10$' &&
+  section "$platform" | grep -q 'LAST SEEN' &&
+  ok "the last 30 events, by time, with their header" || fail "events: $(section "$platform" | grep event)"
+
+[ "$(grep ' describe ' "$work/log")" = "--request-timeout=10s describe pod -n $platform web-new-7c9d-x2" ] &&
+  ok "only the pod that is not Ready is described (not the Ready one, not the Succeeded one)" ||
+  fail "describe calls: $(grep describe "$work/log")"
+grep -q '^ *FOO: <redacted>$' "$work/out" && grep -q '^ *PEM: <redacted>$' "$work/out" && grep -q '^ *BAR: <redacted>$' "$work/out" &&
+  grep -q '^ *EMPTY: <redacted>$' "$work/out" && grep -q '^ *POD_IP: <redacted>$' "$work/out" &&
+  ok "describe's Environment names are kept, their values <redacted>" || fail "environment: $(grep -A8 'Environment:$' "$work/out")"
+grep -q '^ *app-config: <redacted>$' "$work/out" && ! grep -q 'ConfigMap  Optional' "$work/out" &&
+  ok "Environment Variables from: names kept, the rest <redacted>" || fail "env from: $(grep -A2 'Variables from' "$work/out")"
+leaked=$(grep -E 'supersecretvalue|secondlinesecret|BEGIN KEY|web-db|annotatedsecretvalue|jsonsecretvalue' "$work/out")
+[ -z "$leaked" ] && ok "no environment value is printed: describe's, a multi-line one's, the last applied configuration's, the pods' JSON" ||
+  fail "printed: $leaked"
+grep -q '^ *Environment: *<none>$' "$work/out" && grep -q '^ *Mounts:$' "$work/out" && grep -q '/tls from tls (ro)' "$work/out" &&
+  grep -q 'Back-off restarting failed container migrate' "$work/out" &&
+  ok "the rest of describe is printed as it is" || fail "describe: $(section "$platform")"
+
+want=$(for c in migrate app; do
+  echo "--request-timeout=10s logs -n $platform web-new-7c9d-x2 -c $c --tail=80"
+  echo "--request-timeout=10s logs -n $platform web-new-7c9d-x2 -c $c --previous --tail=80"; done)
+[ "$(grep ' logs ' "$work/log")" = "$want" ] &&
+  ok "each container of the pod not Ready, by name, has its log read, current and previous, --tail=80, and no other pod's" ||
+  fail "logs calls: $(grep ' logs ' "$work/log")"
+grep -q 'logs web-new-7c9d-x2/app (previous run, last 80 lines)' "$work/out" && grep -q '| app: the run that ended: no certificate' "$work/out" &&
+  grep -q '| app: the run that is: waiting for kernel' "$work/out" && grep -q 'logs web-new-7c9d-x2/migrate (current run' "$work/out" &&
+  ok "the logs are printed, each container and run named" || fail "logs: $(section "$platform")"
+grep -A1 'logs web-new-7c9d-x2/migrate (previous run' "$work/out" | grep -q '(none: .*previous terminated container "migrate"' &&
+  ! grep -q 'may not read the logs' "$work/out" &&
+  ok "a container with no previous run says so, harmlessly" || fail "no previous: $(grep -A2 'migrate (previous' "$work/out")"
+
+asked=$(grep -iE 'secret|configmap|yaml|-o json .*-l|get all' "$work/log")
+[ -z "$asked" ] && [ -s "$work/log" ] && ! grep -v -- '^--request-timeout=10s \(get \(rs,pods\|events\|pods\) -n\|describe pod -n\|logs -n\) ' "$work/log" | grep -q . &&
+  ok "kubectl is asked for no Secret, no ConfigMap, no YAML: only rs,pods, events, pods' JSON, describe pod and logs" ||
+  fail "kubectl asked: $asked $(grep -v -- '^--request-timeout=10s \(get \(rs,pods\|events\|pods\) -n\|describe pod -n\|logs -n\) ' "$work/log")"
+
+run STUB_FAIL_ALL=1
+[ "$rc" = 0 ] && grep -q "${namespaces[-1]}: its ReplicaSets or pods cannot be read" "$work/out" &&
+  grep -qE '^=== deploy/diagnose.sh: done in [0-9]+s$' "$work/out" &&
+  ok "it exits 0, every namespace said, when kubectl fails on every call" || fail "every call failing: exit $rc: $(tail -n5 "$work/out")"
+
+[ "$failed" = 0 ] && echo "all passed" || { echo "diagnose tests failed"; exit 1; }
