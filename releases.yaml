@@ -8,7 +8,7 @@ releases:
   - name: kernel
     commit: a43e582aa0dc4da3b02f67f820e05424483e6213
   - name: opa
-    commit: 697e3d742695f7e5675bf0a2db99ba8664807cd9
+    commit: 49ca4f01869a21658b02e178e573f622103bc4f1
   - name: gateway
     commit: bcab66aad929307392b75e078c03455a51230513
   - name: eventbus
@@ -16,16 +16,16 @@ releases:
   - name: stratum
     commit: af97b6d3fa1215245168ca8c16cf65362f4f79fe
   - name: oauth
-    commit: a7a6f61fee4302cb1c5d595c4d7012627c9d3131
+    commit: 91e18051beeb2d55a64be86095485695ec2fb0d5
   - name: llmproxy
     commit: 9f4a5c138b653ff39d36a4be779c5e2a5f1b6fc1
   - name: doppelganger
-    commit: 67a2023f6a6eb97d6b4fd4778a7d5790efd4b1e0
+    commit: 2b08654950f4c81ea6093678e1a476c83f24208b
   - name: tenantecho
-    commit: dd6cf295cd820035885510fc284de046e9dd222b
+    commit: 8d640c974f4874496eb0bcd416938df1aa41aead
   - name: coop
     commit: cbf39e2bc7ed5ba54e97d3b6b9fdf300b00dd884
   - name: pigeonhost
-    commit: 734243627ecd2f392a8ed107ddfd799e4bf4e31b
+    commit: 1510d14806e4c53719b4f7a2a1fe10176592d7c5
   - name: redo
     commit: e991893006c28a25929e79c9c9840c740d2abbde
