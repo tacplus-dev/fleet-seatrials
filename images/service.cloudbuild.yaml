@@ -137,6 +137,12 @@ steps:
             go) mkdir -p bin && cp ".fleet/out/$$arch/${_SERVICE}" "bin/${_SERVICE}" ;;
             rust) mkdir -p target/release && cp ".fleet/out/$$arch/${_SERVICE}" "target/release/${_SERVICE}" ;;
           esac
+          # Since their release shape (looper#287: one buildx build for both
+          # platforms from what the gates built) the Dockerfiles copy the binary
+          # by TARGETARCH from bin/<service>-linux-<arch> (opa#34, oauth, redo,
+          # gateway#75, llmproxy#85): the same bytes there too; older shapes
+          # keep the paths above.
+          case "${_LANG}" in go|rust) mkdir -p bin && cp ".fleet/out/$$arch/${_SERVICE}" "bin/${_SERVICE}-linux-$$arch" ;; esac
           image=$$repo:fp-${_FINGERPRINT}-$$arch
           docker buildx build --builder fleet --platform "linux/$$arch" --provenance=false --load \
             --build-arg=VERSION=${_FLEET_COMMIT} --build-arg=VCS_REF=${_COMMIT} --build-arg=TARGETARCH=$$arch \

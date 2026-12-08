@@ -68,3 +68,4 @@ Append-only: add entries at the end, never edit or remove one (CI enforces it). 
 - 2026-11-30 looper issue client-steps: ping as a tenant credential is refused, 'route field tenant is empty; it must name the target tenant id' (the client never sets the tid) (#95)
 - 2026-12-02 looper issue main is red, no change caused it: full red on main-green f8e1175 too (#111)
 - 2026-12-02 looper issue ci/tools.sh cannot build the client: coop@0.2 now resolves to v0.2.3, which needs tacplus 2.7 (the fleet pins 2.6.16) (#113)
+- 2026-12-08 looper issue images: the image step also places each platform's binary at bin/<service>-linux-<arch>, where the services' release-shape Dockerfiles copy it by TARGETARCH (opa#34, oauth, redo, gateway#75, llmproxy#85; looper#287); the older paths stay (tacplus-dev/tacplus#1169)
