@@ -70,18 +70,24 @@ tests:
     what: Google knows seatrials' OAuth client (oauth.yaml's client_id), and every redirect URI oauth may send it is registered (#46)
     owner: tacplus-dev/fleet-seatrials
     run: deploy/google-client.sh client
+  # Since kernel#70 (kernel bb993c86, in the fleet since 2026-12-08) kernel refuses a sign-in into a tenant it holds no
+  # sign-in settings for, fail closed; the settings reach it only by the tenant's Stratum's push of a record nothing
+  # in this fleet may write yet (#139: the writer is a decision). Until a seeding step exists (deploy/tenant-settings.sh,
+  # the name #139 reserves for it) ada's and bo's sign-ins are refused 403 by design, so the two items wait.
   - name: signin/google-session
     what: a Google-shaped user signs in through the gateway (test IdP) and gets a kernel session whose access token verifies with the host's JWKS
     owner: tacplus-dev/oauth
-    waits_on: ["#27"]
+    waits_on: ["#27", "#139"]
     ready: &test-idp-seeds |
       [ -n "${TEST_IDP_SEED:-}" ] && [ -n "${TEST_IDP_CLIENT_SEED:-}" ] ||
         { echo "the test IdP's seeds are not in this job's environment (the secret test-idp-seeds; docs/deploy-pipeline.md, the test IdP)"; false; }
+      [ -x deploy/tenant-settings.sh ] ||
+        { echo "nothing in this fleet writes a tenant's sign-in settings yet, so kernel refuses every sign-in into alpha and beta (kernel#70, #139)"; false; }
     run: python3 test-idp/testidp.py tacplus "${SEATRIALS_HOST:-seatrials.tacplus.dev}" https://idp.test.tacplus.dev:8443/realms/google <(yq -o=json . test-idp/realms/google.yaml) ada@alpha.test
   - name: signin/microsoft-session
     what: a Microsoft-shaped user signs in through the gateway (test IdP) and gets a kernel session
     owner: tacplus-dev/oauth
-    waits_on: ["#27"]
+    waits_on: ["#27", "#139"]
     ready: *test-idp-seeds
     run: python3 test-idp/testidp.py tacplus "${SEATRIALS_HOST:-seatrials.tacplus.dev}" https://idp.test.tacplus.dev:8443/realms/microsoft <(yq -o=json . test-idp/realms/microsoft.yaml) bo@beta.test
   # cy@personal.test is a personal account: no tenant claims its realm or domain, and kernel's people issuers are
