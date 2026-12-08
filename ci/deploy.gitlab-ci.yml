@@ -32,7 +32,8 @@
 #             which applies that render as its own account; protected environment seatrials.
 #             Never an older set than the one deployed, which it records once applied (#82)
 #   test      the functional end-to-end suite (deploy/e2e.yaml), its report as the job's JUnit report; its RPC
-#             items as the fleet's root credential (#88)
+#             items as the fleet's root credential (#88). When it fails, the fleet's pods at the end of its log,
+#             read-only (deploy/diagnose.sh, #140)
 #
 # The heads run (#112, ci/heads.sh; FLEET_HEADS 1, from a schedule described `heads…`): the same
 # pipeline on every component's head. tools reads the heads (tacplus's, the operator's and every
@@ -458,6 +459,12 @@ test:
       export SCHEMATIC_LOCAL_IMAGES=$REGISTRY
       bin/schematic-operator generate >/dev/null
       E2E_CONFIGS=$PWD/deploy/bootstrap/configs E2E_JUNIT=$CI_PROJECT_DIR/e2e.xml E2E_RESULTS=$CI_PROJECT_DIR/e2e.json deploy/e2e.sh
+  # When the job failed, the fleet's pods as the cluster sees them, at the end of its log (#140,
+  # deploy/diagnose.sh): nobody else can see the cluster. Read-only, as the deploy account; no key material.
+  # after_script runs in a shell of its own, so it signs in again (ci_gcp, ci_kube), in a subshell that may
+  # exit, and nothing it does changes the job's verdict.
+  after_script:
+    - cd src && [ "$CI_JOB_STATUS" = failed ] && (source ci/lib.sh && ci_gcp && ci_kube && deploy/diagnose.sh) || true
   # The functional suite's report (deploy/e2e.yaml), the evidence: GitLab's
   # test report, every item by name, a waiting one as skipped; and each item's
   # result with its owner, for the heads run's report (#112).

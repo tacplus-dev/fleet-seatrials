@@ -23,8 +23,9 @@
 # init-secrets job refuse a job that still holds a GitLab variable of the old
 # way (#44); `ci_crypto root` places the root credential alone, in the job's
 # SEATRIALS_HOME, for the client-steps job (#77). ci_heads puts the heads run's
-# overlay in the checkout, and does nothing outside that run (#112). Needs
-# bash, yq and openssl.
+# overlay in the checkout, and does nothing outside that run (#112). The test
+# job's after_script runs deploy/diagnose.sh, signed in again, only when the job
+# failed, and exits 0 whatever happens (#140). Needs bash, yq and openssl.
 #
 #   ci/lib_test.sh
 set -uo pipefail
@@ -417,5 +418,43 @@ else
   ! grep -q 'next ran' "$work/out" && grep -q 'no heads to deploy' "$work/out" && ok "ci_heads fails with no heads, saying so" ||
     fail "ci_heads with no heads: $(cat "$work/out")"
 fi
+
+# --- the test job's after_script: the fleet's pods when it failed (#140) --------
+
+# Run as the runner runs after_script, in a shell of its own with the job's variables: when the job failed
+# (CI_JOB_STATUS), deploy/diagnose.sh on the cluster as the deploy account, signed in again, no key material
+# read; otherwise nothing at all. It exits 0 whatever happens: it never changes the job's verdict.
+printf '#!/usr/bin/env bash\necho "diagnose.sh ran on $(kubectl config current-context)"; [ -z "${DIAG_FAIL:-}" ] || exit 1\n' \
+  > "$src/deploy/diagnose.sh"
+chmod +x "$src/deploy/diagnose.sh"
+after=$(yq '.test.after_script | join("\n")' "$here/ci/deploy.gitlab-ci.yml")
+seatrials=GCP_DEPLOY_SA=seatrials-deploy@tacplus-dev.iam.gserviceaccount.com
+if job "$seatrials" CI_JOB_STATUS=failed -- "$after"; then
+  grep -qx 'diagnose.sh ran on gke_p_us-central1-a_dev' "$work/out" &&
+    grep -q '^gcloud container clusters get-credentials dev ' "$work/log/gcloud" &&
+    ! grep -q '^gcloud secrets' "$work/log/gcloud" &&
+    ok "test's after_script, the job failed: deploy/diagnose.sh on the cluster, signed in again, no secret read" ||
+    fail "test's after_script, failed: $(cat "$work/out"; cat "$work/log/gcloud")"
+else
+  fail "test's after_script, failed, exits non-zero: $(cat "$work/out")"
+fi
+for status in success canceled; do
+  if job "$seatrials" CI_JOB_STATUS=$status -- "$after"; then
+    ! grep -q 'diagnose.sh ran' "$work/out" && [ ! -e "$work/log/gcloud" ] &&
+      ok "test's after_script, the job $status: nothing runs, not even a sign-in" ||
+      fail "test's after_script, $status: $(cat "$work/out")"
+  else
+    fail "test's after_script, $status, exits non-zero: $(cat "$work/out")"
+  fi
+done
+for refusal in GKE_REFUSE=1 GCP_ID_TOKEN= DIAG_FAIL=1; do
+  if job "$seatrials" CI_JOB_STATUS=failed "$refusal" -- "$after"; then
+    ok "test's after_script exits 0 when the job failed and $refusal"
+  else
+    fail "test's after_script, failed and $refusal, exits non-zero: $(cat "$work/out")"
+  fi
+done
+grep -q 'kube: no credentials for the cluster' <(job "$seatrials" CI_JOB_STATUS=failed GKE_REFUSE=1 -- "$after"; cat "$work/out") &&
+  ok "test's after_script says why when the cluster refuses it" || fail "test's after_script, refused: $(cat "$work/out")"
 
 [ "$failed" = 0 ] && echo "lib tests passed" || { echo "lib tests failed"; exit 1; }

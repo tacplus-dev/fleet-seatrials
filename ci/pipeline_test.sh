@@ -65,6 +65,14 @@ check "test follows apply" '.test.needs | index("apply") != null'
 check "test runs the functional suite, deploy/e2e.sh (#17)" '.test.script | join("\n") | test("deploy/e2e.sh")'
 check "test publishes the suite's JUnit report, failed or not" \
   '.test.artifacts.when == "always" and (.test.artifacts.reports.junit | tostring | test("e2e"))'
+# When test fails, the fleet's pods at the end of its log (#140): after_script, which runs whatever happened, in a
+# shell of its own, runs deploy/diagnose.sh only when CI_JOB_STATUS is failed, signed in again as the deploy
+# account (no key material: no ci_crypto), and its exit is always 0 (ci/lib_test.sh runs it).
+check "test's after_script runs deploy/diagnose.sh, only when the job failed, never changing its verdict (#140)" \
+  '.test.after_script | length == 1 and (.[0] | test("^cd src && \\[ \"\\$CI_JOB_STATUS\" = failed \\] && \\(source ci/lib.sh && ci_gcp && ci_kube && deploy/diagnose.sh\\) \\|\\| true$"))'
+check "no job but test runs deploy/diagnose.sh, and nothing reads key material in an after_script" \
+  '([to_entries[] | select([.value.script[]?, .value.after_script[]?] | join("\n") | test("deploy/diagnose.sh")) | .key] == ["test"]) and
+   ([to_entries[] | .value.after_script[]? | select(test("ci_crypto|ci_cert|ci_test_idp_seeds|ci_google_signin"))] | length == 0)'
 
 check "the security job runs ci/security.sh with the pinned tools (#36)" \
   '.security.script | join("\n") | test("ci/security.sh")'
