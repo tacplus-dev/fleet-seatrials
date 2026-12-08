@@ -116,11 +116,11 @@ services:
       pinned: true
     - name: coop
       id: 106
-      version: main-617a588ef794
+      version: main-8a71ec442105
       repo: https://github.com/tacplus-dev/coop.git
-      commit: 617a588ef7946a5bf77fb01c0ca479b9cfdb9956
+      commit: 8a71ec4421057aa0e32473a7200e9df14b4736cc
       contract: https://github.com/tacplus-dev/coop.git
-      contract_commit: 617a588ef7946a5bf77fb01c0ca479b9cfdb9956
+      contract_commit: 8a71ec4421057aa0e32473a7200e9df14b4736cc
       depends:
         - kernel
         - eventbus
