@@ -87,3 +87,4 @@ Append-only: add entries at the end, never edit or remove one (CI enforces it). 
 - 2026-12-09 project looper locks relocked on redo 9230235, llmproxy dd54d4a, gateway 2ee9af7 (Cargo.lock serde 1.0.230: 1.0.229 yanked, the release scan's cargo-deny fails it) and on the hub's merges doppelganger 1e127e9 (tacplus-dev/doppelganger#33) and pigeon e9fc876 (tacplus-dev/pigeon#25); protos unchanged
 
 - 2026-12-09: relock on kernel 0776fa3 (kernel#42: FencedLock's Raft on the authenticated member port), coop 72bcd46 (coop#35: pigeon_scheduling) and images/pins.yaml operator_commit 283de27 (operator#89: the pigeon Jobs scheduled as the tenant workloads; kernel's NetworkPolicy admits the member port): the fix of seatrials' last failing item, rpcs/s2s.
+- 2026-12-09: relocked on kernel 82fc650 (its release on 0776fa3 was red on a distroless glibc CVE; 82fc650 accepts it on that base digest until 12-16).
