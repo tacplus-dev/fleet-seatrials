@@ -25,7 +25,9 @@
 # (tacplus-dev/operator#47, #83) and the three hub/v0.1.0-volume-minimum fixes (tacplus-dev/operator#53).
 tacplus_commit: 591a2681
 tacplus_version: v2.8.0-seatrials-main
-operator_commit: ce45b00243ec54fbefcf75cba44a94d74eedf72a
+# operator 283de27 (2026-12-09): the tenant scheduling helper renders coop's pigeon_scheduling (operator#89, coop#35: the
+# pigeon Jobs schedule) and the kernel NetworkPolicy admits kernel's member port 5003 (kernel#42, kernel 0776fa3 locked here).
+operator_commit: 283de27da0c2d33a98af18d8ad6b174474783125
 launcher_commit: c575e147eeb1b5fc7f242a41578831f61bbcf708
 # The image of the operator chart's extract-config init container, which unpacks
 # the config bundle (deploy/apply.sh, #76): the chart says busybox:latest, and

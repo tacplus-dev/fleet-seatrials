@@ -7,17 +7,17 @@ registries:
 services:
     - name: kernel
       id: 8
-      version: main-d9df7a3908f6
+      version: main-0776fa390ad7
       repo: https://github.com/tacplus-dev/kernel.git
-      commit: d9df7a3908f6285c15672fb2371bdc5362238baa
+      commit: 0776fa390ad7ccc187950cb3be1d63a6c17a5cef
       contract: https://github.com/tacplus-dev/kernel.git
-      contract_commit: d9df7a3908f6285c15672fb2371bdc5362238baa
+      contract_commit: 0776fa390ad7ccc187950cb3be1d63a6c17a5cef
       depends:
         - opa
         - oauth
         - stratum
         - eventbus
-      inputs_digest: f6fe63f08afca5a34d7b63d2a4e7a70cd4b6717103e76d017ea7f9aa978dc837
+      inputs_digest: 2582240c50c1f0f0f44718352bc17d9bfc934e990ed6332bdcae8b975fdf5da4
       pinned: true
     - name: opa
       id: 29
@@ -28,19 +28,19 @@ services:
       contract_commit: efe1f98cc0986764afa4ca8768e8c73f9b054c4f
       depends:
         - kernel
-      inputs_digest: f6fe63f08afca5a34d7b63d2a4e7a70cd4b6717103e76d017ea7f9aa978dc837
+      inputs_digest: 2582240c50c1f0f0f44718352bc17d9bfc934e990ed6332bdcae8b975fdf5da4
       pinned: true
     - name: gateway
       id: 7
-      version: main-2ee9af7d5bef
+      version: main-9006119a8be1
       repo: https://github.com/tacplus-dev/gateway.git
-      commit: 2ee9af7d5bef8040165c578cf8ed06515cd2093c
+      commit: 9006119a8be1b156ba9ade52b6505428f1d49d4d
       contract: https://github.com/tacplus-dev/gateway.git
-      contract_commit: 2ee9af7d5bef8040165c578cf8ed06515cd2093c
+      contract_commit: 9006119a8be1b156ba9ade52b6505428f1d49d4d
       depends:
         - kernel
         - eventbus
-      inputs_digest: f6fe63f08afca5a34d7b63d2a4e7a70cd4b6717103e76d017ea7f9aa978dc837
+      inputs_digest: 2582240c50c1f0f0f44718352bc17d9bfc934e990ed6332bdcae8b975fdf5da4
       pinned: true
     - name: eventbus
       id: 18
@@ -51,7 +51,7 @@ services:
       contract_commit: accd6046e9d6cf40d8a9017db98f5cf21b51f8fd
       depends:
         - kernel
-      inputs_digest: f6fe63f08afca5a34d7b63d2a4e7a70cd4b6717103e76d017ea7f9aa978dc837
+      inputs_digest: 2582240c50c1f0f0f44718352bc17d9bfc934e990ed6332bdcae8b975fdf5da4
       pinned: true
     - name: stratum
       id: 34
@@ -60,7 +60,7 @@ services:
       commit: 08462d8c413cd6dd9dbdfa4b402fc173ff3d9a1d
       contract: https://github.com/tacplus-dev/stratum.git
       contract_commit: 08462d8c413cd6dd9dbdfa4b402fc173ff3d9a1d
-      inputs_digest: f6fe63f08afca5a34d7b63d2a4e7a70cd4b6717103e76d017ea7f9aa978dc837
+      inputs_digest: 2582240c50c1f0f0f44718352bc17d9bfc934e990ed6332bdcae8b975fdf5da4
       pinned: true
     - name: oauth
       id: 21
@@ -71,7 +71,7 @@ services:
       contract_commit: 6459886d3cdf9fbb95a863ba88d81c5e7592a859
       depends:
         - kernel
-      inputs_digest: 6f6f890c52c8fbdf7a7bf96f32cd4cfb1c98ebf4a96abb58b31163596333c8d5
+      inputs_digest: f18180ae067e159e0c5f984824e501f73664b0342e4a7f3082581d993086cea6
       pinned: true
     - name: llmproxy
       id: 75
@@ -93,7 +93,7 @@ services:
         - llmproxy
         - eventbus
         - stratum
-      inputs_digest: 8baaad5734c4744370789d9abe82e35f48554ec887a92bf675d27bd678692b89
+      inputs_digest: 71ad233547c4c89176b321213e6c4d67728a5fcf82f9beb004b6682ea96e5d8a
       pinned: true
     - name: tenantecho
       id: 103
@@ -106,7 +106,7 @@ services:
         - coop
         - eventbus
         - stratum
-      inputs_digest: 356851353e474057f0f42b855826974e18e227ad88563f88ef53cf4804f93a45
+      inputs_digest: b147907a1c66ee56ce4fcf82a3bc9977bbcd51d9148e03106a4f35ed6a3f9bad
       contribute:
         webapp:
             dir: web
@@ -116,16 +116,16 @@ services:
       pinned: true
     - name: coop
       id: 106
-      version: main-e78c8af043fb
+      version: main-72bcd46f327b
       repo: https://github.com/tacplus-dev/coop.git
-      commit: e78c8af043fb6927c89443d1d6c1781e42247b4b
+      commit: 72bcd46f327b5d2381d6f57e4a185a9801f59e92
       contract: https://github.com/tacplus-dev/coop.git
-      contract_commit: e78c8af043fb6927c89443d1d6c1781e42247b4b
+      contract_commit: 72bcd46f327b5d2381d6f57e4a185a9801f59e92
       depends:
         - kernel
         - eventbus
         - stratum
-      inputs_digest: 5de3d026a4fee4351e0bf891729bd0f1bf8ccce1ec77ab313fc54d48f56635ba
+      inputs_digest: 6af527f253eaca185ebec13d3b20911f9dda809d420c5ac6795cebdb9746cd63
       pinned: true
     - name: pigeonhost
       id: 107
@@ -137,7 +137,7 @@ services:
       depends:
         - coop
         - eventbus
-      inputs_digest: c0b0fdbdab35b631454c36bb7c22e8e8476f822e30dbe70173f952b0ab47ed5e
+      inputs_digest: 24440ab3df99dbd575c137a2c61896928f9b5cb0bf4e60950ce61c5e5fdadb83
       pinned: true
     - name: redo
       id: 108
@@ -148,7 +148,7 @@ services:
       contract_commit: 9230235aa1b2b870d3a2af6ec6ba75d62a9d78ef
       depends:
         - kernel
-      inputs_digest: 7effd36b71b1d845e547371cf20f6d26909a1f5f4107f723f4a44bcad858c8f0
+      inputs_digest: 1ce5375846fd6dedf7a1a94bb1615d84b17585db7954c20577d8ca2906789a77
       pinned: true
 launcher:
     version: 0.1.0
