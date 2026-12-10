@@ -1053,8 +1053,12 @@ fails "trace-ready: eventbus refusing every watch waits, naming its missing kern
 [ ! -e "$work/home/e2e-trace-ready.token" ] && ok "trace-ready leaves no trace token behind" || fail "trace-ready left its token"
 
 fresh
+# The stub mints exp = now + 3600 and the item reads exp - now a moment later: 3599 when a second turns between.
 fails "trace-expiry-ready: an hour's token waits, saying the item cannot wait for it" trace-expiry-ready \
-  "kernel's trace tokens expire 3600s after they are minted (kernel#113: exp is iat + 3600, and no shorter lifetime can be asked for), longer than the item may wait (480s)"
+  "s after they are minted (kernel#113: exp is iat + 3600, and no shorter lifetime can be asked for), longer than the item may wait (480s)"
+grep -qE "kernel's trace tokens expire (3599|3600)s after they are minted" "$work/out" &&
+  ok "trace-expiry-ready: the token's lifetime is named (3600s, or 3599s a second later)" ||
+  fail "trace-expiry-ready: no lifetime of 3600s (or 3599s) in: $(grep 'expire' "$work/out")"
 passes "trace-expiry-ready: a token the item can wait for" trace-expiry-ready -- STUB_TRACE_TTL=3
 fresh
 passes "trace-expiry: a watch ends at its token's exp, and one opened after it is refused Unauthenticated" trace-expiry \
