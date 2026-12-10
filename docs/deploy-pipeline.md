@@ -54,7 +54,7 @@ runs tacplus-dev/looper#49's floor itself (#36; tacplus-dev/roadmap
 
 The tools are pinned in [`ci/tools.sh`](../ci/tools.sh), each by module version and module hash, and all built
 with one pinned Go toolchain, not the CI image's go: the standard library is in every binary, and a fixed
-vulnerability in it fails the job (#49: GO-2026-6859, fixed in go1.27.4). Each binary is refused unless it reports
+vulnerability in it fails the job (#49: GO-2026-6859, fixed in go1.27.4; GO-2026-7038, -7049 and -7051, fixed in go1.27.5). Each binary is refused unless it reports
 that toolchain. lego is built from source as its release builds it, because its release binary's standard library
 had that vulnerability. opa, gitleaks, osv-scanner and Trivy are built
 from source, each in a module of its own that raises a dependency with a fixed vulnerability its release doesn't

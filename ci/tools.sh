@@ -49,7 +49,7 @@ gitleaks_version=v8.30.1 gitleaks_h1=h1:PmEvCfVI7ti9dV3s5aMZUY7sS2GxRvG3yzih7E+c
 govulncheck_version=v1.9.0 govulncheck_h1=h1:12VaqnI9kJfqwRoPptxoqsUhQtdfrSbdksT7X/KY/sc=
 osv_version=v2.7.0 osv_h1=h1:7aOrJ9vB7qbzxC3R+QCXs03SHQiRuM80RJdqZhUEl2g=
 trivy_version=v0.76.2 trivy_h1=h1:RYBcQklHCFOHg/sfYSfe8v4/W5H2rAZrP5THPWY5F+A=
-go_toolchain=go1.27.4   # every tool's: GO-2026-6859 (net/http) is fixed in go1.27.4 (#49)
+go_toolchain=go1.27.5   # every tool's: GO-2026-6859 (#49), GO-2026-7038/7049/7051 fixed in go1.27.5
 # The fixed dependency versions (#40), each MODULE@VERSION=H1. Drop one from a tool once its release requires it.
 compress_fix=github.com/klauspost/compress@v1.20.3=h1:zWNoFqq/lSuYQRim3dUXlXeA0IqwuZGicdG5ZTfY5j4=   # GO-2026-6865, fixed in v1.20.2
 brotli_fix=github.com/andybalholm/brotli@v1.2.8=h1:H9F6r7RNwzSRsx/lytpIYkbjNFMt2yNBwsJ2+0gpx78=   # GO-2026-6888, fixed in v1.2.7
