@@ -394,9 +394,10 @@ s2s() {
     routed tenantecho "$t" pingpigeon --as "e2e-$t" --tenant "$(tid "$t")" "e2e s2s $t"
     unwatch_pigeons
     served "$t" || die "pingpigeon as e2e-$t: served by $(jq -r '.served_by // "nobody"' <<<"$out"), not $t's instance"
-    [ "$(jq -r '.result // empty' <<<"$out")" = pong ] ||
-      die "pingpigeon as e2e-$t: the pigeon answered $(jq -c '.result // null' <<<"$out"), not \"pong\""
-    say "pingpigeon as e2e-$t: pigeon $(jq -r '.pigeon_spiffe_id // "?"' <<<"$out") answered pong (tenantecho to coop)"
+    # echo.ping's result is its request (tacplus-dev/pigeon README, internal/host Echo): the message comes back.
+    [ "$(jq -r '.result // empty' <<<"$out")" = "e2e s2s $t" ] ||
+      die "pingpigeon as e2e-$t: the pigeon answered $(jq -c '.result // null' <<<"$out"), not the request \"e2e s2s $t\""
+    say "pingpigeon as e2e-$t: pigeon $(jq -r '.pigeon_spiffe_id // "?"' <<<"$out") echoed the request (tenantecho to coop)"
   done
 }
 

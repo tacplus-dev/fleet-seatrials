@@ -9,7 +9,7 @@
 # one that does not: a pair the kernel refuses (every tenant item then fails
 # with that reason, the pairs made once), a ping another tenant serves, a ping
 # to another tenant answered or failing for another reason, a pigeon that does
-# not answer pong, a sub-tenant not listed or not deleted, and a kernel that
+# not echo the request, a sub-tenant not listed or not deleted, and a kernel that
 # loses its tenants or does not come back. A sub-tenant an earlier run left is
 # deleted first. Through tenantecho's test surface (tacplus-dev/tenantecho#19), a
 # stub record store per tenant: each record item passes on a store that keeps
@@ -43,7 +43,7 @@ real_sleep=$(command -v sleep)
 # STUB_FAIL names a command that fails ("tenant cred"); STUB_CROSS=1 answers a
 # ping to another tenant, from that tenant; STUB_MISROUTE=1 serves every ping
 # from alpha; STUB_OTHER_ERROR=1 refuses a cross-tenant ping as Unavailable;
-# STUB_PIGEON is the pigeon's result (pong); STUB_UNLISTED=1 lists nothing;
+# STUB_PIGEON is the pigeon's result (default: the request, as echo.ping answers); STUB_UNLISTED=1 lists nothing;
 # STUB_UNDELETED=1 deletes nothing; $STUB_KERNEL/.down refuses every call;
 # STUB_UNAVAILABLE=1 fails every ping, pingpigeon, record call and pingpeer as
 # the gateway does when it cannot reach the tenant's instance (#99).
@@ -303,7 +303,7 @@ case "$1 ${2:-}" in
     [ -z "${STUB_MISROUTE:-}" ] || target=alpha
     traced_ping "$(tidof "${caller#/tenants/}")"
     printf '{"served_by":"spiffe://tacplus.dev/tenants/%s/services/tenantecho","caller_namespace":"%s","result":"%s","pigeon_spiffe_id":"spiffe://tacplus.dev/tenants/%s/pigeons/echo"}\n' \
-      "$target" "$caller" "${STUB_PIGEON:-pong}" "$target" ;;
+      "$target" "$caller" "${STUB_PIGEON:-${*: -1}}" "$target" ;;
   "trackrecord --as")
     tenantof "$3" >/dev/null || exit 1; echo '{"records":[]}' ;;
   *) err "unexpected seatrials $*" ;;
@@ -587,11 +587,11 @@ passes "through-gateway: kernel, tenantecho and doppelganger each answer through
   "doppelganger.Doppelganger/GetPanelTrackRecord as e2e-alpha: answered"
 
 fresh
-passes "s2s: each tenant's PingPigeon answers pong from its own instance" s2s \
-  "pingpigeon as e2e-alpha: pigeon spiffe://tacplus.dev/tenants/alpha/pigeons/echo answered pong" \
-  "pingpigeon as e2e-beta: pigeon spiffe://tacplus.dev/tenants/beta/pigeons/echo answered pong"
-fails "s2s: a pigeon that does not answer pong fails, saying what it answered" s2s \
-  'pingpigeon as e2e-alpha: the pigeon answered "ping", not "pong"' -- STUB_PIGEON=ping
+passes "s2s: each tenant's PingPigeon echoes its request from its own instance" s2s \
+  "pingpigeon as e2e-alpha: pigeon spiffe://tacplus.dev/tenants/alpha/pigeons/echo echoed the request" \
+  "pingpigeon as e2e-beta: pigeon spiffe://tacplus.dev/tenants/beta/pigeons/echo echoed the request"
+fails "s2s: a pigeon that does not echo the request fails, saying what it answered" s2s \
+  'pingpigeon as e2e-alpha: the pigeon answered "pong", not the request "e2e s2s alpha"' -- STUB_PIGEON=pong
 
 fresh
 passes "kernel-restart: a sub-tenant made before kernel's pods are deleted is listed after, with its tid" kernel-restart \
