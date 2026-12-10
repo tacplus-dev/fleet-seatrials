@@ -14,12 +14,14 @@
 # (<newest tag reachable>-seatrials-main, as ci/heads.sh stamps a main build).
 # Every locked commit carries what images/build.sh builds its image from, its
 # tacplus.yaml and its Dockerfile: redo v0.1.5 had none, and the first deploy's
-# images job failed on it (#68).
+# images job failed on it (#68). The Dockerfile's final stage must set
+# HEALTH_PORT to 8444 so the launcher can probe the chassis in plaintext (#131).
 # Needs bash, git (it reads the tags and the commits from GitHub) and yq.
 #
 #   ci/fleet_lock_test.sh
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
+source "$here/ci/health-port.sh"
 failed=0
 fail() { echo "FAIL $*"; failed=1; }
 ok() { echo "ok   $*"; }
@@ -83,6 +85,14 @@ while read -r name stated; do
     done
     [ -z "$missing" ] && ok "$name: $version has its tacplus.yaml and Dockerfile" \
       || fail "$name: $version (${commit:0:12}) has no$missing: images/build.sh cannot build its image"
+    if ! port=$(git -C "$dir" cat-file blob FETCH_HEAD:Dockerfile | dockerfile_health_port); then
+      fail "$name: cannot read HEALTH_PORT from $version's Dockerfile"
+    elif [ "$port" = 8444 ]; then
+      ok "$name: $version's launcher probes the plaintext health port 8444"
+    else
+      fail "$name: $version's final stage has HEALTH_PORT=${port:-<unset> (launcher defaults to 5000, a TLS gRPC port)};" \
+        "the launcher's plaintext probe needs the chassis's health port 8444"
+    fi
   else
     fail "$name: cannot fetch $repo at $commit"
   fi
