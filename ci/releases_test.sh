@@ -141,6 +141,10 @@ export PATH=$work/bin:$PATH STUB_LOG=$work/log STUB_RECORDS=$work/records STUB_S
 export RELEASE_RECORDS=https://gitlab.example/api/v4/projects/1/packages/generic
 export RELEASE_REGISTRY=us-central1-docker.pkg.dev/tacplus-ci/releases
 export CI_JOB_TOKEN=job-token-value
+# The heads run's child pipeline sets FLEET_HEADS=1 for every job, the checks job too: inherited, it would make every
+# case below a heads run (plan, guard and record all pass by saying so: the scheduled run of 2026-12-10, job
+# 18831350481). The cases that test the heads run set it on their own call.
+unset FLEET_HEADS
 mkdir -p "$STUB_STATE"
 
 digest() { printf 'sha256:%064d' "$1"; }
