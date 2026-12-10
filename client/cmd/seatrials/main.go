@@ -12,6 +12,8 @@
 //	seatrials ask QUESTION [--as NAME] [--session ID] [--context TEXT]... # ask; --session continues an earlier one
 //	seatrials tenant create [--as root] [--if-missing] [--no-ceiling] NAMESPACE # --if-missing: a tenant that exists is no error
 //	seatrials tenant cred [--as root] [--replace] NAMESPACE CREDNAME       # installs CREDNAME's pair under the tenant
+//	seatrials tenant settings-writer [--as root] /tenants/NAME CREDNAME    # rotates the tenant's settings-write pair
+//	seatrials tenant settings [--as NAME] [--tenant TID] FILE              # writes the kernel sign-in settings in FILE
 //	seatrials tenant delete [--as root] NAMESPACE
 //	seatrials tenant list [--as root] PARENT                               # PARENT's immediate child tenants ("/" the top-level ones)
 //	seatrials ping MESSAGE [--as NAME] [--tenant TID]                      # --tenant: the route field, whose instance answers (default: its own tenant's tid)
@@ -126,13 +128,17 @@ func run(args []string) error {
 		return login(args[1:])
 	case "tenant":
 		if len(args) < 2 {
-			return errors.New("usage: seatrials tenant create|delete|cred|list ...")
+			return errors.New("usage: seatrials tenant create|delete|cred|list|settings-writer|settings ...")
 		}
 		switch args[1] {
 		case "create":
 			return tenantCreate(args[2:])
 		case "cred":
 			return tenantCred(args[2:])
+		case "settings-writer":
+			return tenantSettingsWriter(args[2:])
+		case "settings":
+			return tenantSettings(args[2:])
 		case "delete":
 			return tenantDelete(args[2:])
 		case "list":
@@ -226,17 +232,31 @@ func keygen(args []string) error {
 		return errors.New("usage: seatrials keygen NAME [--tenant NS] [--grant TOKEN]...")
 	}
 	name := fs.Arg(0)
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	pairJSON, file, err := generateCredential(name, *tenant, grants)
 	if err != nil {
 		return err
+	}
+	// The public half, as the config wants it.
+	var pairMap map[string]any
+	_ = json.Unmarshal(pairJSON, &pairMap)
+	printJSON(map[string]any{"credential": name, "file": file, "cred_pair": pairMap})
+	return nil
+}
+
+// generateCredential keeps the private key in the credential file. Callers
+// get the public pair in config form and the path keygen reports.
+func generateCredential(name, tenant string, grants []string) (json.RawMessage, string, error) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, "", err
 	}
 	kp, err := key.NewKey(priv)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	idb := make([]byte, 8)
 	if _, err := rand.Read(idb); err != nil {
-		return err
+		return nil, "", err
 	}
 	pairID := name + "-" + hex.EncodeToString(idb)
 	kp.Id = pairID // the key is known by the pair id it backs; the proof's kid is the same
@@ -245,7 +265,7 @@ func keygen(args []string) error {
 	// `tenant create` sets the ceiling to exactly these). tenantecho and
 	// doppelganger take any authenticated user, so no grant is needed for them.
 	if len(grants) == 0 {
-		if *tenant == "/" {
+		if tenant == "/" {
 			grants = []string{"KERNEL_ANY"}
 		} else {
 			grants = tenantAdminGrants
@@ -254,7 +274,7 @@ func keygen(args []string) error {
 	now := time.Now().Unix()
 	pair := &credentials_pb.CredPair{
 		Id:         pairID,
-		TenantName: *tenant,
+		TenantName: tenant,
 		PublicKey: &jwk_pb.Jwk{
 			Kty:     key_pb.KeyType_KEY_TYPE_EC,
 			Alg:     "ES256",
@@ -271,26 +291,23 @@ func keygen(args []string) error {
 	}
 	keyJSON, err := protojson.Marshal(kp)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	pairJSON, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(pair)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	d, err := home()
 	if err != nil {
-		return err
+		return nil, "", err
 	}
-	cf := credFile{Key: keyJSON, Pair: pairJSON, PairID: pairID, Tenant: *tenant, Created: now}
+	cf := credFile{Key: keyJSON, Pair: pairJSON, PairID: pairID, Tenant: tenant, Created: now}
 	data, _ := json.MarshalIndent(cf, "", "  ")
-	if err := os.WriteFile(filepath.Join(d, name+".cred.json"), data, 0o600); err != nil {
-		return err
+	file := filepath.Join(d, name+".cred.json")
+	if err := writeSecretFile(file, string(data)); err != nil {
+		return nil, "", err
 	}
-	// The public half, as the config wants it.
-	var pairMap map[string]any
-	_ = json.Unmarshal(pairJSON, &pairMap)
-	printJSON(map[string]any{"credential": name, "file": filepath.Join(d, name+".cred.json"), "cred_pair": pairMap})
-	return nil
+	return pairJSON, file, nil
 }
 
 // ---------------------------------------------------------------- transport
@@ -586,12 +603,9 @@ func tenantCred(args []string) error {
 	if err != nil {
 		return err
 	}
-	var pair credentials_pb.CredPair
-	if err := protojson.Unmarshal(cf.Pair, &pair); err != nil {
+	pair, err := tenantPair(ns, credName, cf.Pair)
+	if err != nil {
 		return err
-	}
-	if pair.GetTenantName() != ns {
-		return fmt.Errorf("credential %q was made for tenant %q, not %q", credName, pair.GetTenantName(), ns)
 	}
 	m, done, err := manager(*as)
 	if err != nil {
@@ -601,36 +615,68 @@ func tenantCred(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	admin := m.Grpc().Clients().Services().TenantAdminClient()
+	cfg, err := tenantConfigForPair(ctx, admin, ns)
+	if err != nil {
+		return err
+	}
+	out, err := installTenantPair(ctx, admin, cfg, pair, tenantCredReplacement(credName, *replace))
+	if err != nil {
+		return err
+	}
+	printJSON(out)
+	return nil
+}
+
+func tenantCredReplacement(name string, replace bool) func(string) bool {
+	return func(id string) bool { return replace && strings.HasPrefix(id, name+"-") }
+}
+
+func tenantPair(ns, credName string, pairJSON json.RawMessage) (*credentials_pb.CredPair, error) {
+	var pair credentials_pb.CredPair
+	if err := protojson.Unmarshal(pairJSON, &pair); err != nil {
+		return nil, err
+	}
+	if pair.GetTenantName() != ns {
+		return nil, fmt.Errorf("credential %q was made for tenant %q, not %q", credName, pair.GetTenantName(), ns)
+	}
+	return &pair, nil
+}
+
+type tenantConfigAdmin interface {
+	GetTenantConfig(context.Context, *kernel_pb.GetTenantConfigRequest, ...grpc.CallOption) (*tenant_config_pb.TenantConfig, error)
+	UpdateTenantConfig(context.Context, *kernel_pb.SetTenantConfigRequest, ...grpc.CallOption) (*tenant_config_pb.TenantConfig, error)
+}
+
+// Read the whole config before replacing its pairs: UpdateTenantConfig sets
+// the other fields too, and the tenant keeps them across a credential rotation.
+func tenantConfigForPair(ctx context.Context, admin tenantConfigAdmin, ns string) (*tenant_config_pb.TenantConfig, error) {
 	cfg, err := admin.GetTenantConfig(ctx, &kernel_pb.GetTenantConfigRequest{TenantNamespace: ns})
 	if status.Code(err) == codes.NotFound {
 		cfg = &tenant_config_pb.TenantConfig{} // a fresh tenant has no config yet
 	} else if err != nil {
-		return fmt.Errorf("GetTenantConfig: %w", err)
+		return nil, fmt.Errorf("GetTenantConfig: %w", err)
 	}
 	if cfg.Kernel == nil {
 		cfg.Kernel = &credentials_pb.KernelTenantConfig{}
 	}
-	replaced := ""
-	if *replace {
-		replaced = credName
-	}
-	cfg.Kernel.CredPairs = withPair(cfg.Kernel.CredPairs, &pair, replaced)
-	out, err := admin.UpdateTenantConfig(ctx, &kernel_pb.SetTenantConfigRequest{TenantNamespace: ns, Config: cfg})
-	if err != nil {
-		return fmt.Errorf("UpdateTenantConfig: %w", err)
-	}
-	_ = out
-	printJSON(map[string]any{"tenant": ns, "cred_pair": pair.GetId(), "cred_pairs": len(cfg.Kernel.CredPairs)})
-	return nil
+	return cfg, nil
 }
 
-// withPair is pairs with pair in place of any pair of the same id and, when
-// replaced is a credential name, of any of that name's (keygen's ids,
-// NAME-<hex>).
-func withPair(pairs []*credentials_pb.CredPair, pair *credentials_pb.CredPair, replaced string) []*credentials_pb.CredPair {
+func installTenantPair(ctx context.Context, admin tenantConfigAdmin, cfg *tenant_config_pb.TenantConfig, pair *credentials_pb.CredPair, replaceID func(string) bool) (map[string]any, error) {
+	ns := pair.GetTenantName()
+	cfg.Kernel.CredPairs = withPair(cfg.Kernel.CredPairs, pair, replaceID)
+	_, err := admin.UpdateTenantConfig(ctx, &kernel_pb.SetTenantConfigRequest{TenantNamespace: ns, Config: cfg})
+	if err != nil {
+		return nil, fmt.Errorf("UpdateTenantConfig: %w", err)
+	}
+	return map[string]any{"tenant": ns, "cred_pair": pair.GetId(), "cred_pairs": len(cfg.Kernel.CredPairs)}, nil
+}
+
+// withPair keeps every pair except one of the same id or one being rotated.
+func withPair(pairs []*credentials_pb.CredPair, pair *credentials_pb.CredPair, replaceID func(string) bool) []*credentials_pb.CredPair {
 	kept := make([]*credentials_pb.CredPair, 0, len(pairs)+1)
 	for _, cp := range pairs {
-		if cp.GetId() == pair.GetId() || (replaced != "" && strings.HasPrefix(cp.GetId(), replaced+"-")) {
+		if cp.GetId() == pair.GetId() || replaceID(cp.GetId()) {
 			continue
 		}
 		kept = append(kept, cp)

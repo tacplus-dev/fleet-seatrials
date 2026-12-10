@@ -11,6 +11,8 @@ import "sys/spec.proto";
 option (spec.service) = {name: "seatrials"};
 option (spec.grpc_c2s_client) = {service: "kernel.Mint"};
 option (spec.grpc_c2s_client) = {service: "kernel.TenantAdmin"};
+// #139: a tenant's sign-in settings live in its kernel slice.
+option (spec.grpc_c2s_client) = {service: "stratum.SliceWriter"};
 // The event trace (#132, tacplus-dev/tacplus#265): a trace token from kernel
 // (UserMint.MintTraceToken, kernel#113), the trace watched on eventbus
 // (TraceSession.SubscribeTrace, eventbus#63).

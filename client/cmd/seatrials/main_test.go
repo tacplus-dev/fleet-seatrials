@@ -45,7 +45,7 @@ func pairs(ids ...string) []*credentials_pb.CredPair {
 
 // tenant cred keeps every other pair, and replaces one of the same id.
 func TestWithPairKeepsOthers(t *testing.T) {
-	got := ids(withPair(pairs("alpha-1", "ci-alpha-1", "alpha-2"), &credentials_pb.CredPair{Id: "alpha-2"}, ""))
+	got := ids(withPair(pairs("alpha-1", "ci-alpha-1", "alpha-2"), &credentials_pb.CredPair{Id: "alpha-2"}, tenantCredReplacement("alpha", false)))
 	if want := []string{"alpha-1", "ci-alpha-1", "alpha-2"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -54,7 +54,7 @@ func TestWithPairKeepsOthers(t *testing.T) {
 // tenant cred --replace drops the earlier pairs of the credential's name, and
 // only those: the client-steps job's fresh pair each run leaves one (#77).
 func TestWithPairReplacesTheName(t *testing.T) {
-	got := ids(withPair(pairs("ci-alpha-1", "alpha-1", "ci-alpha-2", "ci-alphabet-1"), &credentials_pb.CredPair{Id: "ci-alpha-3"}, "ci-alpha"))
+	got := ids(withPair(pairs("ci-alpha-1", "alpha-1", "ci-alpha-2", "ci-alphabet-1"), &credentials_pb.CredPair{Id: "ci-alpha-3"}, tenantCredReplacement("ci-alpha", true)))
 	if want := []string{"alpha-1", "ci-alphabet-1", "ci-alpha-3"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
