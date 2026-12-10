@@ -147,7 +147,7 @@ evidence() {
 # and T's pigeon pods (the coop's label coop.tacplus.dev/run), each with its
 # phase, and the newest one's last lines. A read it is refused is said, never fatal.
 pigeons() {
-  local t=$1 platform ns name log pods newest
+  local t=$1 platform ns name log pods newest f pod
   platform=$("$here/deploy/namespaces.sh" platform) || return 0
   ns=tac-$(yq '.deployment' "$op")-$(tid "$t")
   name=tenantecho-${t}0
@@ -163,6 +163,15 @@ pigeons() {
       echo "  coop0 ($platform): no line names $t"
   else
     echo "  coop0 ($platform): its log not read: $(head -n1 <<<"$log" | cut -c1-300)"
+  fi
+  unwatch_pigeons
+  if [ -n "$pigeon_logs" ]; then
+    for f in "$pigeon_logs"/*.log; do
+      [ -f "$f" ] || { echo "  no pigeon pod appeared in $ns while the call ran"; break; }
+      pod=${f##*/} pod=${pod%.log}
+      echo "  pigeon pod $pod ($ns), its log followed while the call ran:"
+      tail -n 40 "$f" | cut -c1-600 | sed "s/^/  $pod ($ns): /" | grep . || echo "  $pod ($ns): wrote nothing"
+    done
   fi
   if ! pods=$(kubectl get pods -n "$ns" -l coop.tacplus.dev/run -o json 2>&1); then
     echo "  pigeon pods ($ns): not listed: $(head -n1 <<<"$pods" | cut -c1-300)"; return 0
@@ -180,17 +189,57 @@ pigeons() {
     echo "  $newest ($ns): its log not read: $(head -n1 <<<"$log" | cut -c1-300)"
   fi
 }
+# watch_pigeons T: while a PingPigeon runs, each pigeon pod that appears in
+# tenant T's namespace has its log followed into $pigeon_logs/<pod>.log. The
+# coop deletes a run's Job when the run ends (CancelPigeon), so by the time
+# pigeons reads the evidence the pod and its log are gone (tacplus#1169, the
+# deploy of d3fabb4: "no pigeon pod" after a pigeon had run 28 s). Pods there
+# before the call are left out; it stops itself after 240 polls, and
+# unwatch_pigeons stops it sooner.
+pigeon_logs="" pigeon_watcher=""
+pigeon_names() {
+  kubectl get pods -n "$1" -l coop.tacplus.dev/run -o json 2>/dev/null | jq -r '.items[].metadata.name' 2>/dev/null
+}
+follow_pigeons() {
+  local ns=$1 dir=$2 i name
+  for ((i = 0; i < 240; i++)); do
+    [ ! -e "$dir/stop" ] || break
+    for name in $(pigeon_names "$ns"); do
+      grep -qxF "$name" "$dir/seen" && continue
+      echo "$name" >> "$dir/seen"
+      kubectl logs -n "$ns" "$name" -f --pod-running-timeout=60s > "$dir/$name.log" 2>&1 &
+    done
+    sleep 0.5
+  done
+  sleep 1 # the followed logs' last lines
+  jobs -p | xargs -r kill 2>/dev/null || true
+  wait 2>/dev/null || true
+}
+watch_pigeons() {
+  local ns
+  ns=tac-$(yq '.deployment' "$op")-$(tid "$1")
+  pigeon_logs=$(mktemp -d "$home/pigeons.XXXXXX") || { pigeon_logs=""; return 0; }
+  pigeon_names "$ns" > "$pigeon_logs/seen"
+  follow_pigeons "$ns" "$pigeon_logs" &
+  pigeon_watcher=$!
+}
+unwatch_pigeons() {
+  [ -n "$pigeon_watcher" ] || return 0
+  touch "$pigeon_logs/stop"
+  wait "$pigeon_watcher" 2>/dev/null || true
+  pigeon_watcher=""
+}
 # routed SVC T ARG...: step, for a call the gateway routes to tenant T's SVC: an
-# Unavailable failure ends the item with the gateway's evidence after it, and
-# for a PingPigeon the pigeon's hop behind the instance.
+# Unavailable failure ends the item with the gateway's evidence after it; a
+# failed PingPigeon, whatever its code, with the pigeon's hop behind the instance.
 routed() {
   local svc=$1 t=$2; shift 2
   call "$@" && return 0
   echo "e2e-rpc: seatrials $* failed: $(why)" >&2
   if grep -q 'code = Unavailable' <<<"$(why)"; then
     evidence "$svc" "$t" >&2
-    [ "$1" != pingpigeon ] || pigeons "$t" >&2
   fi
+  [ "$1" != pingpigeon ] || pigeons "$t" >&2
   exit 1
 }
 # served T [FIELD]: $out's answer is served by tenant T's instance (its name or its tid in served_by, or FIELD).
@@ -295,7 +344,9 @@ s2s() {
   pairs
   local t
   for t in "${tenants[@]}"; do
+    watch_pigeons "$t"
     routed tenantecho "$t" pingpigeon --as "e2e-$t" --tenant "$(tid "$t")" "e2e s2s $t"
+    unwatch_pigeons
     served "$t" || die "pingpigeon as e2e-$t: served by $(jq -r '.served_by // "nobody"' <<<"$out"), not $t's instance"
     [ "$(jq -r '.result // empty' <<<"$out")" = pong ] ||
       die "pingpigeon as e2e-$t: the pigeon answered $(jq -c '.result // null' <<<"$out"), not \"pong\""

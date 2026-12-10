@@ -282,6 +282,19 @@ case "$1 ${2:-}" in
   "ping --as"|"pingpigeon --as")
     caller=$(tenantof "$3") || exit 1; [ "$4" = --tenant ] || err "no --tenant"
     target=$(nameof "$5"); [ -n "$target" ] || err "rpc error: code = InvalidArgument desc = no tenant $5"
+    if [ "$1" = pingpigeon ] && [ -n "${STUB_PIGEON_RUNS:-}" ]; then
+      # The coop runs the pigeon as pod STUB_PIGEON_RUNS (its log
+      # $STUB_LOGS/NS/.run-<pod>) while the call waits, then ends the run: the pod
+      # and its log are gone before the call returns.
+      d=$STUB_LOGS/tac-seatrials-$5
+      printf '{"items":[{"metadata":{"name":"%s","creationTimestamp":"2026-12-10T00:11:47Z"},"status":{"phase":"Running"}}]}\n' \
+        "$STUB_PIGEON_RUNS" > "$d/.pigeons.json"
+      cp "$d/.run-$STUB_PIGEON_RUNS" "$d/$STUB_PIGEON_RUNS"
+      "$REAL_SLEEP" 1.5
+      rm -f "$d/.pigeons.json" "$d/$STUB_PIGEON_RUNS"
+    fi
+    [ "$1" != pingpigeon ] || [ -z "${STUB_PIGEON_DEADLINE:-}" ] ||
+      err "rpc error: code = DeadlineExceeded desc = no result from pigeon 01kc0 within 30s"
     [ -z "${STUB_UNAVAILABLE:-}" ] || err "rpc error: code = Unavailable desc = backend unavailable: transport error"
     if [ "/tenants/$target" != "$caller" ]; then
       [ -z "${STUB_OTHER_ERROR:-}" ] || err "rpc error: code = Unavailable desc = backend unavailable"
@@ -382,6 +395,12 @@ if [ "$1 $2" = "get pods" ]; then
   [ "$3" = -n ] && [ "$5 $6 $7 $8" = "-l coop.tacplus.dev/run -o json" ] || { echo "unexpected kubectl $*" >&2; exit 1; }
   [ -z "${STUB_PODS_REFUSED:-}" ] || { echo "Error from server (Forbidden): pods is forbidden in $4" >&2; exit 1; }
   cat "$STUB_LOGS/$4/.pigeons.json" 2>/dev/null || echo '{"items":[]}'; exit 0
+fi
+if [ "$1" = logs ] && [ "$5 $6" = "-f --pod-running-timeout=60s" ]; then
+  # A pigeon pod's log, followed while the call runs: what it has written.
+  [ -z "${STUB_LOGS_REFUSED:-}" ] || { echo "Error from server (Forbidden): pods/log is forbidden in $3" >&2; exit 1; }
+  cat "$STUB_LOGS/$3/$4" 2>/dev/null || { echo "Error from server (NotFound): pods \"$4\" not found" >&2; exit 1; }
+  exit 0
 fi
 if [ "$1" = logs ]; then
   [ "$2" = -n ] && [[ "${@: -1}" == --tail=* || "${@: -1}" == --since=* ]] || { echo "unexpected kubectl $*" >&2; exit 1; }
@@ -689,6 +708,28 @@ fails "s2s: no pigeon pod in the tenant's namespace is said" s2s \
   "no pigeon pod (coop.tacplus.dev/run) in tac-seatrials-741kqltx: the coop started none, or its Jobs are gone" -- STUB_UNAVAILABLE=1
 fails "s2s: a pod list the deploy account may not read is said, and the failure stands" s2s \
   "pigeon pods (tac-seatrials-741kqltx): not listed: Error from server (Forbidden)" -- STUB_UNAVAILABLE=1 STUB_PODS_REFUSED=1
+# The coop deletes the run's Job when the run ends (tacplus#1169, deploy of
+# d3fabb4: "no pigeon pod" after a pigeon ran 28 s): its log, followed while the
+# call ran, is still shown, and a pod there before the call is not followed.
+cat > "$work/logs/tac-seatrials-741kqltx/.run-pigeon-01kc0-zzzzz" <<'PIGEON'
+{"level":"info","msg":"pigeon","self":"spiffe://tacplus.dev/tenants/741kqltx/services/tenantecho/workloads/pigeon-01kc0"}
+{"level":"warn","msg":"Failed to publish initial health report","error":"rpc error: code = Unavailable"}
+PIGEON
+fails "s2s: a pigeon the coop removed still shows the log followed while the call ran" s2s \
+  "pigeon pod pigeon-01kc0-zzzzz (tac-seatrials-741kqltx), its log followed while the call ran:" \
+  'pigeon-01kc0-zzzzz (tac-seatrials-741kqltx): {"level":"warn","msg":"Failed to publish initial health report"' \
+  "no pigeon pod (coop.tacplus.dev/run) in tac-seatrials-741kqltx: the coop started none, or its Jobs are gone" \
+  -- STUB_UNAVAILABLE=1 STUB_PIGEON_RUNS=pigeon-01kc0-zzzzz
+fails "s2s: a PingPigeon that ends DeadlineExceeded shows the hop behind tenantecho too" s2s \
+  "seatrials pingpigeon --as e2e-alpha --tenant 741kqltx e2e s2s alpha failed: rpc error: code = DeadlineExceeded" \
+  "e2e-rpc: behind alpha's tenantecho, the hop its PingPigeon waits on (coop, the pigeon, eventbus):" \
+  'pigeon-01kc0-zzzzz (tac-seatrials-741kqltx): {"level":"info","msg":"pigeon"' \
+  -- STUB_PIGEON_DEADLINE=1 STUB_PIGEON_RUNS=pigeon-01kc0-zzzzz
+! grep -q "the gateway's route" "$work/out" && ok "a DeadlineExceeded reads no gateway route" || fail "gateway evidence: $(cat "$work/out")"
+fails "s2s: no pigeon pod while the call ran is said" s2s \
+  "no pigeon pod appeared in tac-seatrials-741kqltx while the call ran" -- STUB_PIGEON_DEADLINE=1
+! pgrep -f 'pod-running-timeout=60s' >/dev/null && ok "no pigeon log follower outlives the item" || fail "a follower is still running"
+rm "$work/logs/tac-seatrials-741kqltx/.run-pigeon-01kc0-zzzzz"
 fails "routing: an Unavailable ping reads no pigeon" routing "code = Unavailable" -- STUB_UNAVAILABLE=1
 ! grep -q 'coop.tacplus.dev/run\|app=coop0' "$work/calls" && ok "no pigeon evidence for a ping" || fail "pigeon reads: $(cat "$work/calls")"
 mv "$work/alpha0.log" "$work/logs/tac-seatrials-741kqltx/tenantecho-alpha0"; rm "$work/logs/tac-seatrials/coop0"

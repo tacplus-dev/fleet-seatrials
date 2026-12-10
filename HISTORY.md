@@ -88,3 +88,4 @@ Append-only: add entries at the end, never edit or remove one (CI enforces it). 
 
 - 2026-12-09: relock on kernel 0776fa3 (kernel#42: FencedLock's Raft on the authenticated member port), coop 72bcd46 (coop#35: pigeon_scheduling) and images/pins.yaml operator_commit 283de27 (operator#89: the pigeon Jobs scheduled as the tenant workloads; kernel's NetworkPolicy admits the member port): the fix of seatrials' last failing item, rpcs/s2s.
 - 2026-12-09: relocked on kernel 82fc650 (its release on 0776fa3 was red on a distroless glibc CVE; 82fc650 accepts it on that base digest until 12-16).
+- 2026-12-10: the s2s item follows the log of every pigeon pod that appears while its PingPigeon runs, and a failed PingPigeon (any code, not only Unavailable) prints those lines under the hop behind tenantecho: the coop deletes the run's Job when the run ends, so the deploy of d3fabb4 found "no pigeon pod" after a pigeon had run 28 s (tacplus#1169). The verdict is unchanged.
