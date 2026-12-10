@@ -7,148 +7,148 @@ registries:
 services:
     - name: kernel
       id: 8
-      version: main-61e8312c390e
+      version: main-53abb369be82
       repo: https://github.com/tacplus-dev/kernel.git
-      commit: 61e8312c390ec42970c7268cc6f5c5057af76bb8
+      commit: 53abb369be82b43c3f22c36cf9a427b4ac04771e
       contract: https://github.com/tacplus-dev/kernel.git
-      contract_commit: 61e8312c390ec42970c7268cc6f5c5057af76bb8
+      contract_commit: 53abb369be82b43c3f22c36cf9a427b4ac04771e
       depends:
         - opa
         - oauth
         - stratum
         - eventbus
-      inputs_digest: 2764a9c115bcb93392de1319ab3bec74e7607c306c336d8a3672206a9a1eeaf8
+      inputs_digest: f0d5db31deacfbe2ef55dba5b03bd41508f3148a03b7dfaf32cb844e0034a098
       pinned: true
     - name: opa
       id: 29
-      version: main-efe1f98cc098
+      version: main-52be342e6d3c
       repo: https://github.com/tacplus-dev/opa.git
-      commit: efe1f98cc0986764afa4ca8768e8c73f9b054c4f
+      commit: 52be342e6d3c84df281e4bb13ceea98a3940f947
       contract: https://github.com/tacplus-dev/opa.git
-      contract_commit: efe1f98cc0986764afa4ca8768e8c73f9b054c4f
+      contract_commit: 52be342e6d3c84df281e4bb13ceea98a3940f947
       depends:
         - kernel
-      inputs_digest: 2764a9c115bcb93392de1319ab3bec74e7607c306c336d8a3672206a9a1eeaf8
+      inputs_digest: f0d5db31deacfbe2ef55dba5b03bd41508f3148a03b7dfaf32cb844e0034a098
       pinned: true
     - name: gateway
       id: 7
-      version: main-dc4a39e1ca36
+      version: main-940c4bd67095
       repo: https://github.com/tacplus-dev/gateway.git
-      commit: dc4a39e1ca3691e2c4e3444f49ddc7a258a543e4
+      commit: 940c4bd67095b7d7c3708488dbf4d9a0956c5da3
       contract: https://github.com/tacplus-dev/gateway.git
-      contract_commit: dc4a39e1ca3691e2c4e3444f49ddc7a258a543e4
+      contract_commit: 940c4bd67095b7d7c3708488dbf4d9a0956c5da3
       depends:
         - kernel
         - eventbus
-      inputs_digest: 2764a9c115bcb93392de1319ab3bec74e7607c306c336d8a3672206a9a1eeaf8
+      inputs_digest: f0d5db31deacfbe2ef55dba5b03bd41508f3148a03b7dfaf32cb844e0034a098
       pinned: true
     - name: eventbus
       id: 18
-      version: main-accd6046e9d6
+      version: main-618ee91f1a42
       repo: https://github.com/tacplus-dev/eventbus.git
-      commit: accd6046e9d6cf40d8a9017db98f5cf21b51f8fd
+      commit: 618ee91f1a42b20458f1a86181e1d73f4b4a5986
       contract: https://github.com/tacplus-dev/eventbus.git
-      contract_commit: accd6046e9d6cf40d8a9017db98f5cf21b51f8fd
+      contract_commit: 618ee91f1a42b20458f1a86181e1d73f4b4a5986
       depends:
         - kernel
-      inputs_digest: 2764a9c115bcb93392de1319ab3bec74e7607c306c336d8a3672206a9a1eeaf8
+      inputs_digest: f0d5db31deacfbe2ef55dba5b03bd41508f3148a03b7dfaf32cb844e0034a098
       pinned: true
     - name: stratum
       id: 34
-      version: main-08462d8c413c
+      version: main-31349dc8abca
       repo: https://github.com/tacplus-dev/stratum.git
-      commit: 08462d8c413cd6dd9dbdfa4b402fc173ff3d9a1d
+      commit: 31349dc8abca90ac8b1a8b24d8c42f6b7a3a0739
       contract: https://github.com/tacplus-dev/stratum.git
-      contract_commit: 08462d8c413cd6dd9dbdfa4b402fc173ff3d9a1d
-      inputs_digest: 2764a9c115bcb93392de1319ab3bec74e7607c306c336d8a3672206a9a1eeaf8
+      contract_commit: 31349dc8abca90ac8b1a8b24d8c42f6b7a3a0739
+      inputs_digest: f0d5db31deacfbe2ef55dba5b03bd41508f3148a03b7dfaf32cb844e0034a098
       pinned: true
     - name: oauth
       id: 21
-      version: main-7bc9ee775261
+      version: main-a4ff8e1d95ef
       repo: https://github.com/tacplus-dev/oauth.git
-      commit: 7bc9ee7752618e34d30876aa54b7e81744107bef
+      commit: a4ff8e1d95ef4ba7f8efefa12d99e16c61aaa4f9
       contract: https://github.com/tacplus-dev/oauth.git
-      contract_commit: 7bc9ee7752618e34d30876aa54b7e81744107bef
+      contract_commit: a4ff8e1d95ef4ba7f8efefa12d99e16c61aaa4f9
       depends:
         - kernel
-      inputs_digest: 8113d7dd1eba3080ca1ef174312bcd25c5c81b410ca159abe831e9875731e802
+      inputs_digest: 078887d2f78f6006cf2ab5ecd81aa07ba0dec21fe897516fcf9d6e6a770395d9
       pinned: true
     - name: llmproxy
       id: 75
-      version: main-d6b7ec31438c
+      version: main-e1fdff7ba9dc
       repo: https://github.com/tacplus-dev/llmproxy.git
-      commit: d6b7ec31438cfba4ef36b592be71e9af33e0e0e6
+      commit: e1fdff7ba9dc2021f6ebed759ba821284c6983a8
       contract: https://github.com/tacplus-dev/llmproxy.git
-      contract_commit: d6b7ec31438cfba4ef36b592be71e9af33e0e0e6
-      inputs_digest: cdd1ea9c91dff53a4cce75358895ce658f1f96030684cb784e500d8f3a59ee10
+      contract_commit: e1fdff7ba9dc2021f6ebed759ba821284c6983a8
+      inputs_digest: 1fd9e7793cefe7c7b77a5651203ff7e95cba566866f71f5c99330bbc2820c381
       pinned: true
     - name: doppelganger
       id: 101
-      version: main-1e127e980ee7
+      version: main-e191875d7102
       repo: https://github.com/tacplus-dev/doppelganger.git
-      commit: 1e127e980ee78ba57646a851c7d2e8d7a4d873a1
+      commit: e191875d7102ba676180d63f3d89887c39ee1ec2
       contract: https://github.com/tacplus-dev/doppelganger.git
-      contract_commit: 1e127e980ee78ba57646a851c7d2e8d7a4d873a1
+      contract_commit: e191875d7102ba676180d63f3d89887c39ee1ec2
       depends:
         - llmproxy
         - eventbus
         - stratum
-      inputs_digest: 15f4952b7ff358cbba7c98ca8026672e421489354ed50381446e9c3e662c92e1
+      inputs_digest: 7132da136793497411b9e34a1ff7ac07910d14c68a0df86f719fc80f83173a44
       pinned: true
     - name: tenantecho
       id: 103
-      version: main-3492a91422e4
+      version: main-84be28b8b0e2
       repo: https://github.com/tacplus-dev/tenantecho.git
-      commit: 3492a91422e4a05e39cbc6090e961ae68ef48f73
+      commit: 84be28b8b0e2406c4e9a6d7256f44c60e9ced5a5
       contract: https://github.com/tacplus-dev/tenantecho.git
-      contract_commit: 3492a91422e4a05e39cbc6090e961ae68ef48f73
+      contract_commit: 84be28b8b0e2406c4e9a6d7256f44c60e9ced5a5
       depends:
         - coop
         - eventbus
         - stratum
-      inputs_digest: ea4e64a92f7aca72f9f753ec7f4b4eee5b665261a364ddb91c959037f5c0e7d6
+      inputs_digest: 07cdcced9d9e0a3610b27a6e99c84423839263e331f176638e0ff31d91ceb960
       contribute:
         webapp:
             dir: web
             title: Echo
-            tree: 310587223d6592e658bdabe6a2e5c88ce4d03ea4
+            tree: 1d455ba95bd7f859d5c44607b5b82d447cebc2a5
             path: /-/apps/tenantecho/
       pinned: true
     - name: coop
       id: 106
-      version: main-72bcd46f327b
+      version: main-3112459a0e0b
       repo: https://github.com/tacplus-dev/coop.git
-      commit: 72bcd46f327b5d2381d6f57e4a185a9801f59e92
+      commit: 3112459a0e0b439f512efee059f40fa003e4cb57
       contract: https://github.com/tacplus-dev/coop.git
-      contract_commit: 72bcd46f327b5d2381d6f57e4a185a9801f59e92
+      contract_commit: 3112459a0e0b439f512efee059f40fa003e4cb57
       depends:
         - kernel
         - eventbus
         - stratum
-      inputs_digest: 8617ff785917f847befd09c94486616b9f71c4ee9dc19e65e147dac21d871c45
+      inputs_digest: 5641b59762dfe6a139d0e3f2935c7073b33ed8e5eef28db0727680b7cd8f78f0
       pinned: true
     - name: pigeonhost
       id: 107
-      version: main-e9fc876b1616
+      version: main-e5dd265e6d13
       repo: https://github.com/tacplus-dev/pigeon.git
-      commit: e9fc876b16160e7562791f45305dffff927b252a
+      commit: e5dd265e6d13e56a6fc3cf7994883fc9a9d9bd22
       contract: https://github.com/tacplus-dev/pigeon.git
-      contract_commit: e9fc876b16160e7562791f45305dffff927b252a
+      contract_commit: e5dd265e6d13e56a6fc3cf7994883fc9a9d9bd22
       depends:
         - coop
         - eventbus
-      inputs_digest: a7170f0e543acd4d1fa485ce34c98bc2824ced0bd144c036bcfc69e0ebece4f5
+      inputs_digest: 5babaffb93b2d0eb429f180a42feb335e21319026975879bae97a790afefd3ed
       pinned: true
     - name: redo
       id: 108
-      version: main-192aec548216
+      version: main-0982c40c3f52
       repo: https://github.com/tacplus-dev/redo.git
-      commit: 192aec5482167d6bc2477610185692a729256756
+      commit: 0982c40c3f521d5cb414723e4a08f2d3da6d386f
       contract: https://github.com/tacplus-dev/redo.git
-      contract_commit: 192aec5482167d6bc2477610185692a729256756
+      contract_commit: 0982c40c3f521d5cb414723e4a08f2d3da6d386f
       depends:
         - kernel
-      inputs_digest: 819bfe39f011de5183cb69a26bd5cd9854f897d2aa1940b51f51b868950e322d
+      inputs_digest: 72c8bb1956851ca9eeb64fb5bff9fbba9dbc9908f99bec3938a0f09900cf5bfd
       pinned: true
 launcher:
     version: 0.1.0
