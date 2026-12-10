@@ -32,11 +32,11 @@ services:
       pinned: true
     - name: gateway
       id: 7
-      version: main-c13686571cd7
+      version: main-dc4a39e1ca36
       repo: https://github.com/tacplus-dev/gateway.git
-      commit: c13686571cd77f0fe88d84eba2f12d9b6c178cac
+      commit: dc4a39e1ca3691e2c4e3444f49ddc7a258a543e4
       contract: https://github.com/tacplus-dev/gateway.git
-      contract_commit: c13686571cd77f0fe88d84eba2f12d9b6c178cac
+      contract_commit: dc4a39e1ca3691e2c4e3444f49ddc7a258a543e4
       depends:
         - kernel
         - eventbus
