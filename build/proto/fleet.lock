@@ -7,11 +7,11 @@ registries:
 services:
     - name: kernel
       id: 8
-      version: main-747c53cf6acc
+      version: main-fe0c67b8d53b
       repo: https://github.com/tacplus-dev/kernel.git
-      commit: 747c53cf6acc0a7f75e9cce582ac5c478ce2151f
+      commit: fe0c67b8d53b2f1daf928fb5810972b337e44630
       contract: https://github.com/tacplus-dev/kernel.git
-      contract_commit: 747c53cf6acc0a7f75e9cce582ac5c478ce2151f
+      contract_commit: fe0c67b8d53b2f1daf928fb5810972b337e44630
       depends:
         - opa
         - oauth
@@ -97,11 +97,11 @@ services:
       pinned: true
     - name: tenantecho
       id: 103
-      version: main-84be28b8b0e2
+      version: main-e3445b90520c
       repo: https://github.com/tacplus-dev/tenantecho.git
-      commit: 84be28b8b0e2406c4e9a6d7256f44c60e9ced5a5
+      commit: e3445b90520c06a8a8ad8a36f8a943c5612b6e44
       contract: https://github.com/tacplus-dev/tenantecho.git
-      contract_commit: 84be28b8b0e2406c4e9a6d7256f44c60e9ced5a5
+      contract_commit: e3445b90520c06a8a8ad8a36f8a943c5612b6e44
       depends:
         - coop
         - eventbus

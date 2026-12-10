@@ -78,7 +78,8 @@ message PingPigeonResponse {
   // run_id and pigeon_spiffe_id are from the coop's ticket.
   string run_id = 1;
   string pigeon_spiffe_id = 2;
-  // result is the pigeon's result bytes as text (the echo kind answers "pong").
+  // result is the pigeon's result bytes as text (the echo kind echoes the task it was sent:
+  // pigeon's echo.ping returns its request).
   string result = 3;
   string served_by = 4;
   string caller_namespace = 5;
