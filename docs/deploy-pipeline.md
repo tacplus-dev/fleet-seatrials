@@ -926,8 +926,8 @@ would report a refusal as WAITING and leave the job green.
 
 1. For each tenant T, root runs `seatrials tenant settings-writer /tenants/T settings-T`. It installs a fresh
    `settings-T` pair with `TenantAdmin.UpdateTenantConfig` and keeps the tenant's admin pair. Only the writer's
-   earlier pair is replaced. The writer holds just the three `STRATUM_SLICE_WRITER_*` grants for creating,
-   updating and deleting a tenant slice record.
+   earlier pair is replaced. The writer holds just the two `STRATUM_SLICE_WRITER_*` grants for creating and
+   updating a tenant slice record (no DELETE: nothing deletes one).
 2. The client logs in as `settings-T` with `MintClientToken` and checks its tid against `operator.yaml`.
    `seatrials tenant settings --as settings-T --tenant TID FILE` validates the settings, exchanges the token
    for `aud=stratum` and calls `stratum.SliceWriter.CreateTenantSliceRecord` through the gateway. On

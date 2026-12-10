@@ -8,8 +8,8 @@
 # Jody's December 9 clarification), never from generate, apply or client-steps.
 #
 # Root installs a fresh settings-T pair with kernel TenantAdmin.UpdateTenantConfig (KERNEL_ANY). The tenant
-# admin pair keeps its own grants; the writer holds only STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD,
-# STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD and STRATUM_SLICE_WRITER_DELETE_TENANT_SLICE_RECORD.
+# admin pair keeps its own grants; the writer holds only STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD and
+# STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD (no DELETE: nothing here deletes a slice record).
 # As that writer the client calls stratum.SliceWriter.CreateTenantSliceRecord, then UpdateTenantSliceRecord
 # on ALREADY_EXISTS. Any number of runs leaves one writer pair and one kernel settings record per tenant.
 #

@@ -65,7 +65,7 @@ case "$cmd" in
     for pair in "$d/$name"-*; do
       [[ ${pair##*-} =~ ^[[:xdigit:]]+$ ]] && rm "$pair"
     done
-    grants='["STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD","STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD","STRATUM_SLICE_WRITER_DELETE_TENANT_SLICE_RECORD"]'
+    grants='["STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD","STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD"]'
     echo "$grants" > "$d/$id"
     printf '{"key":{"d":"WRITER-PRIVATE-KEY"},"tenant":"%s","pair_id":"%s"}\n' "$ns" "$id" > "$home/$name.cred.json"
     pairs=("$d"/*)
@@ -107,10 +107,10 @@ record() { # TID PROVIDER REVISION
     registration_grace_seconds:"2592000", max_proof_age_seconds:"86400", dns_lapse_grace_seconds:"604800"}}' \
     "$state/records/$1" >/dev/null
 }
-pairs() { # TENANT: its one writer holds the three grants, the earlier callers still hold their own.
+pairs() { # TENANT: its one writer holds the two grants, the earlier callers still hold their own.
   local t=$1 writers=("$state/pairs/$1/settings-$1"-*)
   [ "${#writers[@]}" = 1 ] && [ -f "${writers[0]}" ] &&
-    jq -e 'sort == (["CREATE","UPDATE","DELETE"] | map("STRATUM_SLICE_WRITER_" + . + "_TENANT_SLICE_RECORD") | sort)' "${writers[0]}" >/dev/null &&
+    jq -e 'sort == (["CREATE","UPDATE"] | map("STRATUM_SLICE_WRITER_" + . + "_TENANT_SLICE_RECORD") | sort)' "${writers[0]}" >/dev/null &&
     [ "$(cat "$state/pairs/$t/admin-1")" = '["KERNEL_ANY"]' ] &&
     [ "$(cat "$state/pairs/$t/ci-$t-1")" = '[]' ] && [ "$(cat "$state/pairs/$t/e2e-$t-1")" = '[]' ]
 }

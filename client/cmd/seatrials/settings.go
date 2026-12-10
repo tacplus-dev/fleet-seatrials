@@ -34,11 +34,11 @@ const (
 
 // sliceWriterGrants is the explicit per-tenant settings-write grant (#139).
 // Each operation needs its exact grant. A separate pair holds just these
-// three for least privilege, and the tenant admin pair keeps its own grants.
+// two for least privilege (no DELETE: nothing here deletes a slice record), and the
+// tenant admin pair keeps its own grants.
 var sliceWriterGrants = []string{
 	createSliceGrant,
 	updateSliceGrant,
-	"STRATUM_SLICE_WRITER_DELETE_TENANT_SLICE_RECORD",
 }
 
 func tenantSettingsWriter(args []string) error {

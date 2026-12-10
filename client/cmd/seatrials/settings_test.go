@@ -43,7 +43,7 @@ func (f *fakeTenantAdmin) UpdateTenantConfig(_ context.Context, req *kernel_pb.S
 	return f.config, nil
 }
 
-// settings-writer generates keygen's tenant pair with just the three exact
+// settings-writer generates keygen's tenant pair with just the two exact
 // grants. Only the public half can reach the tenant config or stdout.
 func TestSettingsWriterCredential(t *testing.T) {
 	dir := t.TempDir()
@@ -51,7 +51,6 @@ func TestSettingsWriterCredential(t *testing.T) {
 	want := []string{
 		"STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD",
 		"STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD",
-		"STRATUM_SLICE_WRITER_DELETE_TENANT_SLICE_RECORD",
 	}
 	if !reflect.DeepEqual(sliceWriterGrants, want) {
 		t.Fatalf("sliceWriterGrants = %v, want %v", sliceWriterGrants, want)
@@ -106,7 +105,7 @@ func TestSettingsWriterCredential(t *testing.T) {
 		}
 	}
 	var result map[string]any
-	wantResult := map[string]any{"tenant": ns, "cred_pair": pair.GetId(), "cred_pairs": float64(len(wantIDs)), "grants": []any{want[0], want[1], want[2]}}
+	wantResult := map[string]any{"tenant": ns, "cred_pair": pair.GetId(), "cred_pairs": float64(len(wantIDs)), "grants": []any{want[0], want[1]}}
 	if json.Unmarshal([]byte(out), &result) != nil || !reflect.DeepEqual(result, wantResult) {
 		t.Fatalf("got %s, want %v", out, wantResult)
 	}
