@@ -27,7 +27,9 @@
 # (tacplus-dev/operator#47, #83) and the three hub/v0.1.0-volume-minimum fixes (tacplus-dev/operator#53).
 tacplus_commit: 4437592c
 tacplus_version: v2.8.0-seatrials-main
-# operator b80d664 (2026-12-10): in its chart's pod it reads the Secret uni-config (key uni-config) in its namespace,
+# operator a474c7b (2026-12-10): Secrets leave the workload rule (fleet namespace only, read uncached, no watch:
+# deploy/operator-role.yaml follows) and the uni-config record, view and logs are secret-free (operator#17).
+# Before it b80d664 (2026-12-10): in its chart's pod it reads the Secret uni-config (key uni-config) in its namespace,
 # validates it in full and runs from it alone, refusing to start beside any config.* value (operator#17 step 4;
 # deploy/apply.sh applies that Secret and installs the chart without config.*, #28).
 # Before it 016d6fe (2026-12-10): 44f6582 re-pinned to tacplus 4437592c (tacplus#1256).
@@ -37,7 +39,7 @@ tacplus_version: v2.8.0-seatrials-main
 # pipeline's secrets reach each pod as the file at SECRETS_PATH, never env (step 2), the uni-config type and validate (step 3).
 # Before it 283de27 (2026-12-09): the tenant scheduling helper renders coop's pigeon_scheduling (operator#89, coop#35: the
 # pigeon Jobs schedule) and the kernel NetworkPolicy admits kernel's member port 5003 (kernel#42, kernel 0776fa3 locked here).
-operator_commit: b80d6645625ab2dbd2af4da58fcd4fc6b522c1d7
+operator_commit: a474c7b8988ba530f4f0d275cfad186a222458e9
 launcher_commit: c575e147eeb1b5fc7f242a41578831f61bbcf708
 # The image of the operator chart's extract-config init container, which unpacks
 # the config bundle (deploy/apply.sh, #76): the chart says busybox:latest, and

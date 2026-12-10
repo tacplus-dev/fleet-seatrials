@@ -7,17 +7,17 @@ registries:
 services:
     - name: kernel
       id: 8
-      version: main-fe0c67b8d53b
+      version: main-d436808420fa
       repo: https://github.com/tacplus-dev/kernel.git
-      commit: fe0c67b8d53b2f1daf928fb5810972b337e44630
+      commit: d436808420fa08d1f40f8385e8dba6761edae5e6
       contract: https://github.com/tacplus-dev/kernel.git
-      contract_commit: fe0c67b8d53b2f1daf928fb5810972b337e44630
+      contract_commit: d436808420fa08d1f40f8385e8dba6761edae5e6
       depends:
         - opa
         - oauth
         - stratum
         - eventbus
-      inputs_digest: f0d5db31deacfbe2ef55dba5b03bd41508f3148a03b7dfaf32cb844e0034a098
+      inputs_digest: ee19b7d01624f75d8d22e987f233af6d9163d03d04f91a24410dab904f04e67a
       pinned: true
     - name: opa
       id: 29
@@ -28,7 +28,7 @@ services:
       contract_commit: 52be342e6d3c84df281e4bb13ceea98a3940f947
       depends:
         - kernel
-      inputs_digest: f0d5db31deacfbe2ef55dba5b03bd41508f3148a03b7dfaf32cb844e0034a098
+      inputs_digest: ee19b7d01624f75d8d22e987f233af6d9163d03d04f91a24410dab904f04e67a
       pinned: true
     - name: gateway
       id: 7
@@ -40,7 +40,7 @@ services:
       depends:
         - kernel
         - eventbus
-      inputs_digest: f0d5db31deacfbe2ef55dba5b03bd41508f3148a03b7dfaf32cb844e0034a098
+      inputs_digest: ee19b7d01624f75d8d22e987f233af6d9163d03d04f91a24410dab904f04e67a
       pinned: true
     - name: eventbus
       id: 18
@@ -51,7 +51,7 @@ services:
       contract_commit: 1645a5a690faaadb294617b123e1107db6a3470d
       depends:
         - kernel
-      inputs_digest: f0d5db31deacfbe2ef55dba5b03bd41508f3148a03b7dfaf32cb844e0034a098
+      inputs_digest: ee19b7d01624f75d8d22e987f233af6d9163d03d04f91a24410dab904f04e67a
       pinned: true
     - name: stratum
       id: 34
@@ -60,7 +60,7 @@ services:
       commit: 37ca1723bc811971cb52a30c7951273c8811d7fe
       contract: https://github.com/tacplus-dev/stratum.git
       contract_commit: 37ca1723bc811971cb52a30c7951273c8811d7fe
-      inputs_digest: f0d5db31deacfbe2ef55dba5b03bd41508f3148a03b7dfaf32cb844e0034a098
+      inputs_digest: ee19b7d01624f75d8d22e987f233af6d9163d03d04f91a24410dab904f04e67a
       pinned: true
     - name: oauth
       id: 21
@@ -71,7 +71,7 @@ services:
       contract_commit: a4ff8e1d95ef4ba7f8efefa12d99e16c61aaa4f9
       depends:
         - kernel
-      inputs_digest: 078887d2f78f6006cf2ab5ecd81aa07ba0dec21fe897516fcf9d6e6a770395d9
+      inputs_digest: 87a25c711ed4d54bc736da144c30373e2d9e0bc6b83a7498f60e99024b158897
       pinned: true
     - name: llmproxy
       id: 75
@@ -93,20 +93,20 @@ services:
         - llmproxy
         - eventbus
         - stratum
-      inputs_digest: 7132da136793497411b9e34a1ff7ac07910d14c68a0df86f719fc80f83173a44
+      inputs_digest: f2802c636f73886299d209f19e560c935d487458d2e4bed904a98253ab8e68f7
       pinned: true
     - name: tenantecho
       id: 103
-      version: main-e3445b90520c
+      version: main-1e259cf9c7dd
       repo: https://github.com/tacplus-dev/tenantecho.git
-      commit: e3445b90520c06a8a8ad8a36f8a943c5612b6e44
+      commit: 1e259cf9c7dd64d04a23369bcd4edd39419524c2
       contract: https://github.com/tacplus-dev/tenantecho.git
-      contract_commit: e3445b90520c06a8a8ad8a36f8a943c5612b6e44
+      contract_commit: 1e259cf9c7dd64d04a23369bcd4edd39419524c2
       depends:
         - coop
         - eventbus
         - stratum
-      inputs_digest: 07cdcced9d9e0a3610b27a6e99c84423839263e331f176638e0ff31d91ceb960
+      inputs_digest: 1cf8f3b052bfc3b8a92b8043a9857243b86b0024f7ad11bb93f6e9f2dace130b
       contribute:
         webapp:
             dir: web
@@ -125,7 +125,7 @@ services:
         - kernel
         - eventbus
         - stratum
-      inputs_digest: 5641b59762dfe6a139d0e3f2935c7073b33ed8e5eef28db0727680b7cd8f78f0
+      inputs_digest: 1e59425215858848b0da26a4c38c06a1ae7243799fe8c035e0c0bd33cea9fc50
       pinned: true
     - name: pigeonhost
       id: 107
@@ -137,7 +137,7 @@ services:
       depends:
         - coop
         - eventbus
-      inputs_digest: 5babaffb93b2d0eb429f180a42feb335e21319026975879bae97a790afefd3ed
+      inputs_digest: a705ad118ecd5fcdffd2af8722a6124b3f9eb665cd437feb9787aedb2a4eda44
       pinned: true
     - name: redo
       id: 108
@@ -148,7 +148,7 @@ services:
       contract_commit: 0982c40c3f521d5cb414723e4a08f2d3da6d386f
       depends:
         - kernel
-      inputs_digest: 72c8bb1956851ca9eeb64fb5bff9fbba9dbc9908f99bec3938a0f09900cf5bfd
+      inputs_digest: d0de274238ca01a1ac99d6b2374bb05e3002422b58c4aae833076d75532ab386
       pinned: true
 launcher:
     version: 0.1.0

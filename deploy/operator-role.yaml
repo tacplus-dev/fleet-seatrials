@@ -14,8 +14,14 @@ metadata:
 rules:
   # The objects of the fleet's chart, and helm's release state (Secrets).
   - apiGroups: [""]
-    resources: [services, serviceaccounts, configmaps, secrets, persistentvolumeclaims]
+    resources: [services, serviceaccounts, configmaps, persistentvolumeclaims]
     verbs: [get, list, watch, create, update, patch, delete]
+  # Helm's release state (sh.helm.release.v1.*, unbounded names), the chart's <name>-config and gitlab-registry
+  # Secrets, the pruner's delete. Read uncached (no watch: operator 9375f8c disables the Secret cache). Includes
+  # uni-config: RBAC cannot keep it out where it shares this namespace (operator PROPOSALS.md, an admission policy).
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, create, update, patch, delete]
   - apiGroups: [apps]
     resources: [deployments, statefulsets]
     verbs: [get, list, watch, create, update, patch, delete]
