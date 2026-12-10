@@ -5,6 +5,16 @@ the looper then marks it `promoted` or `declined` here with the date.
 
 ## Open
 - **<title>** (<date>, <issue/run link>): <what and why>
+- **The uni-config Secret in the deploy, blocked (#28, operator#17 step 5)** (2026-12-10): with operator b80d664,
+  `schematic-operator uni-config assemble | validate -` on deploy/bootstrap (local test key material, images by
+  digest) refuses `tenants/alpha: tenant configuration belongs in the tenant's own uni-config`. Assembled without
+  `tenants/`, it validates, but its render differs from today's in one file, kernel's OPA `tenants/namespace.rego`:
+  the four tenant routing rules (alpha: seabeam.net at Google, alpha.test at the test Google realm; beta: beta.test,
+  and Entra tid ec3604c3-...) are gone, so those sign-ins resolve to no tenant. It also requires
+  `secret_versions.oauth_apple_signin_key_p8` (services/oauth.yaml has an Apple provider): `FLEET_APPLE_KEY_P8` is a
+  GitLab file variable with no immutable version. And `secrets.crypto` is `fleet-crypto-seatrials` `latest` with the
+  gateway certificate (CERT_SECRET, CERT_VERSION) merged in by ci_cert, which no single version names. Needs Jody:
+  where tenant routing lives (operator Q2 / kernel#69), the Apple key into Secret Manager, how crypto's version is named.
 - **Relock the mains on a schedule** (2026-12-06, the fleet runs the mains): `ci/relock-mains.sh` is run by hand,
   so the lock is the mains of the day it ran. A daily job (or the looper, as it relocks `tacplus.lock`) runs it with
   `ci/tools.sh`'s compiler, rebuilds the operator, runs `generate`, and lands `releases.yaml`, `fleet.lock`,
