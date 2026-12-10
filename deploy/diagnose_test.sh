@@ -124,6 +124,9 @@ run() { # ENV... : deploy/diagnose.sh, its output in $work/out, its kubectl call
   rc=0
   env STUB_LOG="$work/log" PATH="$work/bin:$PATH" "$@" "$here/diagnose.sh" > "$work/out" 2>&1 || rc=$?
 }
+# A check reads a section from a here-string, never `section … | grep -q`: grep -q quits at its first match, the
+# writer's next block then dies of SIGPIPE, and under pipefail the check fails though the text is right (the
+# scheduled job of 2026-12-10, 18830290633).
 section() { # NAMESPACE: the output's section of NAMESPACE
   awk -v h="===== namespace $1" '$0 == h { f = 1; next } /^===== / { f = 0 } f' "$work/out"
 }
@@ -142,10 +145,10 @@ done
 [ -z "$missing" ] && [ "${#namespaces[@]}" -ge 4 ] &&
   ok "each of the ${#namespaces[@]} namespaces of operator.yaml has its ReplicaSets and pods listed (get rs,pods -o wide)" ||
   fail "not listed:$missing"
-section "$platform" | grep -q 'replicaset.apps/web-old-5f6b' && section "$platform" | grep -q 'pod/web-new-7c9d-x2 .*Init:CrashLoopBackOff' &&
+grep -q 'replicaset.apps/web-old-5f6b' <<<"$(section "$platform")" && grep -q 'pod/web-new-7c9d-x2 .*Init:CrashLoopBackOff' <<<"$(section "$platform")" &&
   ok "the listing shows the old ReplicaSet beside the new one's pod not Ready" || fail "listing: $(section "$platform")"
-section "$forbidden" | grep -q "$forbidden: the deploy account may not read its ReplicaSets or pods here (deploymentproxy binds it there: tacplus-dev/deploymentproxy#39)" &&
-  section "$forbidden" | grep -q 'Error from server (Forbidden)' &&
+grep -q "$forbidden: the deploy account may not read its ReplicaSets or pods here (deploymentproxy binds it there: tacplus-dev/deploymentproxy#39)" <<<"$(section "$forbidden")" &&
+  grep -q 'Error from server (Forbidden)' <<<"$(section "$forbidden")" &&
   ok "a namespace the deploy account is refused is named, with kubectl's refusal" || fail "forbidden: $(section "$forbidden")"
 [ "$(grep -c -- " -n $forbidden " "$work/log")" = 3 ] && [ "$(section "$forbidden" | grep -c 'the deploy account may not read')" = 3 ] &&
   ok "a refused read does not skip the namespace's others: rs,pods, events and pods each tried, each refusal named" ||
@@ -153,9 +156,9 @@ section "$forbidden" | grep -q "$forbidden: the deploy account may not read its 
 [ "$(grep -n "===== namespace ${namespaces[2]}" "$work/out" | cut -d: -f1)" -gt "$(grep -n "===== namespace $forbidden" "$work/out" | cut -d: -f1)" ] 2>/dev/null &&
   grep -qx -- "--request-timeout=10s get pods -n ${namespaces[-1]} -o json" "$work/log" &&
   ok "after a refused namespace it goes on to the next" || fail "it stopped at $forbidden: $(tail -n5 "$work/out")"
-section "$platform" | grep -q 'event-40$' && section "$platform" | grep -q 'event-11$' && ! section "$platform" | grep -q 'event-10$' &&
-  section "$platform" | grep -q 'LAST SEEN' &&
-  ok "the last 30 events, by time, with their header" || fail "events: $(section "$platform" | grep event)"
+grep -q 'event-40$' <<<"$(section "$platform")" && grep -q 'event-11$' <<<"$(section "$platform")" && ! grep -q 'event-10$' <<<"$(section "$platform")" &&
+  grep -q 'LAST SEEN' <<<"$(section "$platform")" &&
+  ok "the last 30 events, by time, with their header" || fail "events: $(section "$platform" | grep -iE 'event|last seen')"
 
 [ "$(grep ' describe ' "$work/log")" = "--request-timeout=10s describe pod -n $platform web-new-7c9d-x2
 --request-timeout=10s describe pod -n $platform oauth0-r-9k" ] &&
@@ -190,12 +193,12 @@ grep -q '| launcher: health: 127.0.0.1:8444 not serving for 5m0s' "$work/out" &&
 grep -q 'logs web-new-7c9d-x2/app (previous run, last 80 lines)' "$work/out" && grep -q '| app: the run that ended: no certificate' "$work/out" &&
   grep -q '| app: the run that is: waiting for kernel' "$work/out" && grep -q 'logs web-new-7c9d-x2/migrate (current run' "$work/out" &&
   ok "the logs are printed, each container and run named" || fail "logs: $(section "$platform")"
-grep -A1 'logs web-new-7c9d-x2/migrate (previous run' "$work/out" | grep -q '(none: .*previous terminated container "migrate"' &&
+grep -q '(none: .*previous terminated container "migrate"' <<<"$(grep -A1 'logs web-new-7c9d-x2/migrate (previous run' "$work/out")" &&
   ! grep -q 'may not read the logs' "$work/out" &&
   ok "a container with no previous run says so, harmlessly" || fail "no previous: $(grep -A2 'migrate (previous' "$work/out")"
 
 asked=$(grep -iE 'secret|configmap|yaml|-o json .*-l|get all' "$work/log")
-[ -z "$asked" ] && [ -s "$work/log" ] && ! grep -v -- '^--request-timeout=10s \(get \(rs,pods\|events\|pods\) -n\|describe pod -n\|logs -n\) ' "$work/log" | grep -q . &&
+[ -z "$asked" ] && [ -s "$work/log" ] && ! grep -qv -- '^--request-timeout=10s \(get \(rs,pods\|events\|pods\) -n\|describe pod -n\|logs -n\) ' "$work/log" &&
   ok "kubectl is asked for no Secret, no ConfigMap, no YAML: only rs,pods, events, pods' JSON, describe pod and logs" ||
   fail "kubectl asked: $asked $(grep -v -- '^--request-timeout=10s \(get \(rs,pods\|events\|pods\) -n\|describe pod -n\|logs -n\) ' "$work/log")"
 
