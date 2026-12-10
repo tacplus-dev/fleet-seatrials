@@ -960,7 +960,7 @@ echo '{"level":"INFO","message":"request","path":"/oauth/Auth/ListProviders"}' >
 fresh
 passes "trace-two-terminal: a traced ping's hops in order on its tenant's watch; another tenant's trace as markers only; ?trace_id= refused when malformed or mismatched" \
   trace-two-terminal \
-  "trace start as e2e-alpha: trace " ", scope 741kqltx, its token expiring in 3600s" \
+  "trace start as e2e-alpha: trace " ", scope 741kqltx, its token expiring in " \
   "trace watch as e2e-alpha: its first event names trace " "trace watch as e2e-beta: its first event names trace " \
   "trace watch as e2e-alpha: the traced ping's events in order, gateway (#1), kernel (#2), tenantecho's request (#4) and response (#5), each with alpha's tid (741kqltx), 0 crossed-context markers" \
   "the sign-in with ?trace_id=: not run, the test IdP's seeds are not in this job" \
@@ -971,6 +971,11 @@ passes "trace-two-terminal: a traced ping's hops in order on its tenant's watch;
   "POST /oauth/Auth/ListProviders?trace_id=<alpha's token>: answered 200" \
   "gateway0's log (15 minutes): no trace token and no trace id of this run in it" \
   "each watch saw its own trace only"
+# The stub mints exp = now + 3600 and the item reports exp - now a moment later: 3599 when a second turns between
+# them (the land of 2026-12-10 08:28Z), so either second is the token's hour.
+grep -qE ', scope 741kqltx, its token expiring in (3599|3600)s$' "$work/out" &&
+  ok "trace-two-terminal: the trace token's lifetime is reported (3600s, or 3599s a second later)" ||
+  fail "trace-two-terminal: no lifetime of 3600s (or 3599s) in: $(grep 'trace start' "$work/out")"
 grep -q '^seatrials --trace-token-file .*/e2e-trace/alpha.token ping --as e2e-alpha --tenant 741kqltx ' "$work/calls" &&
   grep -q '^seatrials --trace-token-file .*/e2e-trace/beta.token ping --as e2e-alpha --tenant 741kqltx ' "$work/calls" &&
   ok "trace-two-terminal pings as alpha's pair on alpha's trace, then on beta's" || fail "trace-two-terminal: $(cat "$work/calls")"
