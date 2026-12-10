@@ -44,6 +44,7 @@
 # its owner, for the looper to file (tacplus-dev/looper#342). Integration red holds no merge.
 #
 # Manual, because none of them is approval of the fleet: signin-secrets (a rotated secret),
+# entra-federation (oauth's Microsoft federated credential),
 # test-idp (the test IdP's one-time setup), init-secrets (a deployment's first run: its key
 # material and root credential generated into Secret Manager), client-steps (after apply:
 # the tenants, as that root credential, #77).
@@ -52,8 +53,9 @@
 # schedule): when cert renews the certificate, the new version is rendered,
 # diffed and applied by itself, and every gateway hot-swaps it with no restart.
 #
-# and the test IdP (#27, test-idp/README.md), on the `dev` cluster:
+# The Microsoft credential (cloud#169) and the test IdP (#27, test-idp/README.md):
 #
+#   entra-federation manual, protected environment seatrials: manage seatrials-oauth on seatrials-web
 #   test-idp         manual, protected environment test-idp: its seeds (the first time), its
 #                    certificate, Keycloak and its realms
 #   test-idp-signin  the same apply (main's realms, the certificate renewed when due), then every
@@ -403,6 +405,31 @@ signin-secrets:
   allow_failure: true
   script:
     - cd src && source ci/lib.sh && ci_gcp && ci_test_idp_seeds optional && ci_google_signin && ci_kube && deploy/signin-secrets.sh
+
+# GitLab OIDC signs the pipeline in to Graph without a stored secret. Once the
+# owner registers the pipeline app, this reconciles seatrials-oauth so Entra
+# trusts oauth's kernel-minted assertion. A rerun changes nothing. To roll
+# back, run the job from the earlier commit. It never deletes a credential or
+# touches client secrets. The checkout still needs the default GCP audience.
+entra-federation:
+  stage: apply
+  needs: [tools]
+  environment: { name: seatrials, action: start }
+  resource_group: seatrials
+  when: manual
+  allow_failure: true
+  id_tokens:
+    GCP_ID_TOKEN:
+      aud: https://iam.googleapis.com/$GCP_WIF_PROVIDER
+    ENTRA_ID_TOKEN:
+      aud: api://AzureADTokenExchange
+  script:
+    - |
+      cd src && source ci/lib.sh || exit
+      rc=0; ci_entra || rc=$?
+      if [ "$rc" = 4 ]; then exit 0; fi
+      [ "$rc" = 0 ] || exit "$rc"
+      deploy/entra-federation.sh plan && deploy/entra-federation.sh apply && deploy/entra-federation.sh verify
 
 # A deployment's first run (#17, #44): generates its key material and adds a
 # version to each of the Secret Manager secrets FLEET_CRYPTO_SECRET and

@@ -10,6 +10,7 @@
 # the render digest `diff` recorded (a dotenv artifact, RENDER_DIGEST), so the
 # render `diff` showed is the one applied. The jobs that stay manual are the
 # ones that are not approval of the fleet: `test-idp`, `signin-secrets`,
+# `entra-federation` (cloud#169, with ID tokens for Graph sign-in and the GitHub reader),
 # `init-secrets` (#17: a deployment's generated key material, in its own
 # environment, written to Secret Manager as seatrials-init-secrets through WIF,
 # #44; and its root credential, #77) and `client-steps` (#77: the tenants, after
@@ -33,14 +34,14 @@ ok() { echo "ok   $*"; }
 # The child pipeline's jobs, rendered: every key with a script, each with
 # `default`, then what it extends, then itself merged, and its effective
 # `when` and `allow_failure` (GitLab's defaults: on_success; manual jobs
-# allow failure).
+# allow failure). A job's keyword replaces the whole default, including id_tokens.
 jobs=$(yq -o=json 'explode(.)' "$here/ci/deploy.gitlab-ci.yml" | jq '
   . as $root | ($root.default // {}) as $d
   | with_entries(select((.value | type) == "object" and (.value | has("script"))))
   | map_values(. as $j
-      | $d * ([$j.extends // empty] | flatten | map($root[.]) | add // {}) * $j
+      | $d + (([$j.extends // empty] | flatten | map($root[.]) | add // {}) * $j)
       | .when = (.when // "on_success")
-      | .allow_failure = (.allow_failure // (.when == "manual")))')
+      | if has("allow_failure") then . else .allow_failure = (.when == "manual") end)')
 job() { jq -c --arg j "$1" ".[\$j] | $2" <<<"$jobs"; }
 
 # check NAME JQ-FILTER-ON-JOBS: ok when the filter is true.
@@ -111,11 +112,21 @@ apply_at=$(grep -nx 'deploy/apply.sh' <<<"$apply_lines" | cut -d: -f1)
   ok "apply records the set it applied once applied (ci/releases.sh record)" ||
   fail "apply does not run ci/releases.sh record after deploy/apply.sh"
 
-for j in test-idp signin-secrets init-secrets client-steps; do
+for j in test-idp signin-secrets entra-federation init-secrets client-steps; do
   check "$j stays manual" ".[\"$j\"].when == \"manual\""
 done
 check "no other job is manual" \
-  '[to_entries[] | select(.value.when == "manual") | .key] | sort == ["client-steps", "init-secrets", "signin-secrets", "test-idp"]'
+  '[to_entries[] | select(.value.when == "manual") | .key] | sort == ["client-steps", "entra-federation", "init-secrets", "signin-secrets", "test-idp"]'
+check "entra-federation requests an ID token for Entra" \
+  '."entra-federation".id_tokens.ENTRA_ID_TOKEN.aud == "api://AzureADTokenExchange"'
+check "entra-federation keeps the GCP reader token" \
+  '."entra-federation".id_tokens.GCP_ID_TOKEN.aud == "https://iam.googleapis.com/$GCP_WIF_PROVIDER"'
+check "entra-federation allows failure and runs in the seatrials environment and resource group" \
+  '."entra-federation" | .allow_failure == true and .environment == {name:"seatrials", action:"start"} and .resource_group == "seatrials"'
+check "entra-federation needs only tools in the apply stage" \
+  '."entra-federation" | .stage == "apply" and .needs == ["tools"]'
+check "entra-federation runs plan, apply and verify in order" \
+  '."entra-federation" | [.script[]?] | join("\n") | contains("deploy/entra-federation.sh plan && deploy/entra-federation.sh apply && deploy/entra-federation.sh verify")'
 check "init-secrets is the only job of the environment init-secrets, whose jobs alone become seatrials-init-secrets" \
   '[to_entries[] | select(.value.environment.name == "init-secrets") | .key] == ["init-secrets"]'
 check "init-secrets needs only the tools, so it runs before the first generate" '."init-secrets".needs == ["tools"]'

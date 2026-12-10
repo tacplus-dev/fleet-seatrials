@@ -27,6 +27,7 @@ deployed from a laptop or held on one (Jody, 2026-10-29; #17; tacplus-dev/roadma
 | diff | `diff` | [`deploy/diff.sh`](../deploy/diff.sh): `kubectl diff` of the render (`schematic-operator apply --dry-run`) against seatrials, of the objects outside the tenant namespaces: those in `tac-seatrials-<tid>` are deploymentproxy's, where the deploy account cannot read, so it names them instead (#75). It prints object **names** only, and the digest of the whole render, which it hands to `apply` ([below](#the-render-diff-showed-is-the-one-applied)). |
 | apply | `apply` | **Automatic** once `diff` succeeds, in the protected environment `seatrials` ([below](#apply-is-automatic-seatrials-isnt-production)). Refuses a set older than the one deployed (`ci/releases.sh guard`), checks the render's digest, with the same certificate version, then `deploy/secrets.sh`, `deploy/apply.sh`, `ci/releases.sh record` (this set becomes the deployed one) and `deploy/signin-secrets.sh`. |
 | apply | `signin-secrets` | Manual, environment `seatrials`. Re-installs the sign-in secrets from the variables and Secret Manager and nothing else, after a secret is rotated. |
+| apply | `entra-federation` | Manual, environment `seatrials`. Once the pipeline app is registered, manages the federated credential for Microsoft sign-in. [Account setup and rollback](#the-microsoft-federated-credential-by-the-pipeline). |
 | generate | `init-secrets` | Manual, in the protected environment `init-secrets`. A deployment's first run: generates the fleet's crypto file and CA and adds a version to `fleet-crypto-seatrials` and `fleet-ca-seatrials` in Secret Manager, and the root credential into `fleet-root-cred-seatrials`, printing its public pair, as `seatrials-init-secrets` through WIF ([below](#generated-secrets-the-init-secrets-job)). |
 | apply | `test-idp` | Manual, in the protected environment `test-idp`: the test IdP's seeds (the first time), its certificate, and Keycloak with its realms on the `dev` cluster ([`test-idp/apply.sh`](../test-idp/apply.sh); [below](#the-test-idp)). |
 | test | `test-idp-signin` | The same apply first (main's realms; the certificate renewed when due), then [`test-idp/signin.sh`](../test-idp/signin.sh): each realm's discovery and every test user's claim shape. `ada@alpha.test` (google) and `bo@beta.test` (microsoft) sign in at tacplus.dev and get a kernel session once a `test` job has written [both tenants' settings](#a-tenants-sign-in-settings-139); `cy@personal.test` (apple) and the removed user, whom no tenant claims, sign in there and are refused one (#87). The removed user is then refused by the IdP. Until the `test-idp` job has set the test IdP up (the environment `test-idp` has no `TEST_IDP_SEED`), it skips, saying so, without asking GCP or the cluster for anything. |
@@ -96,14 +97,17 @@ and seatrials isn't production (Jody, 2026-11-02; tacplus-dev/roadmap
 `decisions/deterministic-deployments-2026-11-02.md`, addendum; #34). A production fleet keeps a manual apply
 that only Jody plays: [tacplus-dev/roadmap `PRODUCTION.md`](https://github.com/tacplus-dev/roadmap/blob/main/PRODUCTION.md).
 
-Two jobs stay manual, because neither approves the fleet:
+Five jobs run manually and independently of fleet approval.
 
 - `signin-secrets`: run after a sign-in secret is rotated in the variables or Secret Manager. `apply` installs them anyway.
+- `entra-federation` manages oauth's federated credential on the Microsoft sign-in app.
 - `test-idp`: the test IdP's one-time setup. It generates and stores its seeds, so it runs on purpose.
+- `init-secrets` generates the deployment's key material and root credential.
+- `client-steps` sets up the tenants and their client credentials after apply.
 
 [`ci/pipeline_test.sh`](../ci/pipeline_test.sh), run by `checks`, renders the pipeline as GitLab does (anchors
 expanded, `default` and `extends` merged). It checks that `apply` isn't manual on `main` and fails the
-pipeline when it fails, and that these two are the only manual jobs.
+pipeline when it fails, and that these five are the only manual jobs.
 
 ### The render diff showed is the one applied
 
@@ -501,6 +505,52 @@ the secret is rotated by hand, as below.
 4. Remove the old secret in Entra.
 
 Doing all of this inside the pipeline is the next step (PROPOSALS.md).
+Once fleet-seatrials#86 lands, a kernel-minted client assertion replaces secret rotation as described in
+[The Microsoft federated credential, by the pipeline](#the-microsoft-federated-credential-by-the-pipeline).
+
+### The Microsoft federated credential, by the pipeline
+
+The manual `entra-federation` job signs in to Microsoft Graph as `seatrials-pipeline` using the job's GitLab
+OIDC token as its client assertion. It runs `deploy/entra-federation.sh plan` to show drift, then `apply` to
+create or update the named federated identity credential (FIC) `seatrials-oauth` on `seatrials-web`.
+This lets oauth 0.2 use `CLIENT_AUTH_FEDERATED` to sign in with a kernel-minted assertion and no client secret
+(fleet-seatrials#86, tacplus-dev/oauth#41). A rerun with matching settings changes nothing. To roll back, run
+the job from the earlier commit with the desired settings. The job never deletes a credential or touches client secrets.
+
+`deploy/entra-federation.yaml` supplies the tenant, pipeline client ID, credential name and Graph and login
+endpoints. The credential's issuer is `https://<fqdn>` and its subject is
+`spiffe://<spiffe_prefix>/system/services/oauth`, both from `deploy/bootstrap/operator.yaml`.
+The Microsoft provider in `deploy/bootstrap/services/oauth.yaml` supplies the target application's `client_id`
+(`deee63f8-1d3b-46c8-aa3a-f7b2d7eb3f85`) and the `client_assertion_audience` (default
+`api://AzureADTokenExchange`).
+
+The final command, `deploy/entra-federation.sh verify`, checks only the issuer's public OIDC discovery document
+and its signing keys (JWKS). Only oauth can obtain a kernel assertion with oauth's own `sub`, so the end-to-end
+check `signin/microsoft-session` exercises the real exchange.
+
+**The account owner's one-time step.** Jody sets up the pipeline identity in the Entra admin center for
+`jodyseabeam.onmicrosoft.com`. Until `pipeline_client_id` is filled in, the job reports a skip and exits successfully.
+
+1. Under **App registrations → New registration**, register `seatrials-pipeline` for this directory only
+   (single tenant). Leave the redirect URI empty and create no client secret or certificate.
+2. On `seatrials-pipeline`, open **Certificates & secrets → Federated credentials → Add credential → Other issuer**.
+   Set issuer `https://gitlab.com`, subject `project_path:tacplus-dev/fleet-seatrials:ref_type:branch:ref:main`,
+   audience `api://AzureADTokenExchange` and name `gitlab-fleet-seatrials-main`. The GitLab subject must
+   match exactly, including case. Only this project's protected `main` pipeline can sign in.
+3. Under **API permissions → Add a permission → Microsoft Graph → Application permissions**, add
+   `Application.ReadWrite.OwnedBy`. Choose **Grant admin consent** for the directory using a Privileged Role
+   Administrator or Global Administrator account.
+4. Under **App registrations → seatrials-web → Owners**, add the service principal `seatrials-pipeline` as
+   an owner. Give it ownership of this app alone so `OwnedBy` lets it change only `seatrials-web` among the
+   directory's existing apps. If the picker omits the principal, use the application's object ID and the
+   pipeline service principal's object ID in [Microsoft's Graph owner assignment](https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/users-groups-entra-apis/add-owner-for-application-microsoft-graph).
+5. Commit the **Application (client) ID** of `seatrials-pipeline` as `pipeline_client_id` in
+   `deploy/entra-federation.yaml`. This ID is public. Run the manual `entra-federation` job.
+
+Entra allows up to 20 federated credentials per app. [Microsoft Graph federated identity credentials](https://learn.microsoft.com/graph/api/resources/federatedidentitycredentials-overview?view=graph-rest-1.0).
+Only after `signin/microsoft-session` passes with no client secret does the hub delete
+`FLEET_MICROSOFT_CLIENT_SECRET` from GitLab and the client secret from `seatrials-web` in Entra
+(fleet-seatrials#86, item 5).
 
 ### The Google sign-in client
 

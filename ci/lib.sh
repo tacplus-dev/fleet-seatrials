@@ -45,6 +45,41 @@ ci_gcp() {
   echo "gcp: $(gcloud config get account 2>/dev/null) through workload identity federation"
 }
 
+# ci_entra: the pipeline app exchanges its GitLab ID token for a Graph token.
+# deploy/entra-federation.sh reads the bearer header from ENTRA_TOKEN_FILE.
+# Until the account owner registers the pipeline app, the job skips (4).
+ci_entra() {
+  local config=$fleet/deploy/entra-federation.yaml client_id login tenant token detail
+  local assertion=$ci_tmp/entra-oidc-token response=$ci_tmp/entra-response header=$ci_tmp/entra-graph-header
+  client_id=$(yq -r '.pipeline_client_id // ""' "$config") || return 2
+  if [ -z "$client_id" ]; then
+    echo "entra: no pipeline app yet (docs/deploy-pipeline.md, The Microsoft federated credential, by the pipeline): skipped"
+    return 4
+  fi
+  : "${ENTRA_ID_TOKEN:?the job has no id_tokens ENTRA_ID_TOKEN}"
+  login=$(yq -er '.login | select(. != null and . != "")' "$config") || return 2
+  tenant=$(yq -er '.tenant | select(. != null and . != "")' "$config") || return 2
+  ( umask 077; printf '%s' "$ENTRA_ID_TOKEN" > "$assertion" ) || return 1
+  ( umask 077
+    curl -q -sS -m 20 "${login%/}/$tenant/oauth2/v2.0/token" \
+      -d grant_type=client_credentials --data-urlencode "client_id=$client_id" \
+      --data-urlencode scope=https://graph.microsoft.com/.default \
+      -d client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer \
+      --data-urlencode "client_assertion@$assertion" > "$response" ) || return 3
+  if ! token=$(jq -er '.access_token | strings | select(length > 0 and (test("\\s") | not))' "$response" 2>/dev/null) || [ -z "$token" ]; then
+    detail=$(jq -er '[.error, .error_description] | map(strings | split("\n")[0] | split("\r")[0]) | join(": ")' \
+      "$response" 2>/dev/null) || detail=
+    detail=${detail:-no access_token or error details in the response}
+    printf "entra: Entra refused the pipeline's sign-in: %s\n" "${detail//"$ENTRA_ID_TOKEN"/[redacted]}" >&2
+    rm -f "$response"
+    return 1
+  fi
+  ( umask 077; printf 'Authorization: Bearer %s\n' "$token" > "$header" ) || return 1
+  rm -f "$response" || return 1
+  export ENTRA_TOKEN_FILE=$header
+  echo "entra: signed in to Graph as $client_id through GitLab OIDC"
+}
+
 # ci_kube: kubectl on the cluster seatrials deploys to (CLUSTER in ZONE: dev,
 # in tacplus-dev), as the deploy service account. Every job calls it in an &&
 # list, where errexit is off, so it returns on its own failures: no credentials

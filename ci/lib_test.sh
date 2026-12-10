@@ -19,13 +19,15 @@
 # on (CERT_SECRET, CERT_VERSION), that version and no other, as crypto.yaml's
 # edge_tls[0], and fails, saying so, without them or when the secret refuses.
 # ci_gcp hands its credential to Application Default Credentials (lego).
+# ci_entra (cloud#169) skips until the pipeline app exists, then exchanges the
+# job's assertion through a stub curl and passes Graph's token in a private file.
 # ci_crypto places the fleet's key material from Secret Manager, and it and the
 # init-secrets job refuse a job that still holds a GitLab variable of the old
 # way (#44); `ci_crypto root` places the root credential alone, in the job's
 # SEATRIALS_HOME, for the client-steps job (#77). ci_heads puts the heads run's
 # overlay in the checkout, and does nothing outside that run (#112). The test
 # job's after_script runs deploy/diagnose.sh, signed in again, only when the job
-# failed, and exits 0 whatever happens (#140). Needs bash, yq and openssl.
+# failed, and exits 0 whatever happens (#140). Needs bash, jq, yq and openssl.
 #
 #   ci/lib_test.sh
 set -uo pipefail
@@ -78,6 +80,32 @@ cat > "$work/bin/kubectl" <<'EOF'
 [ "$*" = "config current-context" ] || { echo "kubectl $*" >&2; exit 2; }
 [ -s "${KUBECONFIG:-}" ] || { echo "error: current-context is not set" >&2; exit 1; }
 cat "$KUBECONFIG"
+EOF
+cat > "$work/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+echo called >> "$HOME/log/curl"
+[[ "$*" != *"$ENTRA_ID_TOKEN"* ]]
+[[ " $* " == *" https://login.example.test/fleet/oauth2/v2.0/token "* ]]
+[[ " $* " == *" -d grant_type=client_credentials "* ]]
+[[ " $* " == *" --data-urlencode client_id=pipeline-app "* ]]
+[[ " $* " == *" --data-urlencode scope=https://graph.microsoft.com/.default "* ]]
+[[ " $* " == *" -d client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer "* ]]
+while [ "$#" -ge 2 ]; do
+  if [[ $1 == --data-urlencode && $2 == client_assertion@*/entra-oidc-token ]]; then
+    file=${2#client_assertion@}
+    [[ $(stat -c %a "$file") == 600 && $(<"$file") == "$ENTRA_ID_TOKEN" ]]
+    if [ -n "${ENTRA_REFUSE:-}" ]; then
+      printf '{"error":"invalid_client","error_description":"AADSTS700213: no matching credential.\\r\\n%s","trace_id":"%s"}\n' \
+        "$ENTRA_ID_TOKEN" "$ENTRA_TEST_ACCESS_TOKEN"
+    else
+      printf '{"access_token":"%s"}\n' "$ENTRA_TEST_ACCESS_TOKEN"
+    fi
+    exit 0
+  fi
+  shift
+done
+exit 2
 EOF
 chmod +x "$work/bin/"*
 
@@ -290,6 +318,40 @@ for j in apply signin-secrets; do
   yq ".\"$j\".script | join(\"\n\")" "$here/ci/deploy.gitlab-ci.yml" | grep -q 'ci_google_signin.*deploy/signin-secrets.sh\|^ *ci_google_signin' &&
     ok "$j reads Google's secret from Secret Manager" || fail "$j does not read Google's secret (ci_google_signin)"
 done
+
+# --- the pipeline app signs in to Graph (cloud#169) -----------------------------
+
+entra_config=$src/deploy/entra-federation.yaml
+printf 'pipeline_client_id: ""\n' > "$entra_config"
+entra='cd src && source ci/lib.sh && ci_entra'
+rc=0; job -- "$entra" || rc=$?
+[ "$rc" = 4 ] && [ ! -e "$work/log/curl" ] &&
+  grep -Fxq "entra: no pipeline app yet (docs/deploy-pipeline.md, The Microsoft federated credential, by the pipeline): skipped" "$work/out" &&
+  ok "ci_entra skips before sign-in until the pipeline app exists" || fail "ci_entra skip (exit $rc)"
+entra_job=$(yq '."entra-federation".script | join("\n")' "$here/ci/deploy.gitlab-ci.yml")
+job -- "$entra_job" && [ ! -e "$work/log/curl" ] && grep -q ': skipped$' "$work/out" &&
+  ok "the entra-federation job treats the skip as success" || fail "entra-federation job skip"
+
+printf 'pipeline_client_id: pipeline-app\nlogin: https://login.example.test\ntenant: fleet\n' > "$entra_config"
+# Made-up sentinels, never real tokens: each must stay out of the output.
+oidc_sentinel=oidc-sentinel-169 graph_sentinel=graph-sentinel-169
+entra_tokens=(ENTRA_ID_TOKEN="$oidc_sentinel" ENTRA_TEST_ACCESS_TOKEN="$graph_sentinel")
+if job "${entra_tokens[@]}" -- "$entra"' &&
+    [ "$(printenv ENTRA_TOKEN_FILE)" = "$ci_tmp/entra-graph-header" ] &&
+    [ "$(stat -c %a "$ENTRA_TOKEN_FILE")" = 600 ] &&
+    cmp -s "$ENTRA_TOKEN_FILE" <(printf "Authorization: Bearer %s\n" "$ENTRA_TEST_ACCESS_TOKEN") &&
+    [ ! -e "$ci_tmp/entra-response" ]'; then
+  grep -Fxq 'entra: signed in to Graph as pipeline-app through GitLab OIDC' "$work/out" &&
+    ! grep -Eq 'oidc-sentinel-169|graph-sentinel-169' "$work/out" &&
+    ok "ci_entra exchanges a file assertion for a private Graph bearer header" || fail "ci_entra sign-in output"
+else
+  fail "ci_entra request or Graph header"
+fi
+rc=0; job "${entra_tokens[@]}" ENTRA_REFUSE=1 -- "$entra" || rc=$?
+[ "$rc" = 1 ] &&
+  grep -Fxq "entra: Entra refused the pipeline's sign-in: invalid_client: AADSTS700213: no matching credential." "$work/out" &&
+  ! grep -Eq 'oidc-sentinel-169|graph-sentinel-169' "$work/out" &&
+  ok "ci_entra reports the Entra refusal without either token" || fail "ci_entra refusal (exit $rc)"
 
 # --- ci_crypto, and the init-secrets job (#44) ----------------------------------
 

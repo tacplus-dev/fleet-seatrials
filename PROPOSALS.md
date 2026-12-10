@@ -5,6 +5,12 @@ the looper then marks it `promoted` or `declined` here with the date.
 
 ## Open
 - **<title>** (<date>, <issue/run link>): <what and why>
+- **Microsoft: verify a real client-assertion exchange from the pipeline** (2026-12-10, tacplus-dev/cloud#169):
+  To test an exchange in `entra-federation`, kernel would need to mint an assertion for a pipeline identity,
+  and Entra would need to trust that subject. `signin/microsoft-session` would still prove oauth's own exchange.
+- **GitLab FIC subject per environment** (2026-12-10, tacplus-dev/cloud#169): include the deployment environment
+  in GitLab's custom `sub` claim and match it in each environment's FIC, so Entra can distinguish two deploy
+  jobs on the same protected branch.
 - **The uni-config Secret in the deploy, blocked (#28, operator#17 step 5)** (2026-12-10): with operator b80d664,
   `schematic-operator uni-config assemble | validate -` on deploy/bootstrap (local test key material, images by
   digest) refuses `tenants/alpha: tenant configuration belongs in the tenant's own uni-config`. Assembled without

@@ -1,0 +1,11 @@
+# The Entra directory that holds the seatrials-web sign-in application.
+tenant: jodyseabeam.onmicrosoft.com
+# The app registration the pipeline uses for Graph. The account owner fills this
+# in after creating it (docs/deploy-pipeline.md, The Microsoft federated credential).
+pipeline_client_id: ""
+# Entra makes this credential name immutable on seatrials-web.
+credential_name: seatrials-oauth
+# Microsoft Graph endpoint used to read and reconcile the app's credential.
+graph: https://graph.microsoft.com/v1.0
+# Entra authority used by the pipeline to sign in to the directory.
+login: https://login.microsoftonline.com
