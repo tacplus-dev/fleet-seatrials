@@ -164,6 +164,7 @@ pigeons() {
   else
     echo "  coop0 ($platform): its log not read: $(head -n1 <<<"$log" | cut -c1-300)"
   fi
+  kernel_x509 "$platform"
   unwatch_pigeons
   if [ -n "$pigeon_logs" ]; then
     for f in "$pigeon_logs"/*.log; do
@@ -188,6 +189,24 @@ pigeons() {
     cut -c1-600 <<<"$log" | sed "s/^/  $newest ($ns): /"
   else
     echo "  $newest ($ns): its log not read: $(head -n1 <<<"$log" | cut -c1-300)"
+  fi
+}
+# kernel_x509 PLATFORM: kernel's last X509Mint lines and the causes it logged.
+# A pigeon reached kernel and was refused its certificate ("certificate signing
+# failed: failed to build certificate", tacplus#1169, job 18832114548); kernel
+# logs each step (X509Mint[<id>] … service=, spiffeId=) and the whole exception,
+# and its pod is Ready, so deploy/diagnose.sh never shows it. Lines only: no
+# token is in them (kid and sub are).
+kernel_x509() {
+  local selector log
+  selector=$(kubectl get statefulset kernel -n "$1" -o json 2>/dev/null |
+    jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")' 2>/dev/null)
+  [ -n "$selector" ] || { echo "  kernel ($1): its StatefulSet's selector not read"; return 0; }
+  if log=$(kubectl logs -n "$1" -l "$selector" --tail=20000 2>&1); then
+    grep -E 'X509Mint|Caused by:' <<<"$log" | tail -n 40 | cut -c1-600 | sed "s/^/  kernel ($1): /" | grep . ||
+      echo "  kernel ($1): no X509Mint line"
+  else
+    echo "  kernel ($1): its log not read: $(head -n1 <<<"$log" | cut -c1-300)"
   fi
 }
 # pigeon_events NS POD: the pod's events (scheduled, pulled, created, started,

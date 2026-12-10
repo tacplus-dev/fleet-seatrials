@@ -729,11 +729,27 @@ cat > "$work/logs/tac-seatrials-741kqltx/.run-pigeon-01kc0-zzzzz" <<'PIGEON'
 {"level":"info","msg":"pigeon","self":"spiffe://tacplus.dev/tenants/741kqltx/services/tenantecho/workloads/pigeon-01kc0"}
 {"level":"warn","msg":"Failed to publish initial health report","error":"rpc error: code = Unavailable"}
 PIGEON
+# The run of 5204db6 (tacplus#1169): the pigeon reached kernel and was refused its certificate; kernel's own lines
+# (its pod is Ready, so diagnose.sh never shows them) say which input and why.
+cat > "$work/logs/tac-seatrials/kernel" <<'KERNEL'
+INFO  X509Mint[t-1] resolving intermediate CA service=tenantecho/workloads/pigeon-01kc0, spiffeId=spiffe://tacplus.dev/tenants/741kqltx/services/tenantecho/workloads/pigeon-01kc0
+ERROR X509Mint failed
+java.lang.IllegalArgumentException: failed to build certificate
+	at com.example.ImmutableCertChain.buildCertificate(ImmutableCertChain.java:600)
+Caused by: java.lang.IllegalArgumentException: badly formatted directory string
+INFO  ServiceHealth: something unrelated
+KERNEL
 fails "s2s: a pigeon the coop removed still shows the log followed while the call ran" s2s \
   "pigeon pod pigeon-01kc0-zzzzz (tac-seatrials-741kqltx), its log followed while the call ran:" \
   'pigeon-01kc0-zzzzz (tac-seatrials-741kqltx): {"level":"warn","msg":"Failed to publish initial health report"' \
   "no pigeon pod (coop.tacplus.dev/run) in tac-seatrials-741kqltx: the coop started none, or its Jobs are gone" \
+  "kernel (tac-seatrials): INFO  X509Mint[t-1] resolving intermediate CA service=tenantecho/workloads/pigeon-01kc0" \
+  "kernel (tac-seatrials): ERROR X509Mint failed" \
+  "kernel (tac-seatrials): Caused by: java.lang.IllegalArgumentException: badly formatted directory string" \
   -- STUB_UNAVAILABLE=1 STUB_PIGEON_RUNS=pigeon-01kc0-zzzzz
+! grep -q 'something unrelated\|at com.example' "$work/out" && ok "s2s: of kernel's log only its X509Mint lines and their causes" ||
+  fail "s2s: kernel lines beyond X509Mint: $(grep 'kernel (' "$work/out")"
+rm "$work/logs/tac-seatrials/kernel"
 # The deploy of 8f410de (tacplus#1169): the follower asked while the container
 # was being created, kept only that BadRequest, and the pod was gone by the
 # evidence. It asks again until the container starts; the pod's events show.
