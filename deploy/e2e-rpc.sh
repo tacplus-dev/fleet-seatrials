@@ -171,6 +171,7 @@ pigeons() {
       pod=${f##*/} pod=${pod%.log}
       echo "  pigeon pod $pod ($ns), its log followed while the call ran:"
       tail -n 40 "$f" | cut -c1-600 | sed "s/^/  $pod ($ns): /" | grep . || echo "  $pod ($ns): wrote nothing"
+      pigeon_events "$ns" "$pod"
     done
   fi
   if ! pods=$(kubectl get pods -n "$ns" -l coop.tacplus.dev/run -o json 2>&1); then
@@ -189,6 +190,18 @@ pigeons() {
     echo "  $newest ($ns): its log not read: $(head -n1 <<<"$log" | cut -c1-300)"
   fi
 }
+# pigeon_events NS POD: the pod's events (scheduled, pulled, created, started,
+# killed: they outlive the pod), oldest first, its last 15.
+pigeon_events() {
+  local events
+  if ! events=$(kubectl get events -n "$1" --field-selector "involvedObject.name=$2" -o json 2>&1); then
+    echo "  $2 ($1): its events not read: $(head -n1 <<<"$events" | cut -c1-300)"; return 0
+  fi
+  events=$(jq -r '.items | sort_by(.lastTimestamp // .eventTime // "") | .[]
+    | "\(.lastTimestamp // .eventTime // "-") \(.type // "") \(.reason // ""): \(.message // "")"' <<<"$events" 2>/dev/null | tail -n 15)
+  [ -n "$events" ] || { echo "  $2 ($1): no events"; return 0; }
+  cut -c1-600 <<<"$events" | sed "s/^/  $2 ($1) event: /"
+}
 # watch_pigeons T: while a PingPigeon runs, each pigeon pod that appears in
 # tenant T's namespace has its log followed into $pigeon_logs/<pod>.log. The
 # coop deletes a run's Job when the run ends (CancelPigeon), so by the time
@@ -200,6 +213,20 @@ pigeon_logs="" pigeon_watcher=""
 pigeon_names() {
   kubectl get pods -n "$1" -l coop.tacplus.dev/run -o json 2>/dev/null | jq -r '.items[].metadata.name' 2>/dev/null
 }
+# follow_pigeon NS POD DIR: POD's log into DIR/POD.log, followed. A container
+# still being created answers BadRequest "is waiting to start" at once, not
+# after --pod-running-timeout (tacplus#1169, the deploy of 8f410de: the only
+# line kept was ContainerCreating): ask again each second until it starts, the
+# pod is gone or the watch stops, so the file holds the log, or why there is none.
+follow_pigeon() {
+  local ns=$1 name=$2 dir=$3 i
+  for ((i = 0; i < 240; i++)); do
+    kubectl logs -n "$ns" "$name" -f --pod-running-timeout=60s > "$dir/$name.log" 2>&1 && return 0
+    grep -qE 'is waiting to start|ContainerCreating|PodInitializing' "$dir/$name.log" || return 0
+    [ ! -e "$dir/stop" ] || return 0
+    sleep 1
+  done
+}
 follow_pigeons() {
   local ns=$1 dir=$2 i name
   for ((i = 0; i < 240; i++)); do
@@ -207,7 +234,7 @@ follow_pigeons() {
     for name in $(pigeon_names "$ns"); do
       grep -qxF "$name" "$dir/seen" && continue
       echo "$name" >> "$dir/seen"
-      kubectl logs -n "$ns" "$name" -f --pod-running-timeout=60s > "$dir/$name.log" 2>&1 &
+      follow_pigeon "$ns" "$name" "$dir" &
     done
     sleep 0.5
   done

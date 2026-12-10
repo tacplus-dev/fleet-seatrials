@@ -399,8 +399,22 @@ fi
 if [ "$1" = logs ] && [ "$5 $6" = "-f --pod-running-timeout=60s" ]; then
   # A pigeon pod's log, followed while the call runs: what it has written.
   [ -z "${STUB_LOGS_REFUSED:-}" ] || { echo "Error from server (Forbidden): pods/log is forbidden in $3" >&2; exit 1; }
+  # STUB_PIGEON_WAITING=N: the first N asks find the container still being
+  # created, answered at once (kubectl does not wait for it).
+  if [ -n "${STUB_PIGEON_WAITING:-}" ]; then
+    n=$(cat "$STUB_LOGS/$3/.waited-$4" 2>/dev/null || echo 0)
+    if [ "$n" -lt "$STUB_PIGEON_WAITING" ]; then
+      echo $((n + 1)) > "$STUB_LOGS/$3/.waited-$4"
+      echo "Error from server (BadRequest): container \"pigeon\" in pod \"$4\" is waiting to start: ContainerCreating" >&2; exit 1
+    fi
+  fi
   cat "$STUB_LOGS/$3/$4" 2>/dev/null || { echo "Error from server (NotFound): pods \"$4\" not found" >&2; exit 1; }
   exit 0
+fi
+if [ "$1 $2" = "get events" ]; then
+  # A pod's events ($STUB_LOGS/NS/.events-POD, a JSON list), which outlive it.
+  [ "$3" = -n ] && [[ "$5" == --field-selector ]] && [ "$7 $8" = "-o json" ] || { echo "unexpected kubectl $*" >&2; exit 1; }
+  cat "$STUB_LOGS/$4/.events-${6#involvedObject.name=}" 2>/dev/null || echo '{"items":[]}'; exit 0
 fi
 if [ "$1" = logs ]; then
   [ "$2" = -n ] && [[ "${@: -1}" == --tail=* || "${@: -1}" == --since=* ]] || { echo "unexpected kubectl $*" >&2; exit 1; }
@@ -720,6 +734,22 @@ fails "s2s: a pigeon the coop removed still shows the log followed while the cal
   'pigeon-01kc0-zzzzz (tac-seatrials-741kqltx): {"level":"warn","msg":"Failed to publish initial health report"' \
   "no pigeon pod (coop.tacplus.dev/run) in tac-seatrials-741kqltx: the coop started none, or its Jobs are gone" \
   -- STUB_UNAVAILABLE=1 STUB_PIGEON_RUNS=pigeon-01kc0-zzzzz
+# The deploy of 8f410de (tacplus#1169): the follower asked while the container
+# was being created, kept only that BadRequest, and the pod was gone by the
+# evidence. It asks again until the container starts; the pod's events show.
+cat > "$work/logs/tac-seatrials-741kqltx/.events-pigeon-01kc0-zzzzz" <<'EVENTS'
+{"items":[
+ {"lastTimestamp":"2026-12-10T05:40:02Z","type":"Normal","reason":"Started","message":"Started container pigeon"},
+ {"lastTimestamp":"2026-12-10T05:40:00Z","type":"Normal","reason":"Scheduled","message":"Successfully assigned tac-seatrials-741kqltx/pigeon-01kc0-zzzzz"}
+]}
+EVENTS
+fails "s2s: a pigeon still being created when first asked still has its log followed" s2s \
+  'pigeon-01kc0-zzzzz (tac-seatrials-741kqltx): {"level":"warn","msg":"Failed to publish initial health report"' \
+  "pigeon-01kc0-zzzzz (tac-seatrials-741kqltx) event: 2026-12-10T05:40:00Z Normal Scheduled: Successfully assigned" \
+  "pigeon-01kc0-zzzzz (tac-seatrials-741kqltx) event: 2026-12-10T05:40:02Z Normal Started: Started container pigeon" \
+  -- STUB_UNAVAILABLE=1 STUB_PIGEON_RUNS=pigeon-01kc0-zzzzz STUB_PIGEON_WAITING=2
+! grep -q 'is waiting to start' "$work/out" && ok "the waiting answer gives way to the log" || fail "waiting kept: $(cat "$work/out")"
+rm -f "$work/logs/tac-seatrials-741kqltx/.waited-pigeon-01kc0-zzzzz" "$work/logs/tac-seatrials-741kqltx/.events-pigeon-01kc0-zzzzz"
 fails "s2s: a PingPigeon that ends DeadlineExceeded shows the hop behind tenantecho too" s2s \
   "seatrials pingpigeon --as e2e-alpha --tenant 741kqltx e2e s2s alpha failed: rpc error: code = DeadlineExceeded" \
   "e2e-rpc: behind alpha's tenantecho, the hop its PingPigeon waits on (coop, the pigeon, eventbus):" \
