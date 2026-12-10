@@ -7,11 +7,11 @@ registries:
 services:
     - name: kernel
       id: 8
-      version: main-53abb369be82
+      version: main-747c53cf6acc
       repo: https://github.com/tacplus-dev/kernel.git
-      commit: 53abb369be82b43c3f22c36cf9a427b4ac04771e
+      commit: 747c53cf6acc0a7f75e9cce582ac5c478ce2151f
       contract: https://github.com/tacplus-dev/kernel.git
-      contract_commit: 53abb369be82b43c3f22c36cf9a427b4ac04771e
+      contract_commit: 747c53cf6acc0a7f75e9cce582ac5c478ce2151f
       depends:
         - opa
         - oauth
@@ -44,22 +44,22 @@ services:
       pinned: true
     - name: eventbus
       id: 18
-      version: main-618ee91f1a42
+      version: main-1645a5a690fa
       repo: https://github.com/tacplus-dev/eventbus.git
-      commit: 618ee91f1a42b20458f1a86181e1d73f4b4a5986
+      commit: 1645a5a690faaadb294617b123e1107db6a3470d
       contract: https://github.com/tacplus-dev/eventbus.git
-      contract_commit: 618ee91f1a42b20458f1a86181e1d73f4b4a5986
+      contract_commit: 1645a5a690faaadb294617b123e1107db6a3470d
       depends:
         - kernel
       inputs_digest: f0d5db31deacfbe2ef55dba5b03bd41508f3148a03b7dfaf32cb844e0034a098
       pinned: true
     - name: stratum
       id: 34
-      version: main-31349dc8abca
+      version: main-37ca1723bc81
       repo: https://github.com/tacplus-dev/stratum.git
-      commit: 31349dc8abca90ac8b1a8b24d8c42f6b7a3a0739
+      commit: 37ca1723bc811971cb52a30c7951273c8811d7fe
       contract: https://github.com/tacplus-dev/stratum.git
-      contract_commit: 31349dc8abca90ac8b1a8b24d8c42f6b7a3a0739
+      contract_commit: 37ca1723bc811971cb52a30c7951273c8811d7fe
       inputs_digest: f0d5db31deacfbe2ef55dba5b03bd41508f3148a03b7dfaf32cb844e0034a098
       pinned: true
     - name: oauth
