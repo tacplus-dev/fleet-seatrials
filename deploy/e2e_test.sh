@@ -215,13 +215,12 @@ trace=$(jq -r '.[] | select(.name | startswith("trace/")) | select((.run // "") 
   or ((.waits_on // []) | (index("tacplus-dev/tacplus#265") and index("#132")) | not)) | .name' <<<"$items")
 [ -z "$trace" ] && echo "ok   the trace items each have a run and a ready check, and wait on tacplus#265 and #132" ||
   { echo "FAIL trace items without a run, a ready check or tacplus#265 and #132: $trace"; failures=$((failures + 1)); }
-# The two tenant sign-in sessions wait on #139 (kernel#70 refuses a sign-in into a tenant kernel holds no settings
-# for; nothing in this fleet writes them yet) behind a ready check that names the seeding step #139 reserves.
+# The two tenant sessions wait for the seeds and for this job to have tried the write. A refusal fails their run.
 signin=$(jq -r '.[] | select(.name == ("signin/google-session", "signin/microsoft-session"))
-  | select((.run // "") == "" or ((.waits_on // []) | index("#139") | not)
-    or ((.ready // "") | contains("deploy/tenant-settings.sh") | not)) | .name' <<<"$items")
-[ -z "$signin" ] && echo "ok   the tenant sign-in sessions wait on #139 behind the deploy/tenant-settings.sh check" ||
-  { echo "FAIL tenant sign-in sessions without #139 and the deploy/tenant-settings.sh check: $signin"; failures=$((failures + 1)); }
+  | select(.waits_on != ["#27"] or ((.ready // "") | contains("deploy/tenant-settings.sh ran") | not)
+    or ((.run // "") | startswith("deploy/tenant-settings.sh written &&") | not)) | .name' <<<"$items")
+[ -z "$signin" ] && echo "ok   the tenant sign-in sessions wait on #27 alone and fail on a refused settings write" ||
+  { echo "FAIL tenant sign-in sessions with the wrong waits, ready check or write check: $signin"; failures=$((failures + 1)); }
 # #99's four cases fail in the gateway's route to a tenant's instance: they are the gateway's (#112).
 gw=$(jq -r '[.[] | select(.name == ("tenants/routing-by-route-field", "tenants/cross-tenant-user-refused",
   "rpcs/through-gateway", "rpcs/s2s")) | .owner] | unique | join(" ")' <<<"$items")

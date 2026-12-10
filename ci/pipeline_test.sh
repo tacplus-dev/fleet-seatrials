@@ -63,6 +63,14 @@ check "apply applies the render diff showed (RENDER_DIGEST)" \
   '[.apply.needs[] | select(type == "object" and .job == "diff") | .artifacts] | all(. != false)'
 check "test follows apply" '.test.needs | index("apply") != null'
 check "test runs the functional suite, deploy/e2e.sh (#17)" '.test.script | join("\n") | test("deploy/e2e.sh")'
+check "test runs deploy/tenant-settings.sh before deploy/e2e.sh" \
+  '.test.script | join("\n") | split("\n") |
+   (map(test("^ *deploy/tenant-settings\\.sh( |$)")) | index(true)) as $write |
+   (map(test("(^| )deploy/e2e\\.sh( |$)")) | index(true)) as $suite |
+   $write != null and $suite != null and $write < $suite'
+check "no job but test runs deploy/tenant-settings.sh" \
+  '[to_entries[] | select([.value.before_script[]?, .value.script[]?, .value.after_script[]?] |
+    join("\n") | contains("deploy/tenant-settings.sh")) | .key] == ["test"]'
 check "test publishes the suite's JUnit report, failed or not" \
   '.test.artifacts.when == "always" and (.test.artifacts.reports.junit | tostring | test("e2e"))'
 # When test fails, the fleet's pods at the end of its log (#140): after_script, which runs whatever happened, in a
