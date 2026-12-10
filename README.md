@@ -103,6 +103,8 @@ The cutover's order and the grants still to come are in
   lines to `fleet.yaml`'s, and generates, builds and govulnchecks the client with the pinned compiler. It
   authenticates with a credential pair (keygen → the public half goes into the fleet config), gets a kernel
   token through the gateway, administers tenants with the root pair, and runs the two proofs (`ping`, `ask`).
+  For sign-in tests, root installs a writer pair with `seatrials tenant settings-writer`. The tenant writes
+  its settings with that pair through `seatrials tenant settings` ([deploy pipeline](docs/deploy-pipeline.md#a-tenants-sign-in-settings-139)).
 
 ## The proofs, end to end
 

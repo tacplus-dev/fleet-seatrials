@@ -29,9 +29,9 @@ deployed from a laptop or held on one (Jody, 2026-10-29; #17; tacplus-dev/roadma
 | apply | `signin-secrets` | Manual, environment `seatrials`. Re-installs the sign-in secrets from the variables and Secret Manager and nothing else, after a secret is rotated. |
 | generate | `init-secrets` | Manual, in the protected environment `init-secrets`. A deployment's first run: generates the fleet's crypto file and CA and adds a version to `fleet-crypto-seatrials` and `fleet-ca-seatrials` in Secret Manager, and the root credential into `fleet-root-cred-seatrials`, printing its public pair, as `seatrials-init-secrets` through WIF ([below](#generated-secrets-the-init-secrets-job)). |
 | apply | `test-idp` | Manual, in the protected environment `test-idp`: the test IdP's seeds (the first time), its certificate, and Keycloak with its realms on the `dev` cluster ([`test-idp/apply.sh`](../test-idp/apply.sh); [below](#the-test-idp)). |
-| test | `test-idp-signin` | The same apply first (main's realms; the certificate renewed when due), then [`test-idp/signin.sh`](../test-idp/signin.sh): each realm's discovery and every test user's claim shape. `ada@alpha.test` (google) and `bo@beta.test` (microsoft) sign in at tacplus.dev and get a kernel session; `cy@personal.test` (apple) and the removed user, whom no tenant claims, sign in there and are refused one (#87). The removed user is then refused by the IdP. Until the `test-idp` job has set the test IdP up (the environment `test-idp` has no `TEST_IDP_SEED`), it skips, saying so, without asking GCP or the cluster for anything. |
+| test | `test-idp-signin` | The same apply first (main's realms; the certificate renewed when due), then [`test-idp/signin.sh`](../test-idp/signin.sh): each realm's discovery and every test user's claim shape. `ada@alpha.test` (google) and `bo@beta.test` (microsoft) sign in at tacplus.dev and get a kernel session once a `test` job has written [both tenants' settings](#a-tenants-sign-in-settings-139); `cy@personal.test` (apple) and the removed user, whom no tenant claims, sign in there and are refused one (#87). The removed user is then refused by the IdP. Until the `test-idp` job has set the test IdP up (the environment `test-idp` has no `TEST_IDP_SEED`), it skips, saying so, without asking GCP or the cluster for anything. |
 | test | `client-steps` | Manual, after `apply`, environment `seatrials`: the README's first-time client steps as the root credential (`ci_crypto root`, as `seatrials-deploy`), [`deploy/client-steps.sh`](../deploy/client-steps.sh): each tenant made once, a fresh pipeline pair `ci-<tenant>` in place of its earlier one, and a ping that tenant's instance serves ([below](#the-root-credential-and-the-client-steps)). |
-| test | `test` | After `apply`: the functional end-to-end suite, [`deploy/e2e.sh`](../deploy/e2e.sh) on [`deploy/e2e.yaml`](../deploy/e2e.yaml) ([below](#the-functional-suite)). Each item is a named test that passes, fails, or waits on the open issues it names. The report is the job's JUnit test report. When the job fails, its `after_script` prints the fleet's pods at the end of its log ([`deploy/diagnose.sh`](../deploy/diagnose.sh), #140), signed in again as `seatrials-deploy` (`ci_gcp`, `ci_kube`), read-only and never changing the job's verdict: for each namespace of `deploy/namespaces.sh`, its ReplicaSets and pods (`kubectl get rs,pods -o wide`) and its last 30 events; for each pod not Ready, and for each Ready pod one of whose containers ended a run within the last hour (a service the launcher kills and restarts every few minutes is Ready between the kills), `kubectl describe pod` with every `Environment` and `Environment Variables from` value printed `<redacted>` (the names kept), and the last 80 lines of each container's log, the current run's and the previous one's. A namespace the deploy account may not read is named, with kubectl's refusal. It never reads a Secret, a ConfigMap or a pod's YAML or JSON into the log, and reads no key material. |
+| test | `test` | After `apply`, the job first writes [each tenant's sign-in settings](#a-tenants-sign-in-settings-139) through its API ([`deploy/tenant-settings.sh`](../deploy/tenant-settings.sh)), then runs the functional end-to-end suite, [`deploy/e2e.sh`](../deploy/e2e.sh) on [`deploy/e2e.yaml`](../deploy/e2e.yaml) ([below](#the-functional-suite)). Each item is a named test that passes, fails, or waits on the open issues it names. The report is the job's JUnit test report. When the job fails, its `after_script` prints the fleet's pods at the end of its log ([`deploy/diagnose.sh`](../deploy/diagnose.sh), #140), signed in again as `seatrials-deploy` (`ci_gcp`, `ci_kube`), read-only and never changing the job's verdict: for each namespace of `deploy/namespaces.sh`, its ReplicaSets and pods (`kubectl get rs,pods -o wide`) and its last 30 events; for each pod not Ready, and for each Ready pod one of whose containers ended a run within the last hour (a service the launcher kills and restarts every few minutes is Ready between the kills), `kubectl describe pod` with every `Environment` and `Environment Variables from` value printed `<redacted>` (the names kept), and the last 80 lines of each container's log, the current run's and the previous one's. A namespace the deploy account may not read is named, with kubectl's refusal. It never reads a Secret, a ConfigMap or a pod's YAML or JSON into the log, and reads no key material. |
 
 Every pipeline deploys: tools, checks, releases, cert, images, generate, diff, then `apply` and `test`, and `test-idp-signin` once the test IdP is set up. A `diff` that fails stops it before `apply`. A daily schedule runs the same pipeline ([below](#the-daily-schedule)), and a second one runs it on every component's head ([the heads run](#the-heads-run), with its own job `heads-report`).
 
@@ -770,6 +770,7 @@ Microsoft's and Apple's claim shapes, so sign-in is tested with no person. It is
   realms or the certificate changed. It is manual, and it changes nothing of the fleet.
 - `test-idp-signin` runs the same apply, then checks it, and tacplus.dev's sign-in through it. So every
   pipeline, the daily schedule's too, keeps the test IdP as main has it and renews its certificate when due.
+  Its tenant sign-ins need [the settings written by the test job](#a-tenants-sign-in-settings-139).
 
 Both run as their own service account, `test-idp-deploy@tacplus-dev.iam.gserviceaccount.com`, never as
 `seatrials-deploy`. They are in their own protected environment, `test-idp`.
@@ -839,6 +840,7 @@ with it. `deploy/checks.sh signin` reports a provider that is off as skipped, no
 ## The functional suite
 
 The `test` job runs every platform capability SeaBeam relies on against the deployed fleet, after every deploy.
+Before the suite, its tenant test client writes [each tenant's sign-in settings](#a-tenants-sign-in-settings-139).
 SeaBeam starts once the suite is green on the cluster seatrials deploys to, now `dev` (Jody, 2026-10-31, of the
 `tacplus` cluster it replaced: "I just mean everything
 works"). Each item of [`deploy/e2e.yaml`](../deploy/e2e.yaml) is a named test (`capability/test`) that says
@@ -851,7 +853,7 @@ items, and `deploy/e2e_test.sh` tests the runner.
 | Capability | Items | Today |
 | --- | --- | --- |
 | The fleet up | `platform/pods-ready`, `tenants/pods-ready`, `gateway-cert`, `kernel-jwks`, `routing-policy` | Run (`deploy/checks.sh`); `tenants/pods-ready` waits until the deploy account may list the tenant namespaces' pods (tacplus-dev/deploymentproxy#39, tacplus-dev/cluster#70) |
-| Sign-in, session and token issuance | `signin/providers-listed`; `google-session`, `microsoft-session`, `oidc-session` through the test IdP | `providers-listed` runs. The sessions run once the job has the test IdP's seeds; until then they wait on #27 |
+| Sign-in, session and token issuance | `signin/providers-listed`; `google-session`, `microsoft-session`, `oidc-session` through the test IdP | `providers-listed` runs. All three sign-in items wait on #27 for the test IdP's seeds. Google and Microsoft also wait until the settings step has run in this job. A refused write fails them |
 | Tenants: creation, routing by route field, cross-tenant calls refused (users, services) | `tenants/*` | `create` runs: root makes a sub-tenant of the first tenant, lists it and deletes it. `routing-by-route-field` and `cross-tenant-user-refused` run as the suite's own pair in each tenant (`e2e-T`) once root can install it; until then they wait on #92. `cross-tenant-service-refused` runs as the same pairs: each tenant's tenantecho calls another tenant's over S2S (tenantecho's `PingPeer`, tacplus-dev/tenantecho#19), refused `PermissionDenied`, and its own tenant's, answered there |
 | Each service's public RPCs, through the gateway and S2S | `rpcs/through-gateway`, `rpcs/s2s` | Run as the `e2e-T` pairs; until then they wait on #92 |
 | Records: Get, InsertIfAbsent, ReplaceIfUnchanged, Apply across maps, Watch resume | `records/*` | Run as the `e2e-T` pairs through tenantecho's test surface (tacplus-dev/tenantecho#19: Stratum's record plane is S2S only), in each tenant, on keys new each run |
@@ -909,6 +911,51 @@ tacplus-dev/gateway#99). So the evidence also has:
 
 When an issue an item waits on closes, the item gets its `run`. The login-continuity check around every deploy
 (Jody, 2026-11-01) comes later, and is not needed for the SeaBeam gate: it's in PROPOSALS.md.
+
+### A tenant's sign-in settings (#139)
+
+Kernel refuses a sign-in into a tenant for which it holds no settings (kernel#70). Only the tenant may write
+them, through its authorized API. The deploy pipeline never supplies or seeds them. A tenant test client may
+use the same API (Jody's December 9 clarification in [the roadmap decision](https://github.com/tacplus-dev/roadmap/blob/main/decisions/tenant-settings-writer-2026-12-08.md)).
+The record is durable in the tenant's Stratum. Kernel holds the settings in memory. After a kernel restart,
+kernel refuses sign-ins until that tenant's Stratum reconnects and pushes the settings again ([kernel PROPOSALS](https://github.com/tacplus-dev/kernel/blob/main/PROPOSALS.md)).
+
+The `test` job runs [`deploy/tenant-settings.sh`](../deploy/tenant-settings.sh) once before the suite.
+`trace/two-terminal` needs the settings for ada's traced sign-in too. A write in an item's `ready` check
+would report a refusal as WAITING and leave the job green.
+
+1. For each tenant T, root runs `seatrials tenant settings-writer /tenants/T settings-T`. It installs a fresh
+   `settings-T` pair with `TenantAdmin.UpdateTenantConfig` and keeps the tenant's admin pair. Only the writer's
+   earlier pair is replaced. The writer holds just the three `STRATUM_SLICE_WRITER_*` grants for creating,
+   updating and deleting a tenant slice record.
+2. The client logs in as `settings-T` with `MintClientToken` and checks its tid against `operator.yaml`.
+   `seatrials tenant settings --as settings-T --tenant TID FILE` validates the settings, exchanges the token
+   for `aud=stratum` and calls `stratum.SliceWriter.CreateTenantSliceRecord` through the gateway. On
+   `ALREADY_EXISTS` it calls `UpdateTenantSliceRecord`. Both calls set `target_tenant` to the tid and request
+   `LOCAL` durability. Kernel's record has `slice_field` 1 and a binary `credentials.KernelTenantSettings` value.
+
+| Sign-in setting | Value | Why |
+| --- | --- | --- |
+| Providers | alpha uses `PROVIDER_GOOGLE`, beta uses `PROVIDER_MICROSOFT` | The step reads the issuer URLs from the claim matchers in each tenant's `oauth.yaml` ([alpha](../deploy/bootstrap/tenants/alpha/oauth.yaml), [beta](../deploy/bootstrap/tenants/beta/oauth.yaml)). |
+| Join mode | `JOIN_MODE_AUTOMATIC` | The test realm matchers admit anyone with a verified email in the tenant's test domain. |
+| Merge redirect, registration grace, maximum proof age, DNS lapse grace | 30 days, 30 days, 1 day, 7 days | Kernel's own test tenants use these durations. Kernel does not yet enforce them, though validation requires positive proof age and DNS grace. |
+
+The client leaves domains unset. Once kernel enforces registration, registering Jody's `seabeam.net` for
+alpha would suspend personal links from that domain, and nobody would verify the `.test` domains. It leaves
+`idp` unset because the test realms stand in for public providers. Token lifetimes come from the deployment.
+
+The step leaves `tenant-settings.ok` or `tenant-settings.failed` in the job's `SEATRIALS_HOME`. With both IdP
+seeds, `signin/google-session` and `signin/microsoft-session` check `deploy/tenant-settings.sh ran` in
+`ready`. Either marker lets them run. With neither marker they report WAITING. Their `run` first checks `deploy/tenant-settings.sh written`, which
+requires both writes to have succeeded. A failed write fails both items with its recorded reason.
+
+The separate `test-idp-signin` job runs [`test-idp/signin.sh`](../test-idp/signin.sh) without waiting for
+`test`. It expects a kernel session for ada and for bo, so it can pass only once a `test` job has written
+the settings into both tenants.
+
+A `PermissionDenied` names the grant the call needs. Root needs `KERNEL_ANY` to install the pair. For a slice
+write, kernel's `aud=stratum` exchange keeps only grants in its compiled catalog. Kernel must be built on
+stratum `31349dc` or later, and the gateway's stratum contract must include `SliceWriter`.
 
 ## Running it
 
