@@ -7,7 +7,8 @@ Python's standard library only (the deploy pipeline's image has python3, and
 nothing is installed). No command prints a secret: those that make one write
 it to a new file the caller names, mode 0600, and print only that file's name
 (#55); a password or a token is never in an argument, a log line or an error
-message.
+message. A failed gateway call names the gateway's refusal reason when it is
+safe to show. It never prints the response body.
 
   testidp.py secret PURPOSE FILE      the secret derived for PURPOSE (see derive), into FILE
   testidp.py new-seed FILE            a fresh seed, into FILE
@@ -148,6 +149,43 @@ def find_user(realm, username):
 
 # ---- HTTP ------------------------------------------------------------------
 
+def _refusal(headers, body):
+    """The printable refusal reason and the gateway's status code, when supplied."""
+    try:
+        error = json.loads(body)
+    except (ValueError, RecursionError):
+        error = None
+    if not isinstance(error, dict):
+        error = {}
+    headers = {k.lower(): v for k, v in headers.items()}
+    message = error.get("error")
+    if not isinstance(message, str) or not message.strip():
+        message = urllib.parse.unquote(headers.get("grpc-message", ""), errors="replace")
+    message = "".join(c if c.isprintable() else " " for c in message)
+    message = " ".join(message.split())
+    if not message or re.search(r"eyJ|(?i:\bbearer\b|access_token|refresh_token|id_token|code=|cookie)"
+                                r"|[A-Za-z0-9_-]{40,}", message):
+        return None, None
+    if len(message) > 300:
+        message = message[:300] + "…"
+    return message, headers.get("grpc-status", error.get("code"))
+
+
+def refusal_reason(headers, body):
+    """The gateway's JSON error or decoded grpc-message, if safe to print."""
+    return _refusal(headers, body)[0]
+
+
+def refusal_suffix(headers, body):
+    """The reason to append to an HTTP status, with the gRPC code when known."""
+    reason, code = _refusal(headers, body)
+    if reason is None:
+        return ""
+    if isinstance(code, (int, str)) and re.fullmatch(r"[0-9]{1,39}", str(code)):
+        return f" (grpc-status {code}): {reason}"
+    return f": {reason}"
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -183,9 +221,9 @@ class Http:
             raise Failure(f"{method} {strip_query(url)}: {err.reason}") from None
 
     def json(self, method, url, data=None, form=False, token=None, want=(200,)):
-        status, _, body = self.request(method, url, data, form=form, token=token)
+        status, headers, body = self.request(method, url, data, form=form, token=token)
         if status not in want:
-            raise Failure(f"{method} {strip_query(url)}: HTTP {status}")
+            raise Failure(f"{method} {strip_query(url)}: HTTP {status}" + refusal_suffix(headers, body))
         return json.loads(body) if body.strip() else None
 
 
@@ -557,13 +595,14 @@ def tacplus_check(host, issuer, realm, username, refused=False):
         raise Failure(f"{name}'s Authorize does not name client_id {TACPLUS_CLIENT}")
     got = sign_in_at_idp(browser, redirect, username, secret(f"user/{realm['realm']}/{username}"), base + "/")
     if refused:
-        status, _, body = browser.request("POST", f"{base}/oauth/Auth/MintCallbackTokens{traced}",
-                                          {"code": got["code"], "state": got["state"]})
+        status, headers, body = browser.request("POST", f"{base}/oauth/Auth/MintCallbackTokens{traced}",
+                                                {"code": got["code"], "state": got["state"]})
         if status == 200:
             raise Failure(f"{name}/{username}: MintCallbackTokens gave a session to a user no tenant claims")
         if "accessToken" in body or "access_token" in body:
             raise Failure(f"{name}/{username}: MintCallbackTokens answered HTTP {status} with a token in its body")
-        print(f"ok   tacplus {host} {name}/{username}: no tenant claims this user, and no session is given (HTTP {status})")
+        print(f"ok   tacplus {host} {name}/{username}: no tenant claims this user, and no session is given "
+              f"(HTTP {status}{refusal_suffix(headers, body)})")
         return
     minted = browser.json("POST", f"{base}/oauth/Auth/MintCallbackTokens{traced}", {"code": got["code"], "state": got["state"]})
     access = minted.get("accessToken") or minted.get("access_token")

@@ -166,6 +166,68 @@ class Shapes(unittest.TestCase):
         self.assertTrue(t.check_shape("okta", GOOGLE_ADA, {}))
 
 
+class RefusalReason(unittest.TestCase):
+    url = "https://h/oauth/Auth/MintCallbackTokens"
+
+    def setUp(self):
+        self.http = t.Http()
+
+    def failure(self, headers, body, status=403):
+        self.http.request = lambda *args, **kwargs: (status, headers, body)
+        with self.assertRaises(t.Failure) as caught:
+            self.http.json("POST", self.url + "?trace_id=SECRETTRACE")
+        return str(caught.exception)
+
+    def test_gateway_refusal(self):
+        msg = ("tenant /tenants/alpha has no sign-in settings yet: "
+               "kernel holds none until the tenant's Stratum pushes them")
+        body = json.dumps({"error": msg, "code": 7})
+        self.assertEqual(self.failure({"grpc-status": "7", "grpc-message": "other"}, body),
+                         f"POST {self.url}: HTTP 403 (grpc-status 7): {msg}")
+
+    def test_grpc_message(self):
+        headers = {"Grpc-Message": "denied%20%E2%80%94%2050%25"}
+        for body in ("", '["other"]', '{"error":42}', '{"error":""}'):
+            with self.subTest(body=body):
+                self.assertEqual(t.refusal_reason(headers, body), "denied — 50%")
+        self.assertEqual(t.refusal_reason({"Grpc-Message": "%FF"}, ""), "�")
+        self.assertIsNone(t.refusal_reason({"Grpc-Message": "code%3Dabc"}, ""))
+
+    def test_only_the_error_field_is_shown(self):
+        body = json.dumps({"error": "denied", "access_token": "eyJexample"})
+        self.assertEqual(self.failure({}, body), f"POST {self.url}: HTTP 403: denied")
+        self.assertEqual(t.refusal_suffix({}, '{"error":"invalid_grant","error_description":"other"}'),
+                         ": invalid_grant")
+
+    def test_status_code(self):
+        body = '{"error":"denied","code":7}'
+        self.assertEqual(t.refusal_suffix({}, body), " (grpc-status 7): denied")
+        self.assertEqual(t.refusal_suffix({"Grpc-Status": "16"}, body), " (grpc-status 16): denied")
+        for code in (True, 7.5, "7 extra"):
+            self.assertEqual(t.refusal_suffix({}, json.dumps({"error": "denied", "code": code})), ": denied")
+
+    def test_withholds_credentials(self):
+        for msg in ("eyJhbGciOi...", "bEaReR xyz", "code=abc", "Set-Cookie: s=1", "COOKIE",
+                    "access_token", "refresh_token", "id_token", "x" * 40, "word " * 200 + "Bearer xyz"):
+            with self.subTest(msg=msg):
+                headers = {"grpc-status": "7", "grpc-message": "other"}
+                self.assertEqual(self.failure(headers, json.dumps({"error": msg})), f"POST {self.url}: HTTP 403")
+
+    def test_ignores_other_bodies(self):
+        for body in ("<html>Bad gateway</html>", "Bearer xyz", '"denied"', '{"message":"denied"}'):
+            self.assertEqual(self.failure({}, body, 502), f"POST {self.url}: HTTP 502")
+
+    def test_caps_and_flattens_the_reason(self):
+        msg = "word " * 200
+        self.assertEqual(t.refusal_reason({}, json.dumps({"error": msg})), msg[:300] + "…")
+        msg = "  tenant\x00\t\x7f\x85 denied\r\n  sign-in  "
+        self.assertEqual(t.refusal_reason({}, json.dumps({"error": msg})), "tenant denied sign-in")
+
+    def test_wanted_status(self):
+        self.http.request = lambda *args, **kwargs: (201, {}, '{"ok":true}')
+        self.assertEqual(self.http.json("POST", self.url, want=(201,)), {"ok": True})
+
+
 class LoginPage(unittest.TestCase):
     def test_form_action_and_error(self):
         page = ('<html><form id="kc-form-login" action="https://idp/realms/google/login-actions/authenticate?x=1&amp;y=2">'

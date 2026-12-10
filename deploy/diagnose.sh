@@ -14,7 +14,9 @@
 #     the last hour (a service the launcher kills and restarts every few minutes is Ready between the kills;
 #     its previous run's log says why), kubectl describe pod, with every Environment and Environment
 #     Variables from value printed as <redacted> (the names kept), and the last 80 lines of each of its
-#     containers' logs, the current run's and the previous one's.
+#     containers' logs, the current run's and the previous one's;
+#   - after the namespaces, the last 20 matching lines about settings pushes and refused sign-ins from the
+#     kernel, each tenant's Stratum pods and oauth0, with tokens redacted.
 #
 # Nothing else: no Secret, no ConfigMap (a tenant's config holds credentials), no pod as YAML or JSON (its
 # env values). Where the deploy account is refused (a tenant namespace before deploymentproxy binds it
@@ -25,6 +27,9 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 started=$SECONDS
 tail_lines=80
+signin_window=5000
+signin_lines=20
+stratums=()
 events=30
 restart_window=3600 # seconds: a Ready pod whose container ended a run this recently is described too
 
@@ -111,6 +116,20 @@ logs() {
   rm -f "$err"
 }
 
+signin_log() { # NAMESPACE POD LABEL GREP-ARGS...
+  local ns=$1 pod=$2 label=$3 out err
+  shift 3
+  echo "  --- $pod ($ns): $label (last $signin_lines matching lines of the last $signin_window)"
+  err=$(mktemp)
+  if out=$(k logs -n "$ns" "$pod" --tail="$signin_window" 2>"$err"); then
+    out=$(grep -F "$@" <<<"$out" | tail -n "$signin_lines" | cut -c1-1000 |
+      sed -E 's/eyJ[A-Za-z0-9_.-]*/<redacted>/g; s/[A-Za-z0-9_-]{40,}/<redacted>/g')
+    if [ -n "$out" ]; then sed 's/^/    | /' <<<"$out"
+    else echo "    (no matching line)"; fi
+  else refused "$ns" "the logs of $pod" "$(cat "$err")"; fi
+  rm -f "$err"
+}
+
 diagnose() { # NAMESPACE
   local ns=$1 out json err pod containers c
   echo
@@ -130,6 +149,10 @@ diagnose() { # NAMESPACE
     refused "$ns" "its pods" "$(cat "$err")"; rm -f "$err"; return
   fi
   rm -f "$err"
+  if [ "$ns" != "$platform" ]; then
+    while read -r pod; do stratums+=("$ns/$pod"); done < <(
+      jq -r '.items[].metadata.name | select(startswith("stratum-"))' <<<"$json")
+  fi
   while read -r why restarts pod containers; do
     [ -n "$pod" ] || continue
     if [ "$why" = restarted ]; then
@@ -155,7 +178,15 @@ elif ! namespaces=$("$here/deploy/namespaces.sh"); then
   echo "deploy/diagnose.sh: deploy/namespaces.sh named no namespace; nothing to read"
   namespaces=
 fi
+platform=${namespaces%%$'\n'*} # deploy/namespaces.sh prints the platform first
 for ns in $namespaces; do diagnose "$ns"; done
+if [ -n "$platform" ]; then
+  echo
+  echo "===== sign-in and settings push"
+  signin_log "$platform" kernel-0 "configpush, refused sign-ins" -e 'configpush:' -e 'Refused a sign-in' -e 'refused the session'
+  for target in "${stratums[@]}"; do signin_log "${target%/*}" "${target#*/}" configpush -e 'configpush:'; done
+  signin_log "$platform" deployment/oauth0 "kernel refused the session" -e 'kernel refused the session'
+fi
 echo
 echo "=== deploy/diagnose.sh: done in $((SECONDS - started))s"
 exit 0
