@@ -4,8 +4,10 @@
 #
 # helm's post-renderer for the operator's release (deploy/apply.sh, #76): reads the operator chart's render on
 # stdin and writes it on stdout with
-#   - its extract-config init container's image, busybox:latest in the chart, set to images/pins.yaml's
-#     operator_init_image, pinned by digest; it fails if the render has no such container;
+#   - exactly one schematic-operator Deployment. Its config-bundle volume requires one extract-config
+#     init container. With or without the volume, extract-config is pinned to images/pins.yaml's
+#     operator_init_image when present, and duplicate extract-config containers fail the render;
+#   - every Pod and workload pod template checked for digest-pinned regular, init and ephemeral containers;
 #   - the operator's Role and RoleBinding in the platform namespace (deploy/operator-role.yaml), which the chart
 #     leaves to the cluster pipeline when `deployment` is set, and the cluster pipeline does not grant.
 #
@@ -19,9 +21,32 @@ NAMESPACE=$("$here/deploy/namespaces.sh" platform)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/in.yaml"
-init='select(.kind == "Deployment" and .metadata.name == "schematic-operator") | .spec.template.spec.initContainers[]? | select(.name == "extract-config")'
-[ "$(yq ea "[$init] | length" "$tmp/in.yaml")" = 1 ] ||
-  { echo "the operator chart's render has no extract-config init container to pin: has the chart changed?" >&2; exit 1; }
-yq "($init | .image) = strenv(INIT_IMAGE)" "$tmp/in.yaml"
+operator='select(.kind == "Deployment" and .metadata.name == "schematic-operator")'
+[ "$(yq ea "[$operator] | length" "$tmp/in.yaml")" = 1 ] ||
+  { echo "expected exactly one Deployment named schematic-operator in the operator chart's render" >&2; exit 1; }
+pod="$operator | .spec.template.spec"
+init="$pod.initContainers[]? | select(.name == \"extract-config\")"
+bundle="$pod.volumes[]? | select(.name == \"config-bundle\")"
+init_count=$(yq ea "[$init] | length" "$tmp/in.yaml")
+if [ "$init_count" = 1 ]; then
+  yq "($init | .image) = strenv(INIT_IMAGE)" "$tmp/in.yaml" > "$tmp/render.yaml"
+elif [ "$init_count" = 0 ] && [ "$(yq ea "[$bundle] | length" "$tmp/in.yaml")" = 0 ]; then
+  yq '.' "$tmp/in.yaml" > "$tmp/render.yaml"
+else
+  echo "expected exactly one extract-config init container to pin: has the chart changed?" >&2
+  exit 1
+fi
+
+yq -o=json -I=0 '.' "$tmp/render.yaml" | jq -r '
+  . as $object |
+  (if .kind == "Pod" then .spec
+   elif .kind == "CronJob" then .spec.jobTemplate.spec.template.spec
+   elif (.kind | IN("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job")) then .spec.template.spec
+   else empty end) |
+  (.initContainers[]?, .containers[]?, .ephemeralContainers[]?) |
+  select(((.image | strings | test("\\A[^@[:space:]]+@sha256:[0-9a-f]{64}\\z")) // false) | not) |
+  error("\($object.kind)/\($object.metadata.name) container \(.name) needs an image pinned by sha256 digest")
+'
+cat "$tmp/render.yaml"
 echo ---
 sed 's/\${NAMESPACE}/'"$NAMESPACE"'/g' "$here/deploy/operator-role.yaml"

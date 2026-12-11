@@ -222,7 +222,7 @@ as that account, and it never makes the `TenantNamespace`s (#76). [`deploy/apply
    names `schematic/<service>@sha256:…`: a new image changes the pod template and the pods roll. By `:local`
    alone the template never changed, and a new image never reached a running pod (deploy AE ran gateway 0.2.0 on a
    lock of 0.3.1: #73, #99). A service whose image is not built refuses the render.
-   [`deploy/operator-post-render.sh`](../deploy/operator-post-render.sh) pins the chart's `busybox:latest` init
+   [`deploy/operator-post-render.sh`](../deploy/operator-post-render.sh) checks all pod images for digests after pinning any `extract-config` init
    container to `operator_init_image`, and adds the operator's Role and RoleBinding in `tac-seatrials`
    ([`deploy/operator-role.yaml`](../deploy/operator-role.yaml): the chart's own Role, each rule within
    `fleet-deploy`). With `deployment` set the chart leaves that Role to the cluster pipeline, and the cluster

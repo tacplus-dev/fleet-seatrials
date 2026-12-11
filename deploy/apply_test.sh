@@ -221,7 +221,7 @@ applysh "refuses a config with no deployment" refused "$work/render.yaml" RENDER
 cp "$work/operator.yaml.keep" "$tree/deploy/bootstrap/operator.yaml"
 
 # ---- deploy/operator-post-render.sh, on a render shaped as the operator chart's (helm/, deployment set).
-chart_render() { # INIT_CONTAINER_NAME
+chart_render() { # optional bundle init container name; omit for uni-config
   cat <<EOF
 apiVersion: v1
 kind: ServiceAccount
@@ -238,13 +238,33 @@ spec:
   template:
     spec:
       serviceAccountName: operator
+EOF
+  if [ "$#" -gt 0 ]; then
+    cat <<EOF
+      volumes:
+      - name: config-bundle
+        secret:
+          secretName: schematic-operator-bundle
       initContainers:
       - name: $1
         image: busybox:latest
+EOF
+  fi
+  cat <<EOF
       containers:
       - name: schematic-operator
         image: $image
 EOF
+}
+post_refuses() { # description, expected object and optional container name in stderr
+  local err
+  if err=$("$tree/deploy/operator-post-render.sh" 2>&1 >/dev/null); then
+    fail "$1: render passed"
+  elif [[ "$err" == *"$2"* && "$err" == *"${3:-}"* ]]; then
+    ok "$1"
+  else
+    fail "$1: unexpected stderr [$err]"
+  fi
 }
 pinned=$(sed -n 's/^operator_init_image: *//p' "$here/../images/pins.yaml")
 check "operator_init_image is busybox, pinned by digest" \
@@ -264,9 +284,53 @@ check "the binding is the operator's account, to that Role" \
   "schematic-operator ServiceAccount tac-seatrials/operator"
 check "the Role grants nothing cluster-wide and no wildcard" \
   "$(yq ea '[select(.kind == "Role") | .rules[] | (.apiGroups[], .resources[], .verbs[]) | select(test("^([*]|namespaces|nodes)$"))] | length' <<<"$post")" 0
-out=$(chart_render renamed | "$tree/deploy/operator-post-render.sh" 2>&1) &&
-  fail "post-render passes a render without extract-config: [$out]" ||
-  { [[ "$out" == *extract-config* ]] && ok "post-render refuses a chart with no init container to pin" || fail "no init: [$out]"; }
+post_refuses "post-render refuses a bundled chart with no init container to pin" extract-config < <(chart_render renamed)
+
+chart_render > "$work/uni.yaml"
+chart_render extract-config > "$work/bundle.yaml"
+post=$("$tree/deploy/operator-post-render.sh" < "$work/uni.yaml")
+check "post-render passes the uni-config chart" "$?" 0
+check "uni-config keeps the chart objects and adds the platform Role and RoleBinding" \
+  "$(yq -N '.kind + "/" + .metadata.namespace + "/" + .metadata.name' <<<"$post" | xargs)" \
+  "ServiceAccount/tac-seatrials/operator Deployment/tac-seatrials/schematic-operator Role/tac-seatrials/schematic-operator RoleBinding/tac-seatrials/schematic-operator"
+check "the uni-config Deployment is unchanged" \
+  "$(yq 'select(.kind == "Deployment")' <<<"$post")" "$(yq 'select(.kind == "Deployment")' "$work/uni.yaml")"
+post_refuses "uni-config refuses a tagged operator image" Deployment/schematic-operator operator-main < <(
+  sed -e 's/- name: schematic-operator/- name: operator-main/' -e "s|$image|registry/operator:0.1|" "$work/uni.yaml")
+
+pod='.spec.template.spec'
+deployment='select(.kind == "Deployment")'
+post_refuses "the bundle refuses an extra tagged init container" Deployment/schematic-operator prepare < <(
+  yq "($deployment | $pod.initContainers) += [{\"name\": \"prepare\", \"image\": \"busybox:1.36\"}]" "$work/bundle.yaml")
+post_refuses "the bundle refuses duplicate extract-config containers" extract-config < <(
+  yq "($deployment | $pod.initContainers) |= . + ." "$work/bundle.yaml")
+post=$(yq "del($deployment | $pod.volumes)" "$work/bundle.yaml" | "$tree/deploy/operator-post-render.sh")
+check "extract-config is pinned even without a bundle volume" \
+  "$(yq "$deployment | $pod.initContainers[0].image" <<<"$post")" "$pinned"
+
+for kind in Job CronJob; do
+  template='{"template": {"spec": {"containers": [{"name": "worker", "image": strenv(WORKER_IMAGE)}]}}}'
+  if [ "$kind" = CronJob ]; then template="{\"jobTemplate\": {\"spec\": $template}}"; fi
+  for worker_image in busybox:1.36 "$pinned"; do
+    { cat "$work/bundle.yaml"; echo ---
+      KIND="$kind" WORKER_IMAGE="$worker_image" yq -n \
+        "{\"apiVersion\": \"batch/v1\", \"kind\": strenv(KIND), \"metadata\": {\"name\": \"cleanup\"}, \"spec\": $template}"
+    } > "$work/with-job.yaml"
+    if [ "$worker_image" = "$pinned" ]; then
+      "$tree/deploy/operator-post-render.sh" < "$work/with-job.yaml" > /dev/null
+      check "post-render accepts a pinned $kind" "$?" 0
+    else
+      post_refuses "post-render refuses a tagged $kind" "$kind/cleanup" worker < "$work/with-job.yaml"
+    fi
+  done
+done
+post_refuses "post-render refuses an ephemeral container with no image" Pod/debugger debug-shell < <(
+  cat "$work/bundle.yaml"; echo ---
+  echo '{kind: Pod, metadata: {name: debugger}, spec: {ephemeralContainers: [{name: debug-shell}]}}')
+post_refuses "post-render requires the schematic-operator Deployment" Deployment schematic-operator < <(
+  sed 's/^  name: schematic-operator$/  name: other/' "$work/bundle.yaml")
+post_refuses "post-render refuses two schematic-operator Deployments" Deployment schematic-operator < <(
+  cat "$work/bundle.yaml"; echo ---; yq "$deployment" "$work/uni.yaml")
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failed"; exit 1
