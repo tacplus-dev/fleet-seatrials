@@ -975,9 +975,12 @@ The `test` job runs [`deploy/tenant-settings.sh`](../deploy/tenant-settings.sh) 
 would report a refusal as WAITING and leave the job green.
 
 1. For each tenant T, root runs `seatrials tenant settings-writer /tenants/T settings-T`. It installs a fresh
-   `settings-T` pair with `TenantAdmin.UpdateTenantConfig` and keeps the tenant's admin pair. Only the writer's
-   earlier pair is replaced. The writer holds just the two `STRATUM_SLICE_WRITER_*` grants for creating and
-   updating a tenant slice record (no DELETE: nothing deletes one).
+   `settings-T` pair with kernel `TenantAdmin.UpdateTenantGrants`. The call writes only `kernel.cred_pairs`,
+   so concurrent edits to other tenant settings survive the rotation. The client replaces the writer's earlier
+   pair and sends every sibling back unchanged, including the tenant's admin pair. The writer holds only
+   `STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD` and `STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD`.
+   Since kernel 4b6ff95 (kernel#35) kernel refuses this install from root (#142): root's token holds
+   `KERNEL_ANY` and `OAUTH_ANY`, and no wildcard covers these exact grants. Who may delegate them waits on Jody.
 2. The client logs in as `settings-T` with `MintClientToken` and checks its tid against `operator.yaml`.
    `seatrials tenant settings --as settings-T --tenant TID FILE` validates the settings, exchanges the token
    for `aud=stratum` and calls `stratum.SliceWriter.CreateTenantSliceRecord` through the gateway. On
@@ -1012,9 +1015,11 @@ The separate `test-idp-signin` job runs [`test-idp/signin.sh`](../test-idp/signi
 `test`. It expects a kernel session for ada and for bo, so it can pass only once a `test` job has written
 the settings into both tenants.
 
-A `PermissionDenied` names the grant the call needs. Root needs `KERNEL_ANY` to install the pair. For a slice
-write, kernel's `aud=stratum` exchange keeps only grants in its compiled catalog. Kernel must be built on
-stratum `31349dc` or later, and the gateway's stratum contract must include `SliceWriter`.
+A `PermissionDenied` names the grant the call needs. Installing the writer requires
+`KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS`. The installing token's own entitlements must cover the old and
+new entitlements of every pair added, removed, or changed (kernel#35). This includes both of the writer's
+slice grants. For a slice write, kernel's `aud=stratum` exchange keeps only grants in its compiled catalog.
+Kernel must be built on stratum `31349dc` or later, and the gateway's stratum contract must include `SliceWriter`.
 
 ## Running it
 

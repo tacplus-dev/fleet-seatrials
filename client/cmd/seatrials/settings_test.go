@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -29,18 +30,57 @@ import (
 )
 
 type fakeTenantAdmin struct {
-	config          *tenant_config_pb.TenantConfig
-	getNS, updateNS string
+	mu            sync.Mutex
+	configs       map[string]*tenant_config_pb.TenantConfig
+	reads         []string
+	configUpdates []*kernel_pb.SetTenantConfigRequest
+	grantsUpdates []*kernel_pb.UpdateTenantGrantsRequest
+	afterRead     func(*tenant_config_pb.TenantConfig)
+	grantsErr     error
 }
 
 func (f *fakeTenantAdmin) GetTenantConfig(_ context.Context, req *kernel_pb.GetTenantConfigRequest, _ ...grpc.CallOption) (*tenant_config_pb.TenantConfig, error) {
-	f.getNS = req.GetTenantNamespace()
-	return proto.CloneOf(f.config), nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ns := req.GetTenantNamespace()
+	f.reads = append(f.reads, ns)
+	cfg := f.configs[ns]
+	if cfg == nil {
+		return nil, status.Error(codes.NotFound, "tenant has no config")
+	}
+	snapshot := proto.CloneOf(cfg)
+	if f.afterRead != nil {
+		f.afterRead(cfg)
+	}
+	return snapshot, nil
 }
 
 func (f *fakeTenantAdmin) UpdateTenantConfig(_ context.Context, req *kernel_pb.SetTenantConfigRequest, _ ...grpc.CallOption) (*tenant_config_pb.TenantConfig, error) {
-	f.updateNS, f.config = req.GetTenantNamespace(), req.GetConfig()
-	return f.config, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.configUpdates = append(f.configUpdates, proto.CloneOf(req))
+	f.configs[req.GetTenantNamespace()] = proto.CloneOf(req.GetConfig())
+	return proto.CloneOf(req.GetConfig()), nil
+}
+
+func (f *fakeTenantAdmin) UpdateTenantGrants(_ context.Context, req *kernel_pb.UpdateTenantGrantsRequest, _ ...grpc.CallOption) (*kernel_pb.UpdateTenantGrantsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.grantsUpdates = append(f.grantsUpdates, proto.CloneOf(req))
+	if f.grantsErr != nil {
+		return nil, f.grantsErr
+	}
+	ns := req.GetTenantNamespace()
+	cfg := f.configs[ns]
+	if cfg == nil {
+		cfg = &tenant_config_pb.TenantConfig{}
+		f.configs[ns] = cfg
+	}
+	if cfg.Kernel == nil {
+		cfg.Kernel = &credentials_pb.KernelTenantConfig{}
+	}
+	cfg.Kernel.CredPairs = proto.CloneOf(req).GetCredPairs()
+	return &kernel_pb.UpdateTenantGrantsResponse{CredPairs: cfg.Kernel.CredPairs}, nil
 }
 
 // settings-writer generates keygen's tenant pair with just the two exact
@@ -63,15 +103,36 @@ func TestSettingsWriterCredential(t *testing.T) {
 	}
 	// Even a writer named ci must keep ci-alpha's pair as well as the admin's.
 	existing := pairs("alpha"+suffix, "ci"+suffix, "ci-alpha"+suffix, "e2e-alpha"+suffix, "ci-another")
-	admin := &fakeTenantAdmin{config: &tenant_config_pb.TenantConfig{Kernel: &credentials_pb.KernelTenantConfig{CredPairs: existing}}}
+	for _, p := range existing {
+		p.TenantName = ns
+		p.Description = p.GetId()
+		p.Namespaces = []string{"prod", "default"}
+	}
+	existing[0].Entitlements = &entitlements_pb.TokenEntitlements{Grants: []string{"KERNEL_ANY"}}
+	admin := &fakeTenantAdmin{configs: map[string]*tenant_config_pb.TenantConfig{
+		ns: {Kernel: &credentials_pb.KernelTenantConfig{CredPairs: existing}},
+	}}
 	out, err := captured(t, func() error {
 		return installSettingsWriter(context.Background(), admin, ns, name)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if admin.getNS != ns || admin.updateNS != ns {
-		t.Fatalf("read tenant %q, updated %q, want %q", admin.getNS, admin.updateNS, ns)
+	if !reflect.DeepEqual(admin.reads, []string{ns}) || len(admin.configUpdates) != 0 || len(admin.grantsUpdates) != 1 {
+		t.Fatalf("reads %v, config updates %d, grants updates %d", admin.reads, len(admin.configUpdates), len(admin.grantsUpdates))
+	}
+	req := admin.grantsUpdates[0]
+	if req.GetTenantNamespace() != ns {
+		t.Fatalf("UpdateTenantGrants tenant = %q, want %q", req.GetTenantNamespace(), ns)
+	}
+	siblings := []*credentials_pb.CredPair{existing[0], existing[2], existing[3], existing[4]}
+	if len(req.GetCredPairs()) != len(siblings)+1 {
+		t.Fatalf("UpdateTenantGrants sent pairs %v", ids(req.GetCredPairs()))
+	}
+	for i, sibling := range siblings {
+		if !proto.Equal(req.GetCredPairs()[i], sibling) {
+			t.Errorf("UpdateTenantGrants changed sibling %q: got %v, want %v", sibling.GetId(), req.GetCredPairs()[i], sibling)
+		}
 	}
 	if st, err := os.Stat(file); err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("credential file: %v, %v; want 0600", st, err)
@@ -91,7 +152,7 @@ func TestSettingsWriterCredential(t *testing.T) {
 	if pair.GetTenantName() != ns || !keygenID(name, pair.GetId()) || pair.GetId() == "ci"+suffix || pair.GetId() != cf.PairID || !reflect.DeepEqual(pair.GetEntitlements().GetGrants(), want) {
 		t.Fatalf("pair %q, tenant %q, grants %v", pair.GetId(), pair.GetTenantName(), pair.GetEntitlements().GetGrants())
 	}
-	installed := admin.config.GetKernel().GetCredPairs()
+	installed := admin.configs[ns].GetKernel().GetCredPairs()
 	wantIDs := []string{"alpha" + suffix, "ci-alpha" + suffix, "e2e-alpha" + suffix, "ci-another", pair.GetId()}
 	if got := ids(installed); !reflect.DeepEqual(got, wantIDs) {
 		t.Fatalf("installed %v, want %v", got, wantIDs)
@@ -120,13 +181,96 @@ func TestSettingsWriterKeepsAdminCredential(t *testing.T) {
 		Id: "alpha-0123456789abcdef", TenantName: "/tenants/alpha",
 		Entitlements: &entitlements_pb.TokenEntitlements{Grants: []string{"KERNEL_ANY"}},
 	}
-	admin := &fakeTenantAdmin{config: &tenant_config_pb.TenantConfig{Kernel: &credentials_pb.KernelTenantConfig{CredPairs: []*credentials_pb.CredPair{pair}}}}
+	admin := &fakeTenantAdmin{configs: map[string]*tenant_config_pb.TenantConfig{
+		pair.GetTenantName(): {Kernel: &credentials_pb.KernelTenantConfig{CredPairs: []*credentials_pb.CredPair{pair}}},
+	}}
 	err := installSettingsWriter(context.Background(), admin, pair.GetTenantName(), "alpha")
-	if err == nil || !strings.Contains(err.Error(), "administers tenant") || admin.updateNS != "" {
-		t.Fatalf("admin name: %v, updated %q", err, admin.updateNS)
+	if err == nil || !strings.Contains(err.Error(), "administers tenant") || len(admin.configUpdates)+len(admin.grantsUpdates) != 0 {
+		t.Fatalf("admin name: %v, config updates %d, grants updates %d", err, len(admin.configUpdates), len(admin.grantsUpdates))
 	}
 	if _, err := os.Stat(filepath.Join(dir, "alpha.cred.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("admin name: wrote a key, stat returned %v", err)
+	}
+}
+
+func TestSettingsWriterKeepsConcurrentConfigEdit(t *testing.T) {
+	t.Setenv("SEATRIALS_HOME", t.TempDir())
+	const ns = "/tenants/alpha"
+	policy := &credentials_pb.WorkloadKeyPolicy{MaxLifetimeSeconds: 3600}
+	admin := &fakeTenantAdmin{
+		configs: map[string]*tenant_config_pb.TenantConfig{ns: {Kernel: &credentials_pb.KernelTenantConfig{}}},
+		afterRead: func(stored *tenant_config_pb.TenantConfig) {
+			stored.Kernel.WorkloadKeyPolicy = proto.CloneOf(policy)
+		},
+	}
+	if err := installSettingsWriter(context.Background(), admin, ns, "settings-alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if got := admin.configs[ns].GetKernel().GetWorkloadKeyPolicy(); !proto.Equal(got, policy) {
+		t.Fatalf("workload key policy after rotation = %v, want %v", got, policy)
+	}
+}
+
+func TestSettingsWriterConcurrentTenants(t *testing.T) {
+	t.Setenv("SEATRIALS_HOME", t.TempDir())
+	admin := &fakeTenantAdmin{configs: make(map[string]*tenant_config_pb.TenantConfig)}
+	original := make(map[string]*tenant_config_pb.TenantConfig)
+	tenants := []string{"alpha", "beta"}
+	for i, tenant := range tenants {
+		ns := "/tenants/" + tenant
+		cfg := &tenant_config_pb.TenantConfig{Kernel: &credentials_pb.KernelTenantConfig{
+			CredPairs:         pairs(tenant+"-admin", tenant+"-ci"),
+			WorkloadKeyPolicy: &credentials_pb.WorkloadKeyPolicy{MaxLifetimeSeconds: int64(i+1) * 3600},
+		}}
+		admin.configs[ns] = proto.CloneOf(cfg)
+		original[ns] = cfg
+	}
+	var wg sync.WaitGroup
+	for _, tenant := range tenants {
+		wg.Go(func() {
+			if err := installSettingsWriter(context.Background(), admin, "/tenants/"+tenant, "settings-"+tenant); err != nil {
+				t.Errorf("%s: %v", tenant, err)
+			}
+		})
+	}
+	wg.Wait()
+	if len(admin.configUpdates) != 0 || len(admin.grantsUpdates) != len(tenants) {
+		t.Fatalf("config updates %d, grants updates %d", len(admin.configUpdates), len(admin.grantsUpdates))
+	}
+	for _, tenant := range tenants {
+		ns, name := "/tenants/"+tenant, "settings-"+tenant
+		cf, _, err := loadCred(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pair, err := tenantPair(ns, name, cf.Pair)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := original[ns]
+		want.Kernel.CredPairs = append(want.Kernel.CredPairs, pair)
+		if got := admin.configs[ns]; !proto.Equal(got, want) {
+			t.Errorf("%s config = %v, want %v", ns, got, want)
+		}
+	}
+}
+
+func TestSettingsWriterGrantsDenied(t *testing.T) {
+	t.Setenv("SEATRIALS_HOME", t.TempDir())
+	const ns = "/tenants/alpha"
+	denied := status.Error(codes.PermissionDenied, "refused")
+	admin := &fakeTenantAdmin{configs: make(map[string]*tenant_config_pb.TenantConfig), grantsErr: denied}
+	err := installSettingsWriter(context.Background(), admin, ns, "settings-alpha")
+	if !errors.Is(err, denied) || !strings.Contains(err.Error(), "UpdateTenantGrants") {
+		t.Fatalf("got %v, want UpdateTenantGrants permission error", err)
+	}
+	if len(admin.configUpdates) != 0 || len(admin.grantsUpdates) != 1 {
+		t.Fatalf("config updates %d, grants updates %d", len(admin.configUpdates), len(admin.grantsUpdates))
+	}
+	// GetTenantConfig returned NotFound, so only the new writer was sent.
+	req := admin.grantsUpdates[0]
+	if req.GetTenantNamespace() != ns || len(req.GetCredPairs()) != 1 || !keygenID("settings-alpha", req.GetCredPairs()[0].GetId()) {
+		t.Fatalf("unexpected grants for a new tenant: %v", req)
 	}
 }
 

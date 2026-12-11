@@ -642,14 +642,18 @@ func tenantPair(ns, credName string, pairJSON json.RawMessage) (*credentials_pb.
 	return &pair, nil
 }
 
-type tenantConfigAdmin interface {
+type tenantConfigReader interface {
 	GetTenantConfig(context.Context, *kernel_pb.GetTenantConfigRequest, ...grpc.CallOption) (*tenant_config_pb.TenantConfig, error)
+}
+
+type tenantConfigAdmin interface {
+	tenantConfigReader
 	UpdateTenantConfig(context.Context, *kernel_pb.SetTenantConfigRequest, ...grpc.CallOption) (*tenant_config_pb.TenantConfig, error)
 }
 
-// Read the whole config before replacing its pairs: UpdateTenantConfig sets
-// the other fields too, and the tenant keeps them across a credential rotation.
-func tenantConfigForPair(ctx context.Context, admin tenantConfigAdmin, ns string) (*tenant_config_pb.TenantConfig, error) {
+// Both credential commands read the current pairs. The bootstrap command
+// also needs the rest of the config for UpdateTenantConfig.
+func tenantConfigForPair(ctx context.Context, admin tenantConfigReader, ns string) (*tenant_config_pb.TenantConfig, error) {
 	cfg, err := admin.GetTenantConfig(ctx, &kernel_pb.GetTenantConfigRequest{TenantNamespace: ns})
 	if status.Code(err) == codes.NotFound {
 		cfg = &tenant_config_pb.TenantConfig{} // a fresh tenant has no config yet

@@ -129,7 +129,7 @@ if run; then
     [ -f "$home/tenant-settings.ok" ] && run ran && run written &&
     ok "first run: each tid has its provider and sign-in settings at revision 1, ran and written pass" ||
     fail "first run: settings, output, root login or markers"
-  pairs alpha && pairs beta && ok "each writer holds the three slice grants and each tenant keeps its other pairs" ||
+  pairs alpha && pairs beta && ok "each writer holds the two slice grants and each tenant keeps its other pairs" ||
     fail "first run: tenant pairs"
 else
   fail "first run failed"
@@ -161,7 +161,11 @@ rm -f "$state/records/741kqltx"
 denied create
 if STUB_FAIL="tenant settings-writer" run; then fail "refused install passed"; else
   grep -q 'seatrials tenant settings-writer .*failed: rpc error: code = PermissionDenied' "$work/out" &&
-    grep -q 'KERNEL_ANY' "$work/out" && ok "a refused install names the call, the client's error and root's grant" ||
+    grep -Fq 'kernel TenantAdmin.UpdateTenantGrants needs KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS' "$work/out" &&
+    grep -Fq 'the installing token must cover the old and new entitlements' "$work/out" &&
+    grep -Fq 'STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD' "$work/out" &&
+    grep -Fq 'STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD' "$work/out" &&
+    ok "a refused install names the call, the client's error and the grants the installing token needs" ||
     fail "refused install: reason"
 fi
 if STUB_ALPHA_TID=ewqybj38 run; then fail "wrong login tid passed"; else

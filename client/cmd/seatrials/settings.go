@@ -22,6 +22,7 @@ import (
 
 	"github.com/tacplus-dev/fleet-seatrials/client/tacplus/grants"
 	credentials_pb "github.com/tacplus-dev/fleet-seatrials/client/tacplus/types/common/credentials"
+	kernel_pb "github.com/tacplus-dev/fleet-seatrials/client/tacplus/types/services/kernel"
 	configpush_pb "github.com/tacplus-dev/fleet-seatrials/client/tacplus/types/sys/configpush"
 	spec_pb "github.com/tacplus-dev/fleet-seatrials/client/tacplus/types/sys/spec"
 )
@@ -60,7 +61,12 @@ func tenantSettingsWriter(args []string) error {
 	return installSettingsWriter(ctx, m.Grpc().Clients().Services().TenantAdminClient(), fs.Arg(0), fs.Arg(1))
 }
 
-func installSettingsWriter(ctx context.Context, admin tenantConfigAdmin, ns, name string) error {
+type tenantGrantsAdmin interface {
+	tenantConfigReader
+	UpdateTenantGrants(context.Context, *kernel_pb.UpdateTenantGrantsRequest, ...grpc.CallOption) (*kernel_pb.UpdateTenantGrantsResponse, error)
+}
+
+func installSettingsWriter(ctx context.Context, admin tenantGrantsAdmin, ns, name string) error {
 	cfg, err := tenantConfigForPair(ctx, admin, ns)
 	if err != nil {
 		return err
@@ -81,12 +87,16 @@ func installSettingsWriter(ctx context.Context, admin tenantConfigAdmin, ns, nam
 	if err != nil {
 		return err
 	}
-	out, err := installTenantPair(ctx, admin, cfg, pair, replaceID)
+	updated, err := admin.UpdateTenantGrants(ctx, &kernel_pb.UpdateTenantGrantsRequest{
+		TenantNamespace: ns,
+		CredPairs:       withPair(cfg.Kernel.GetCredPairs(), pair, replaceID),
+	})
 	if err != nil {
-		return err
+		return fmt.Errorf("UpdateTenantGrants: %w", err)
 	}
-	out["grants"] = sliceWriterGrants
-	printJSON(out)
+	printJSON(map[string]any{
+		"tenant": ns, "cred_pair": pair.GetId(), "cred_pairs": len(updated.GetCredPairs()), "grants": sliceWriterGrants,
+	})
 	return nil
 }
 

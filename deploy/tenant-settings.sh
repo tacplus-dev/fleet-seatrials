@@ -7,9 +7,12 @@
 # API (https://github.com/tacplus-dev/roadmap/blob/main/decisions/tenant-settings-writer-2026-12-08.md,
 # Jody's December 9 clarification), never from generate, apply or client-steps.
 #
-# Root installs a fresh settings-T pair with kernel TenantAdmin.UpdateTenantConfig (KERNEL_ANY). The tenant
-# admin pair keeps its own grants; the writer holds only STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD and
-# STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD (no DELETE: nothing here deletes a slice record).
+# Root installs a fresh settings-T pair with kernel TenantAdmin.UpdateTenantGrants. Its token needs
+# KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS and must cover the old and new entitlements of each changed
+# pair (kernel#35). The writer holds only STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD and
+# STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD. The tenant admin pair keeps its own grants.
+# Since kernel 4b6ff95 (kernel#35) kernel refuses this install from root (#142): root's token holds KERNEL_ANY
+# and OAUTH_ANY, and no wildcard covers the exact slice grants. Who may delegate them waits on Jody.
 # As that writer the client calls stratum.SliceWriter.CreateTenantSliceRecord, then UpdateTenantSliceRecord
 # on ALREADY_EXISTS. Any number of runs leaves one writer pair and one kernel settings record per tenant.
 #
@@ -64,14 +67,18 @@ step() {
   out=$(seatrials "$@" 2>&1) || {
     error=$(jq -r '.error // empty' <<<"$out" 2>/dev/null || head -c 300 <<<"$out")
     if [[ "$error" == *PermissionDenied* ]]; then
-      case "$1 ${2:-} $error" in
-        "tenant settings-writer "*) grant="root's KERNEL_ANY (kernel TenantAdmin.UpdateTenantConfig)" ;;
-        *CreateTenantSliceRecord*) grant=STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD ;;
-        *UpdateTenantSliceRecord*) grant=STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD ;;
-        *) grant= ;;
-      esac
-      [ -z "$grant" ] || error+="; this call needs $grant"
-      error+="; kernel's aud=stratum exchange keeps only grants its compiled catalog knows (kernel built on stratum 31349dc or later), and the gateway's stratum contract must carry SliceWriter"
+      if [[ "$1 ${2:-}" == "tenant settings-writer" ]]; then
+        error+="; kernel TenantAdmin.UpdateTenantGrants needs KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS"
+        error+="; the installing token must cover the old and new entitlements of each changed pair, including STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD and STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD (kernel#35)"
+      else
+        case "$error" in
+          *CreateTenantSliceRecord*) grant=STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD ;;
+          *UpdateTenantSliceRecord*) grant=STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD ;;
+          *) grant= ;;
+        esac
+        [ -z "$grant" ] || error+="; this call needs $grant"
+        error+="; kernel's aud=stratum exchange keeps only grants its compiled catalog knows (kernel built on stratum 31349dc or later), and the gateway's stratum contract must carry SliceWriter"
+      fi
     fi
     die "seatrials $* failed: $error"
   }

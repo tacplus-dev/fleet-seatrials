@@ -536,6 +536,18 @@ the looper then marks it `promoted` or `declined` here with the date.
   writes it back (`UpdateTenantConfig`), so a concurrent change to the same tenant's config between the two is
   lost. `client-steps` runs in the `seatrials` resource group, one at a time with `apply`; a kernel RPC that adds
   or removes one pair would close it.
+- **Who may delegate the explicit settings-write grants** (2026-12-11, #142): since kernel 4b6ff95 (kernel#35) a
+  changed pair's grants must lie within the caller's own. The kernel seeds root with `KERNEL_ANY` and `OAUTH_ANY`,
+  and no wildcard covers `STRATUM_SLICE_WRITER_*` (tacplus#1256). So nothing can install the `settings-T` writer
+  today, and the sign-in items fail at `tenant-settings.sh`. Root also cannot rotate `ci-T`: its literal
+  `DOPPELGANGER_DOPPELGANGER_UPDATE_TENANT_CONTEXT` is outside root's scope. That breaks `client-steps`'
+  `tenant cred --replace` too. Kernel's `SettingsWriterDelegationTest` proves both. The options are in kernel
+  PROPOSALS. It needs Jody's decision.
+- **`settings-writer`'s cred_pairs list can still lose a concurrent pair edit** (2026-12-11, #142): it now writes
+  only `kernel.cred_pairs` through `UpdateTenantGrants`, so other config survives (tested). But the list is still
+  read, then replaced, and kernel's request has no precondition. Kernel's designed `UpdateConfig` `put_cred_pair`
+  with `expected_revision` (kernel docs/tenant-uniconfig.md) would close the gap. The test job runs in one
+  resource group meanwhile.
 - **Apply the tenant namespaces' objects through the in-cluster operator** (2026-11-24, #75, #76): `diff` now
   names the objects in `tac-seatrials-<tid>` and leaves them out of `kubectl diff`. But `deploy/apply.sh`'s
   `schematic-operator apply` (the CLI, operator a17d507) still helm-installs them as `seatrials-deploy`, and it
