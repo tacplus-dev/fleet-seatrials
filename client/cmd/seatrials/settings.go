@@ -42,14 +42,22 @@ var sliceWriterGrants = []string{
 	updateSliceGrant,
 }
 
+func tenantAdmin(args []string) error {
+	return tenantGrantsCommand(args, "admin", "credential name (an ancestor admin)", installTenantAdmin)
+}
+
 func tenantSettingsWriter(args []string) error {
-	fs := flag.NewFlagSet("tenant settings-writer", flag.ContinueOnError)
-	as := fs.String("as", "root", "credential name (a root pair)")
+	return tenantGrantsCommand(args, "settings-writer", "tenant admin credential name", installSettingsWriter)
+}
+
+func tenantGrantsCommand(args []string, command, asHelp string, install func(context.Context, tenantGrantsAdmin, string, string) error) error {
+	fs := flag.NewFlagSet("tenant "+command, flag.ContinueOnError)
+	as := fs.String("as", "root", asHelp)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 2 {
-		return errors.New("usage: seatrials tenant settings-writer [--as root] /tenants/NAME CREDNAME")
+		return fmt.Errorf("usage: seatrials tenant %s [--as NAME] /tenants/NAME CREDNAME", command)
 	}
 	m, done, err := manager(*as)
 	if err != nil {
@@ -58,12 +66,47 @@ func tenantSettingsWriter(args []string) error {
 	defer done()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return installSettingsWriter(ctx, m.Grpc().Clients().Services().TenantAdminClient(), fs.Arg(0), fs.Arg(1))
+	return install(ctx, m.Grpc().Clients().Services().TenantAdminClient(), fs.Arg(0), fs.Arg(1))
 }
 
 type tenantGrantsAdmin interface {
 	tenantConfigReader
 	UpdateTenantGrants(context.Context, *kernel_pb.UpdateTenantGrantsRequest, ...grpc.CallOption) (*kernel_pb.UpdateTenantGrantsResponse, error)
+}
+
+func installTenantAdmin(ctx context.Context, admin tenantGrantsAdmin, ns, name string) error {
+	cf, _, err := loadCred(name)
+	if err != nil {
+		return err
+	}
+	pair, err := tenantPair(ns, name, cf.Pair)
+	if err != nil {
+		return err
+	}
+	cfg, err := tenantConfigForPair(ctx, admin, ns)
+	if err != nil {
+		return err
+	}
+	stored := cfg.Kernel.GetCredPairs()
+	for _, p := range stored {
+		if p.GetId() == pair.GetId() {
+			printJSON(map[string]any{"tenant": ns, "cred_pair": pair.GetId(), "bootstrapped": false, "exists": true})
+			return nil
+		}
+	}
+	updated, err := admin.UpdateTenantGrants(ctx, &kernel_pb.UpdateTenantGrantsRequest{
+		TenantNamespace: ns,
+		CredPairs:       append(stored, pair),
+	})
+	if status.Code(err) == codes.PermissionDenied {
+		secret := envOr("FLEET_ADMIN_CRED_SECRET_PREFIX", "fleet-admin-cred") + "-" + strings.TrimPrefix(ns, "/tenants/") + "-seatrials"
+		return fmt.Errorf("UpdateTenantGrants: %w: kernel bootstraps a tenant's first admin pair once; if another pair was installed, %s's key is not its key (secret %s was regenerated or never installed); Jody must decide how to proceed", err, name, secret)
+	}
+	if err != nil {
+		return fmt.Errorf("UpdateTenantGrants: %w", err)
+	}
+	printJSON(map[string]any{"tenant": ns, "cred_pair": pair.GetId(), "bootstrapped": true, "cred_pairs": len(updated.GetCredPairs())})
+	return nil
 }
 
 func installSettingsWriter(ctx context.Context, admin tenantGrantsAdmin, ns, name string) error {
@@ -75,7 +118,11 @@ func installSettingsWriter(ctx context.Context, admin tenantGrantsAdmin, ns, nam
 	// A writer needs its own name. Reusing an admin's would overwrite its
 	// local key before kernel could refuse to remove its pair.
 	for _, p := range cfg.Kernel.GetCredPairs() {
-		if replaceID(p.GetId()) && slices.Contains(grants.Normalize(p.GetEntitlements().GetGrants()), "KERNEL_TENANT_ADMIN_UPDATE_TENANT_CONFIG") {
+		if !replaceID(p.GetId()) {
+			continue
+		}
+		g := grants.Normalize(p.GetEntitlements().GetGrants())
+		if slices.Contains(g, "KERNEL_TENANT_ADMIN_UPDATE_TENANT_CONFIG") || slices.Contains(g, "KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS") {
 			return fmt.Errorf("credential %q administers tenant %q: the settings writer needs its own name", name, ns)
 		}
 	}

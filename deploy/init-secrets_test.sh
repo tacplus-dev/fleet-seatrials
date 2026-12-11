@@ -51,6 +51,7 @@ case "$op" in
   add)
     [ "${STUB_REFUSE:-}" != "add:$secret" ] || { echo "ERROR: (gcloud.secrets.versions.add) PERMISSION_DENIED: Permission 'secretmanager.versions.add' denied" >&2; exit 1; }
     n=$(( $(ls "$dir" | sed 's/\..*//' | sort -n | tail -1) + 1 ))
+    case "$file" in */admin-*.cred.json) [ "$(stat -c %a "$file")" = 600 ] || exit 3 ;; esac
     cp "$file" "$dir/$n"
     echo "Created version [$n] of the secret [$secret]." >&2 ;;
   *) echo "unexpected gcloud $*" >&2; exit 3 ;;
@@ -78,6 +79,16 @@ EOF
 cat > "$work/bin/seatrials" <<'EOF'
 #!/usr/bin/env bash
 echo "seatrials $*" >> "$STUB_CALLS"
+if [[ $* == "keygen --tenant-admin --tenant /tenants/"* ]]; then
+  t=${4#/tenants/}
+  [ "$#" = 5 ] && [ "$5" = "admin-$t" ] || exit 3
+  mkdir -p "$SEATRIALS_HOME"
+  id=$5-0123456789abcdef
+  jq -nc --arg id "$id" --arg ns "$4" '{key:{d:"GENERATED-ADMIN-KEY"},pair:{id:$id,tenant_name:$ns},pair_id:$id,tenant:$ns}' > "$SEATRIALS_HOME/$5.cred.json"
+  cp "$SEATRIALS_HOME/$5.cred.json" "$STUB_GENERATED/$5.cred.json"
+  jq -nc --arg id "$id" '{cred_pair:{id:$id}}'
+  exit
+fi
 [ "$*" = "keygen root" ] || { echo "unexpected seatrials $*" >&2; exit 3; }
 : "${SEATRIALS_HOME:?no SEATRIALS_HOME}"
 mkdir -p "$SEATRIALS_HOME"
@@ -89,17 +100,21 @@ chmod +x "$work/bin/"*
 
 sm=$work/sm/tacplus-dev
 failures=0
-# fresh: the three secrets, made by tacplus-dev/cloud, with no version.
-fresh() { rm -rf "$work/sm"; mkdir -p "$sm/fleet-ca-seatrials" "$sm/fleet-crypto-seatrials" "$sm/fleet-root-cred-seatrials"; }
+# fresh: empty CA and root secrets. The tenant admins already have a version.
+fresh() {
+  rm -rf "$work/sm"
+  mkdir -p "$sm"/fleet-{ca,crypto,root-cred,admin-cred-alpha,admin-cred-beta}-seatrials
+  for t in alpha beta; do echo ADMIN > "$sm/fleet-admin-cred-$t-seatrials/1"; done
+}
 # run NAME WANT(pass|fail) EXPECT [VAR=VALUE...]: EXPECT must be in the output.
 run() {
   local name=$1 want=$2 expect=$3 status; shift 3
   : > "$work/calls"
-  out=$(env PATH="$work/bin:$PATH" STUB_SM="$work/sm" STUB_CALLS="$work/calls" FLEET_KEY_GENERATION=1 "$@" "$here/init-secrets.sh" 2>&1)
+  out=$(env PATH="$work/bin:$PATH" STUB_SM="$work/sm" STUB_GENERATED="$work" STUB_CALLS="$work/calls" FLEET_KEY_GENERATION=1 "$@" "$here/init-secrets.sh" 2>&1)
   status=$?
   if { [ "$want" = pass ] && [ "$status" -ne 0 ]; } || { [ "$want" = fail ] && [ "$status" -eq 0 ]; } ||
      [[ "$out" != *"$expect"* ]]; then
-    echo "FAIL $name: status=$status out=[$out]"; failures=$((failures + 1)); return 1
+    echo "FAIL $name: status=$status, expected [$expect]"; failures=$((failures + 1)); return 1
   fi
   echo "ok   $name"
 }
@@ -116,6 +131,7 @@ want() { # NAME CONDITION...
 versions() { ls "$sm/$1" | wc -l; } # SECRET: how many versions it has
 
 fresh
+rm "$sm"/fleet-admin-cred-{alpha,beta}-seatrials/1
 run "first run: both generated, a version added to each" pass \
   "init-secrets: fleet-ca-seatrials: version 1 added"
 want "fleet-crypto-seatrials: one version, crypto.yaml as it is (the CA and the cluster PKI)" \
@@ -127,7 +143,7 @@ want "fleet-ca-seatrials: one version, ca.pem as it is" \
   test "$(versions fleet-ca-seatrials)/$(cat "$sm/fleet-ca-seatrials/1")" = 1/GENERATED-CA-CERT
 want "the crypto file is added before the CA, then the root credential" \
   test "$(grep -o 'versions add [a-z-]*' "$work/calls" | tr '\n' ' ')" = \
-    "versions add fleet-crypto-seatrials versions add fleet-ca-seatrials versions add fleet-root-cred-seatrials "
+    "versions add fleet-crypto-seatrials versions add fleet-ca-seatrials versions add fleet-root-cred-seatrials versions add fleet-admin-cred-alpha-seatrials versions add fleet-admin-cred-beta-seatrials "
 want "fleet-root-cred-seatrials: one version, the credential file seatrials keygen root wrote" \
   test "$(versions fleet-root-cred-seatrials)/$(jq -r '.key.d + " " + .pair_id' "$sm/fleet-root-cred-seatrials/1")" = \
     "1/GENERATED-ROOT-KEY root-0123456789abcdef"
@@ -136,13 +152,25 @@ want "the root credential's public pair is printed as the root_cred_pairs entry 
 want "the printed entry is YAML operator.yaml's root_cred_pairs takes" \
   test "$(sed -n '/^root_cred_pairs:$/,$p' <<<"$out" | yq '.root_cred_pairs[0].id')" = root-0123456789abcdef
 want "the cluster PKI for the committed fqdn" grep -q "init cluster --fqdn seatrials.tacplus.dev" "$work/calls"
+for t in alpha beta; do
+  secret=fleet-admin-cred-$t-seatrials
+  want "$secret: the first version is admin-$t's keygen file" cmp -s "$sm/$secret/1" "$work/admin-$t.cred.json"
+  want "the admin-$t pair id is printed" grep -Fq "admin-$t-0123456789abcdef" <<<"$out"
+done
 no_leak "first run: no secret in the output or a command line"
 want "the committed operator.yaml untouched" grep -q "^fqdn: seatrials.tacplus.dev" "$here/bootstrap/operator.yaml"
 
+before=$(sha256sum "$sm"/fleet-admin-cred-*-seatrials/1)
 run "second run: skipped, every secret has a version" pass "fleet-root-cred-seatrials (version 1) exists"
 want "second run: no version added" \
   test "$(versions fleet-crypto-seatrials)/$(versions fleet-ca-seatrials)/$(versions fleet-root-cred-seatrials)" = 1/1/1
+want "second run: both admin secrets untouched" test "$(versions fleet-admin-cred-alpha-seatrials)/$(versions fleet-admin-cred-beta-seatrials)/$(sha256sum "$sm"/fleet-admin-cred-*-seatrials/1)" = "1/1/$before"
 want "second run: neither the operator nor keygen run" test -z "$(grep 'schematic-operator\|seatrials keygen' "$work/calls")"
+
+mv "$sm/fleet-admin-cred-beta-seatrials/1" "$sm/fleet-admin-cred-beta-seatrials/1.disabled"
+run "only beta lacks an enabled admin: a new version is generated" pass "fleet-admin-cred-beta-seatrials: version 2 added"
+want "only beta was generated and added" test "$(grep -c 'seatrials keygen' "$work/calls")/$(grep -c 'versions add' "$work/calls")" = 1/1
+no_leak "one missing admin: no private value in the output or a command line"
 
 fresh; echo CRYPTO > "$sm/fleet-crypto-seatrials/1"; echo CA > "$sm/fleet-ca-seatrials/1"
 run "the CA pair there, no root credential: the root credential alone is made" pass \
@@ -214,9 +242,10 @@ run "the CA's add refused: fails, saying the crypto file is added alone and what
   "fleet-crypto-seatrials has version 1 without its CA" STUB_REFUSE=add:fleet-ca-seatrials
 no_leak "a refused add: no secret in the output or a command line"
 
-rm -rf "$work/sm"; mkdir -p "$work/sm/elsewhere/fleet-ca-x" "$work/sm/elsewhere/fleet-crypto-x" "$work/sm/elsewhere/fleet-root-x"
+rm -rf "$work/sm"; mkdir -p "$work/sm/elsewhere/fleet-ca-x" "$work/sm/elsewhere/fleet-crypto-x" "$work/sm/elsewhere/fleet-root-x" "$work/sm/elsewhere/admin-"{alpha,beta}-seatrials
 run "the project and the secrets' names from the environment" pass "fleet-root-x: version 1 added" \
-  GCP_PROJECT=elsewhere FLEET_CA_SECRET=fleet-ca-x FLEET_CRYPTO_SECRET=fleet-crypto-x FLEET_ROOT_CRED_SECRET=fleet-root-x
+  GCP_PROJECT=elsewhere FLEET_CA_SECRET=fleet-ca-x FLEET_CRYPTO_SECRET=fleet-crypto-x FLEET_ROOT_CRED_SECRET=fleet-root-x FLEET_ADMIN_CRED_SECRET_PREFIX=admin
+want "the admin secrets use the configured prefix" test -s "$work/sm/elsewhere/admin-beta-seatrials/1"
 want "the project and the names from the environment: the CA too" grep -q "fleet-ca-x: version 1 added" <<<"$out"
 
 if [ "$failures" -gt 0 ]; then

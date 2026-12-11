@@ -115,6 +115,9 @@ variables:
   # The fleet's root credential (#77; tacplus-dev/cloud#105): root.cred.json, the
   # secret init-secrets adds its first version to and ci_crypto root reads.
   FLEET_ROOT_CRED_SECRET: fleet-root-cred-seatrials
+  # PREFIX-T-seatrials for each tenant T. Like the root secret, tacplus-dev/cloud
+  # must make these with no version first (still a question for Jody).
+  FLEET_ADMIN_CRED_SECRET_PREFIX: fleet-admin-cred
   # The commit being deployed: the parent pipeline writes it here (pipeline
   # variables are forbidden in the group).
   FLEET_COMMIT: ""
@@ -447,6 +450,8 @@ init-secrets:
   stage: generate
   needs: [tools]
   environment: { name: init-secrets, action: prepare }
+  # Two initializers must not both see an empty admin secret and add different keys.
+  resource_group: init-secrets
   when: manual
   allow_failure: true
   variables:
@@ -489,6 +494,7 @@ test:
       export SCHEMATIC_OPERATOR_DIR=$PWD/deploy/bootstrap
       export SCHEMATIC_LOCAL_IMAGES=$REGISTRY
       bin/schematic-operator generate >/dev/null
+      ci_crypto admins || true
       deploy/tenant-settings.sh || echo "tenant-settings: failed; the sign-in items fail with its reason"
       E2E_CONFIGS=$PWD/deploy/bootstrap/configs E2E_JUNIT=$CI_PROJECT_DIR/e2e.xml E2E_RESULTS=$CI_PROJECT_DIR/e2e.json deploy/e2e.sh
   # When the job failed, the fleet's pods as the cluster sees them, at the end of its log (#140,

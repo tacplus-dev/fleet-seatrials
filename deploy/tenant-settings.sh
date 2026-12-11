@@ -7,19 +7,17 @@
 # API (https://github.com/tacplus-dev/roadmap/blob/main/decisions/tenant-settings-writer-2026-12-08.md,
 # Jody's December 9 clarification), never from generate, apply or client-steps.
 #
-# Root installs a fresh settings-T pair with kernel TenantAdmin.UpdateTenantGrants. Its token needs
-# KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS and must cover the old and new entitlements of each changed
-# pair (kernel#35). The writer holds only STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD and
-# STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD. The tenant admin pair keeps its own grants.
-# Since kernel 4b6ff95 (kernel#35) kernel refuses this install from root (#142): root's token holds KERNEL_ANY
-# and OAUTH_ANY, and no wildcard covers the exact slice grants. Who may delegate them waits on Jody.
+# Root bootstraps the tenant's first admin-T pair once with TenantAdmin.UpdateTenantGrants (#142).
+# Each job reads the same key from Secret Manager. As admin-T the client installs a fresh settings-T
+# pair within the admin's own grants (kernel#35). The writer holds just the exact CREATE and UPDATE
+# tenant slice record grants. Every other pair is sent as read.
 # As that writer the client calls stratum.SliceWriter.CreateTenantSliceRecord, then UpdateTenantSliceRecord
 # on ALREADY_EXISTS. Any number of runs leaves one writer pair and one kernel settings record per tenant.
 #
 # The test job does this once before the suite: the two tenant sign-ins and trace/two-terminal's sign-in
 # of ada need it. Writing in a ready check would leave a refused write WAITING and the job green.
 #
-#   deploy/tenant-settings.sh          # needs bin/seatrials, jq, yq and SEATRIALS_HOME/root.cred.json (ci_crypto root)
+#   deploy/tenant-settings.sh          # needs bin/seatrials, jq, yq and the credentials from ci_crypto root and admins
 #   deploy/tenant-settings.sh ran      # this job tried the write; the sign-in items may run
 #   deploy/tenant-settings.sh written  # both tenants' writes passed, else the reason they did not
 set -euo pipefail
@@ -67,9 +65,12 @@ step() {
   out=$(seatrials "$@" 2>&1) || {
     error=$(jq -r '.error // empty' <<<"$out" 2>/dev/null || head -c 300 <<<"$out")
     if [[ "$error" == *PermissionDenied* ]]; then
-      if [[ "$1 ${2:-}" == "tenant settings-writer" ]]; then
+      if [[ "$1 ${2:-}" == "tenant admin" ]]; then
+        [[ "$error" == *"first admin pair once"* ]] ||
+          error+="; kernel bootstraps the first admin pair once; if another key was installed, Jody must decide how to proceed"
+      elif [[ "$1 ${2:-}" == "tenant settings-writer" ]]; then
         error+="; kernel TenantAdmin.UpdateTenantGrants needs KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS"
-        error+="; the installing token must cover the old and new entitlements of each changed pair, including STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD and STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD (kernel#35)"
+        error+="; the tenant admin's token must cover the old and new entitlements of each changed pair, including STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD and STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD (kernel#35)"
       else
         case "$error" in
           *CreateTenantSliceRecord*) grant=STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD ;;
@@ -89,7 +90,12 @@ tenants=$(yq -er '.tenants[]' "$op") || die "cannot read tenants from $op"
 while IFS= read -r tenant; do
   name=settings-$tenant
   tid=$(tenant="$tenant" yq -er '.tenant_ids[strenv(tenant)]' "$op") && [ -n "$tid" ] || die "$tenant: no tid in $op"
-  step tenant settings-writer "/tenants/$tenant" "$name"
+  admin=admin-$tenant
+  [ -s "$home/$admin.cred.json" ] ||
+    die "no credential in $home/$admin.cred.json: ci_crypto admins reads the secret ${FLEET_ADMIN_CRED_SECRET_PREFIX:-fleet-admin-cred}-$tenant-seatrials"
+  step tenant admin "/tenants/$tenant" "$admin"
+  step login --as "$admin"
+  step tenant settings-writer --as "$admin" "/tenants/$tenant" "$name"
   step login --as "$name"
   got=$(jq -r '.tid // empty' <<<"$out")
   [ "$got" = "$tid" ] || die "$tenant: login --as $name returned tid ${got:-none}, operator.yaml names $tid"

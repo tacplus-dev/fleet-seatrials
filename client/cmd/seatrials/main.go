@@ -6,13 +6,14 @@
 // exchanges a signed proof for a kernel-minted token through the gateway, and
 // calls the fleet's client-facing services with it.
 //
-//	seatrials keygen NAME [--tenant /tenants/alpha] [--grant TOKEN]...   # prints the cred_pair to configure
+//	seatrials keygen [--tenant NS] [--tenant-admin | --grant TOKEN ...] NAME     # prints the cred_pair to configure
 //	seatrials login  [--as NAME]                                          # proof → token (~/.seatrials/NAME.token)
 //	seatrials context push DIR [--as NAME] [--tenant]                     # replace a doppelganger context with DIR's Markdown
 //	seatrials ask QUESTION [--as NAME] [--session ID] [--context TEXT]... # ask; --session continues an earlier one
 //	seatrials tenant create [--as root] [--if-missing] [--no-ceiling] NAMESPACE # --if-missing: a tenant that exists is no error
 //	seatrials tenant cred [--as root] [--replace] NAMESPACE CREDNAME       # installs CREDNAME's pair under the tenant
-//	seatrials tenant settings-writer [--as root] /tenants/NAME CREDNAME    # rotates the tenant's settings-write pair
+//	seatrials tenant admin [--as root] /tenants/NAME CREDNAME              # bootstraps the first admin pair once
+//	seatrials tenant settings-writer [--as NAME] /tenants/NAME CREDNAME    # rotates the tenant's settings-write pair
 //	seatrials tenant settings [--as NAME] [--tenant TID] FILE              # writes the kernel sign-in settings in FILE
 //	seatrials tenant delete [--as root] NAMESPACE
 //	seatrials tenant list [--as root] PARENT                               # PARENT's immediate child tenants ("/" the top-level ones)
@@ -96,6 +97,15 @@ var tenantAdminGrants = []string{
 	"DOPPELGANGER_DOPPELGANGER_UPDATE_TENANT_CONTEXT",
 }
 
+// tenantFirstAdminGrants lets the first admin read the tenant's pairs and
+// delegate the two exact slice grants to settings-T with UpdateTenantGrants.
+var tenantFirstAdminGrants = []string{
+	"KERNEL_TENANT_ADMIN_GET_TENANT_CONFIG",
+	"KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS",
+	createSliceGrant,
+	updateSliceGrant,
+}
+
 func main() {
 	if err := run(os.Args[1:]); errors.Is(err, errPrinted) {
 		os.Exit(1)
@@ -128,13 +138,15 @@ func run(args []string) error {
 		return login(args[1:])
 	case "tenant":
 		if len(args) < 2 {
-			return errors.New("usage: seatrials tenant create|delete|cred|list|settings-writer|settings ...")
+			return errors.New("usage: seatrials tenant create|delete|cred|admin|list|settings-writer|settings ...")
 		}
 		switch args[1] {
 		case "create":
 			return tenantCreate(args[2:])
 		case "cred":
 			return tenantCred(args[2:])
+		case "admin":
+			return tenantAdmin(args[2:])
 		case "settings-writer":
 			return tenantSettingsWriter(args[2:])
 		case "settings":
@@ -223,13 +235,23 @@ func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
 func keygen(args []string) error {
 	fs := flag.NewFlagSet("keygen", flag.ContinueOnError)
 	tenant := fs.String("tenant", "/", `owning tenant namespace: "/" for the root pair, or /tenants/<name>`)
+	firstAdmin := fs.Bool("tenant-admin", false, "make the tenant's first admin pair to install its settings writer")
 	var grants stringList
 	fs.Var(&grants, "grant", "entitlement grant token (repeatable); default KERNEL_ANY for the root pair, the tenant's own config admin otherwise")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return errors.New("usage: seatrials keygen NAME [--tenant NS] [--grant TOKEN]...")
+		return errors.New("usage: seatrials keygen [--tenant NS] [--tenant-admin | --grant TOKEN ...] NAME")
+	}
+	if *firstAdmin {
+		if len(grants) != 0 {
+			return errors.New("--tenant-admin cannot be combined with --grant")
+		}
+		if *tenant == "/" || *tenant == "" {
+			return errors.New("--tenant-admin needs a non-root --tenant")
+		}
+		grants = tenantFirstAdminGrants
 	}
 	name := fs.Arg(0)
 	pairJSON, file, err := generateCredential(name, *tenant, grants)

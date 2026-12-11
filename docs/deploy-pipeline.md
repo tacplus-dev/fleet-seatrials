@@ -974,13 +974,18 @@ The `test` job runs [`deploy/tenant-settings.sh`](../deploy/tenant-settings.sh) 
 `trace/two-terminal` needs the settings for ada's traced sign-in too. A write in an item's `ready` check
 would report a refusal as WAITING and leave the job green.
 
-1. For each tenant T, root runs `seatrials tenant settings-writer /tenants/T settings-T`. It installs a fresh
-   `settings-T` pair with kernel `TenantAdmin.UpdateTenantGrants`. The call writes only `kernel.cred_pairs`,
+1. For each tenant T, root runs `seatrials tenant admin /tenants/T admin-T`. Kernel lets an ancestor bootstrap a
+   tenant's first admin pair once (#142, Jody's option (c)), with `TenantAdmin.UpdateTenantGrants`, beyond root's own
+   grants but within the tenant's allowed ones. `admin-T` holds `KERNEL_TENANT_ADMIN_GET_TENANT_CONFIG`,
+   `KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS` and the two slice grants below. Its key is the secret
+   `fleet-admin-cred-T-seatrials` (init-secrets adds it once; `ci_crypto admins` places it in the job's
+   `SEATRIALS_HOME`, 0600, never printed). A run that finds the pair stored writes nothing. A tenant already
+   bootstrapped with another pair is refused, and a person decides.
+   Then, as `admin-T`, `seatrials tenant settings-writer --as admin-T /tenants/T settings-T` installs a fresh
+   `settings-T` pair with kernel `TenantAdmin.UpdateTenantGrants`, within the admin's own grants (kernel#35). The call writes only `kernel.cred_pairs`,
    so concurrent edits to other tenant settings survive the rotation. The client replaces the writer's earlier
    pair and sends every sibling back unchanged, including the tenant's admin pair. The writer holds only
    `STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD` and `STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD`.
-   Since kernel 4b6ff95 (kernel#35) kernel refuses this install from root (#142): root's token holds
-   `KERNEL_ANY` and `OAUTH_ANY`, and no wildcard covers these exact grants. Who may delegate them waits on Jody.
 2. The client logs in as `settings-T` with `MintClientToken` and checks its tid against `operator.yaml`.
    `seatrials tenant settings --as settings-T --tenant TID FILE` validates the settings, exchanges the token
    for `aud=stratum` and calls `stratum.SliceWriter.CreateTenantSliceRecord` through the gateway. On

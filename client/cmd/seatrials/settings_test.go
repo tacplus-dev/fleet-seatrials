@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/tacplus-dev/fleet-seatrials/client/tacplus/grants"
 	credentials_pb "github.com/tacplus-dev/fleet-seatrials/client/tacplus/types/common/credentials"
 	entitlements_pb "github.com/tacplus-dev/fleet-seatrials/client/tacplus/types/generated/entitlements"
 	tenant_config_pb "github.com/tacplus-dev/fleet-seatrials/client/tacplus/types/generated/tenant_config"
@@ -37,6 +39,9 @@ type fakeTenantAdmin struct {
 	grantsUpdates []*kernel_pb.UpdateTenantGrantsRequest
 	afterRead     func(*tenant_config_pb.TenantConfig)
 	grantsErr     error
+	callerGrants  []string
+	ancestor      bool
+	bootstrapped  map[string]bool
 }
 
 func (f *fakeTenantAdmin) GetTenantConfig(_ context.Context, req *kernel_pb.GetTenantConfigRequest, _ ...grpc.CallOption) (*tenant_config_pb.TenantConfig, error) {
@@ -72,6 +77,9 @@ func (f *fakeTenantAdmin) UpdateTenantGrants(_ context.Context, req *kernel_pb.U
 	}
 	ns := req.GetTenantNamespace()
 	cfg := f.configs[ns]
+	if err := f.checkGrants(ns, cfg.GetKernel().GetCredPairs(), req.GetCredPairs()); err != nil {
+		return nil, err
+	}
 	if cfg == nil {
 		cfg = &tenant_config_pb.TenantConfig{}
 		f.configs[ns] = cfg
@@ -81,6 +89,55 @@ func (f *fakeTenantAdmin) UpdateTenantGrants(_ context.Context, req *kernel_pb.U
 	}
 	cfg.Kernel.CredPairs = proto.CloneOf(req).GetCredPairs()
 	return &kernel_pb.UpdateTenantGrantsResponse{CredPairs: cfg.Kernel.CredPairs}, nil
+}
+
+// Unchanged pairs need no delegation. Check both sides of every change.
+func (f *fakeTenantAdmin) checkGrants(ns string, stored, next []*credentials_pb.CredPair) error {
+	const update = "KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS"
+	denied := status.Error(codes.PermissionDenied, "outside the caller's token")
+	if !grants.ContainsAll([]string{update}, f.callerGrants) {
+		return denied
+	}
+	withinToken := func(g []string) bool {
+		return len(grants.UnknownTokens(g)) == 0 && grants.ContainsAll(g, f.callerGrants)
+	}
+	old := make(map[string]*credentials_pb.CredPair)
+	for _, pair := range stored {
+		old[pair.GetId()] = pair
+	}
+	bootstrap := false
+	for _, pair := range next {
+		previous := old[pair.GetId()]
+		delete(old, pair.GetId())
+		if proto.Equal(pair, previous) {
+			continue
+		}
+		if !withinToken(previous.GetEntitlements().GetGrants()) {
+			return denied
+		}
+		g := pair.GetEntitlements().GetGrants()
+		if withinToken(g) {
+			continue
+		}
+		allowed := slices.Concat(f.callerGrants, sliceWriterGrants)
+		if !f.ancestor || previous != nil || bootstrap || !slices.Contains(grants.Normalize(g), update) ||
+			len(grants.UnknownTokens(g)) != 0 || !grants.ContainsAll(g, allowed) {
+			return denied
+		}
+		if f.bootstrapped[ns] {
+			return status.Error(codes.PermissionDenied, "outside the caller's token; the tenant's first admin pair was already bootstrapped")
+		}
+		bootstrap = true
+	}
+	for _, removed := range old {
+		if !withinToken(removed.GetEntitlements().GetGrants()) {
+			return denied
+		}
+	}
+	if bootstrap {
+		f.bootstrapped[ns] = true
+	}
+	return nil
 }
 
 // settings-writer generates keygen's tenant pair with just the two exact
@@ -109,7 +166,7 @@ func TestSettingsWriterCredential(t *testing.T) {
 		p.Namespaces = []string{"prod", "default"}
 	}
 	existing[0].Entitlements = &entitlements_pb.TokenEntitlements{Grants: []string{"KERNEL_ANY"}}
-	admin := &fakeTenantAdmin{configs: map[string]*tenant_config_pb.TenantConfig{
+	admin := &fakeTenantAdmin{callerGrants: tenantFirstAdminGrants, configs: map[string]*tenant_config_pb.TenantConfig{
 		ns: {Kernel: &credentials_pb.KernelTenantConfig{CredPairs: existing}},
 	}}
 	out, err := captured(t, func() error {
@@ -198,7 +255,8 @@ func TestSettingsWriterKeepsConcurrentConfigEdit(t *testing.T) {
 	const ns = "/tenants/alpha"
 	policy := &credentials_pb.WorkloadKeyPolicy{MaxLifetimeSeconds: 3600}
 	admin := &fakeTenantAdmin{
-		configs: map[string]*tenant_config_pb.TenantConfig{ns: {Kernel: &credentials_pb.KernelTenantConfig{}}},
+		callerGrants: tenantFirstAdminGrants,
+		configs:      map[string]*tenant_config_pb.TenantConfig{ns: {Kernel: &credentials_pb.KernelTenantConfig{}}},
 		afterRead: func(stored *tenant_config_pb.TenantConfig) {
 			stored.Kernel.WorkloadKeyPolicy = proto.CloneOf(policy)
 		},
@@ -213,7 +271,7 @@ func TestSettingsWriterKeepsConcurrentConfigEdit(t *testing.T) {
 
 func TestSettingsWriterConcurrentTenants(t *testing.T) {
 	t.Setenv("SEATRIALS_HOME", t.TempDir())
-	admin := &fakeTenantAdmin{configs: make(map[string]*tenant_config_pb.TenantConfig)}
+	admin := &fakeTenantAdmin{callerGrants: tenantFirstAdminGrants, configs: make(map[string]*tenant_config_pb.TenantConfig)}
 	original := make(map[string]*tenant_config_pb.TenantConfig)
 	tenants := []string{"alpha", "beta"}
 	for i, tenant := range tenants {
@@ -403,4 +461,155 @@ func TestWriteTenantSettings(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestKeygenTenantAdmin(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SEATRIALS_HOME", dir)
+	const ns, name = "/tenants/alpha", "admin-alpha"
+	out, err := captured(t, func() error { return keygen([]string{"--tenant-admin", "--tenant", ns, name}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, name+".cred.json")
+	if st, err := os.Stat(file); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatal("first admin credential must have mode 0600")
+	}
+	cf, _, err := loadCred(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := tenantPair(ns, name, cf.Pair)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"KERNEL_TENANT_ADMIN_GET_TENANT_CONFIG", "KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS",
+		"STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD", "STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD"}
+	if !reflect.DeepEqual(pair.GetEntitlements().GetGrants(), want) {
+		t.Fatalf("first admin grants = %v, want %v", pair.GetEntitlements().GetGrants(), want)
+	}
+	var key key_pb.Key
+	if err := protojson.Unmarshal(cf.Key, &key); err != nil || key.GetBase64() == "" || strings.Contains(out, key.GetBase64()) {
+		t.Fatal("expected a private key in the credential file only")
+	}
+	for _, args := range [][]string{{"--tenant", "/", "--tenant-admin"}, {"--tenant-admin", "--tenant", ns, "--grant", want[0]}} {
+		if err := keygen(append(args, name)); err == nil {
+			t.Errorf("keygen %v passed", args)
+		}
+	}
+	saved, _, err := loadCred(name)
+	if err != nil || saved.PairID != cf.PairID {
+		t.Fatal("invalid keygen flags replaced the admin credential")
+	}
+}
+
+func equalPair(a, b *credentials_pb.CredPair) bool { return proto.Equal(a, b) }
+
+func TestBootstrapTenantAdmin(t *testing.T) {
+	t.Setenv("SEATRIALS_HOME", t.TempDir())
+	t.Setenv("FLEET_ADMIN_CRED_SECRET_PREFIX", "")
+	const ns, name = "/tenants/alpha", "admin-alpha"
+	ctx := context.Background()
+	siblings := pairs("ci-1", "admin-alpha-0123456789abcdef")
+	for _, p := range siblings {
+		p.TenantName, p.Description = ns, p.GetId()
+		p.Namespaces = []string{"prod", "default"}
+		p.Entitlements = &entitlements_pb.TokenEntitlements{Grants: tenantAdminGrants}
+	}
+	admin := &fakeTenantAdmin{ancestor: true, callerGrants: []string{"KERNEL_ANY"}, bootstrapped: map[string]bool{},
+		configs: map[string]*tenant_config_pb.TenantConfig{ns: {Kernel: &credentials_pb.KernelTenantConfig{CredPairs: siblings}}}}
+	public, _, err := generateCredential(name, ns, tenantFirstAdminGrants)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := tenantPair(ns, name, public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := installTenantAdmin(ctx, admin, "/tenants/beta", name); err == nil || len(admin.reads) != 0 {
+		t.Fatal("credential made for another tenant must fail before reading the config")
+	}
+	for _, first := range []bool{true, false} {
+		out, err := captured(t, func() error { return installTenantAdmin(ctx, admin, ns, name) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]any{"tenant": ns, "cred_pair": pair.GetId(), "bootstrapped": first}
+		if first {
+			want["cred_pairs"] = float64(len(siblings) + 1)
+		} else {
+			want["exists"] = true
+		}
+		var got map[string]any
+		if json.Unmarshal([]byte(out), &got) != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("unexpected bootstrap result, want %v", want)
+		}
+		if len(admin.grantsUpdates) != 1 || len(admin.configUpdates) != 0 {
+			t.Fatal("expected one grants update across both runs")
+		}
+		stored := admin.configs[ns].GetKernel().GetCredPairs()
+		if !slices.EqualFunc(stored, append(slices.Clone(siblings), pair), equalPair) {
+			t.Fatal("bootstrap must append the saved pair and keep every sibling as read")
+		}
+	}
+	if err := installSettingsWriter(ctx, admin, ns, name); err == nil || !strings.Contains(err.Error(), "administers tenant") {
+		t.Fatalf("writer reusing the first admin's name: %v", err)
+	}
+	cf, _, err := loadCred(name)
+	if err != nil || cf.PairID != pair.GetId() {
+		t.Fatal("writer replaced the first admin's saved credential")
+	}
+	if _, _, err := generateCredential("replacement", ns, tenantFirstAdminGrants); err != nil {
+		t.Fatal(err)
+	}
+	err = installTenantAdmin(ctx, admin, ns, "replacement")
+	if status.Code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "UpdateTenantGrants") ||
+		!strings.Contains(err.Error(), "once") || !strings.Contains(err.Error(), "fleet-admin-cred-alpha-seatrials") {
+		t.Fatalf("second bootstrap: %v", err)
+	}
+	stored := admin.configs[ns].GetKernel().GetCredPairs()
+	if !slices.EqualFunc(stored, append(slices.Clone(siblings), pair), equalPair) {
+		t.Fatal("refused bootstrap changed the stored pairs")
+	}
+	if err := installSettingsWriter(ctx, admin, ns, "settings-alpha"); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("writer install as root: %v", err)
+	}
+	admin.ancestor, admin.callerGrants = false, stored[len(siblings)].GetEntitlements().GetGrants()
+	if err := installSettingsWriter(ctx, admin, ns, "settings-alpha"); err != nil {
+		t.Fatal(err)
+	}
+	installed := admin.configs[ns].GetKernel().GetCredPairs()
+	if len(installed) != len(stored)+1 || !slices.EqualFunc(installed[:len(stored)], stored, equalPair) ||
+		!reflect.DeepEqual(installed[len(stored)].GetEntitlements().GetGrants(), sliceWriterGrants) {
+		t.Fatal("admin must delegate just the writer grants and keep the other pairs")
+	}
+}
+
+func TestBootstrapTenantAdminConcurrentTenants(t *testing.T) {
+	t.Setenv("SEATRIALS_HOME", t.TempDir())
+	admin := &fakeTenantAdmin{ancestor: true, callerGrants: []string{"KERNEL_ANY"}, bootstrapped: map[string]bool{},
+		configs: map[string]*tenant_config_pb.TenantConfig{}}
+	var wg sync.WaitGroup
+	for _, tenant := range []string{"alpha", "beta"} {
+		wg.Go(func() {
+			ns, name := "/tenants/"+tenant, "admin-"+tenant
+			public, _, err := generateCredential(name, ns, tenantFirstAdminGrants)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if err := installTenantAdmin(context.Background(), admin, ns, name); err != nil {
+				t.Error(err)
+				return
+			}
+			pair, err := tenantPair(ns, name, public)
+			admin.mu.Lock()
+			defer admin.mu.Unlock()
+			stored := admin.configs[ns].GetKernel().GetCredPairs()
+			if err != nil || !admin.bootstrapped[ns] || len(stored) != 1 || !proto.Equal(stored[0], pair) {
+				t.Errorf("%s did not bootstrap its own admin", ns)
+			}
+		})
+	}
+	wg.Wait()
 }

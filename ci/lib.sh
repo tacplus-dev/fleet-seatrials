@@ -189,18 +189,27 @@ ci_no_gitlab_key_material() {
 # bin/seatrials reads it. Every job calls it in an && list, so it returns on its
 # own failures: no version yet (run init-secrets), or a refusal, with Secret
 # Manager's error.
+# ci_crypto admins: after root, place each tenant admin in the same home.
 ci_crypto() {
-  local secret file dir=$fleet/deploy/bootstrap secrets
+  local secret file dir=$fleet/deploy/bootstrap secrets tenants t
   ci_no_gitlab_key_material || return 1
   secrets=("${FLEET_CRYPTO_SECRET:-fleet-crypto-seatrials}:crypto.yaml" "${FLEET_CA_SECRET:-fleet-ca-seatrials}:ca.pem")
   if [ "${1:-}" = root ]; then
     export SEATRIALS_HOME=$ci_tmp/seatrials
     dir=$SEATRIALS_HOME secrets=("${FLEET_ROOT_CRED_SECRET:-fleet-root-cred-seatrials}:root.cred.json")
     ( umask 077; mkdir -p "$dir" )
+  elif [ "${1:-}" = admins ]; then
+    [ -n "${SEATRIALS_HOME:-}" ] || { echo "crypto: ci_crypto root must set SEATRIALS_HOME first" >&2; return 1; }
+    tenants=$(yq -er '.tenants[]' "$dir/operator.yaml") || return 1
+    dir=$SEATRIALS_HOME secrets=()
+    while IFS= read -r t; do
+      secrets+=("${FLEET_ADMIN_CRED_SECRET_PREFIX:-fleet-admin-cred}-$t-seatrials:admin-$t.cred.json")
+    done <<<"$tenants"
   fi
   for secret in "${secrets[@]}"; do
     file=${secret#*:} secret=${secret%%:*}
     if ! ( umask 077
+           if [ "${1:-}" = admins ]; then rm -f "$dir/$file" || exit 1; fi
            gcloud secrets versions access latest --secret="$secret" --project="${GCP_PROJECT:-tacplus-dev}" \
              --out-file="$dir/$file" 2>"$ci_tmp/crypto-err" ); then
       rm -f "$dir/$file"
@@ -214,6 +223,8 @@ ci_crypto() {
   done
   if [ "${1:-}" = root ]; then
     echo "crypto: the fleet's root credential from the secret ${FLEET_ROOT_CRED_SECRET:-fleet-root-cred-seatrials}"
+  elif [ "${1:-}" = admins ]; then
+    echo "crypto: the tenant admin credentials from Secret Manager"
   else
     echo "crypto: the fleet's key material from the secrets ${FLEET_CRYPTO_SECRET:-fleet-crypto-seatrials} and ${FLEET_CA_SECRET:-fleet-ca-seatrials}"
   fi

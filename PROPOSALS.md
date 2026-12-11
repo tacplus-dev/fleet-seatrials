@@ -536,7 +536,10 @@ the looper then marks it `promoted` or `declined` here with the date.
   writes it back (`UpdateTenantConfig`), so a concurrent change to the same tenant's config between the two is
   lost. `client-steps` runs in the `seatrials` resource group, one at a time with `apply`; a kernel RPC that adds
   or removes one pair would close it.
-- **Who may delegate the explicit settings-write grants** (2026-12-11, #142): since kernel 4b6ff95 (kernel#35) a
+- **Who may delegate the explicit settings-write grants** (2026-12-11, #142; DECIDED: Jody's option (c), the one-time
+  first-admin bootstrap, built in kernel project/fleet-142-c and here. Left: tacplus-dev/cloud must make the secrets
+  `fleet-admin-cred-alpha-seatrials` and `fleet-admin-cred-beta-seatrials` with no version, with add-version for
+  `seatrials-init-secrets` and accessor for `seatrials-deploy`, as for the root's; and `ci-T`'s rotation below): since kernel 4b6ff95 (kernel#35) a
   changed pair's grants must lie within the caller's own. The kernel seeds root with `KERNEL_ANY` and `OAUTH_ANY`,
   and no wildcard covers `STRATUM_SLICE_WRITER_*` (tacplus#1256). So nothing can install the `settings-T` writer
   today, and the sign-in items fail at `tenant-settings.sh`. Root also cannot rotate `ci-T`: its literal

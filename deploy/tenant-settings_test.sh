@@ -25,6 +25,7 @@ cp "$here/deploy/bootstrap/operator.yaml" "$src/deploy/bootstrap/"
 for t in alpha beta; do
   mkdir -p "$src/deploy/bootstrap/tenants/$t" "$state/pairs/$t"
   cp "$here/deploy/bootstrap/tenants/$t/oauth.yaml" "$src/deploy/bootstrap/tenants/$t/"
+  jq -nc --arg t "$t" '{tenant:("/tenants/"+$t),pair_id:("admin-"+$t+"-1"),key:{d:"ADMIN-PRIVATE-KEY"}}' > "$home/admin-$t.cred.json"
   echo '["KERNEL_ANY"]' > "$state/pairs/$t/admin-1"
   echo '[]' > "$state/pairs/$t/ci-$t-1"
   echo '[]' > "$state/pairs/$t/e2e-$t-1"
@@ -34,7 +35,7 @@ echo '{"tenant":"/","key":{"d":"ROOT-PRIVATE-KEY"}}' > "$home/root.cred.json"
 
 # The client, flags first as Go's flag package takes them. The install replaces the named writer, leaving
 # the other pairs alone. A slice write first asks to create even when there is a record already; only then
-# can it ask to update. Either RPC can be refused independently, as can the root's install.
+# can it ask to update. Either RPC can be refused independently, as can the admin's install.
 cat > "$src/bin/seatrials" <<'EOF'
 #!/usr/bin/env bash
 set -eu
@@ -51,12 +52,35 @@ case "$cmd" in
     [ -s "$home/$name.cred.json" ] || err "no credential $name"
     ns=$(jq -r .tenant "$home/$name.cred.json")
     case $ns in /tenants/alpha) tid=${STUB_ALPHA_TID:-741kqltx} ;; /tenants/beta) tid=ewqybj38 ;; /) tid= ;; *) err "unknown tenant $ns" ;; esac
+    if [[ $name == admin-* ]]; then
+      id=$(jq -er .pair_id "$home/$name.cred.json")
+      [ -f "$state/pairs/${ns#/tenants/}/$id" ] || err "admin pair not installed"
+    fi
     echo "TOKEN-OF-$name" > "$home/$name.token"
     printf '{"credential":"%s","token_received":true,"namespace":"%s","tid":"%s"}\n' "$name" "$ns" "$tid" ;;
-  "tenant settings-writer")
+  "tenant admin")
     shift 2
     if [ "$1" = --as ] && [ "$2" = root ]; then shift 2; fi
-    [ "$#" = 2 ] && [ -s "$home/root.token" ] || err "want settings-writer as root"
+    [ "$#" = 2 ] && [ -s "$home/root.token" ] || err "want tenant admin as root"
+    t=${1#/tenants/} name=$2
+    [ "$name" = "admin-$t" ] || err "wrong admin for $1"
+    id=$(jq -er .pair_id "$home/$name.cred.json")
+    if [ -f "$state/pairs/$t/$id" ]; then
+      echo "exists $t" >> "$STUB_CALLS"
+      echo '{"exists":true}'
+    else
+      [ ! -f "$state/bootstrap-$t" ] || err "UpdateTenantGrants: rpc error: code = PermissionDenied desc = refused; the tenant's first admin pair was already bootstrapped"
+      echo "$id" > "$state/bootstrap-$t"
+      echo "bootstrap $t" >> "$STUB_CALLS"
+      echo '["KERNEL_TENANT_ADMIN_GET_TENANT_CONFIG","KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS","STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD","STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD"]' > "$state/pairs/$t/$id"
+      echo '{"bootstrapped":true}'
+    fi ;;
+  "tenant settings-writer")
+    shift 2
+    [ "$#" = 4 ] && [ "$1" = --as ] && [ "$2" = "admin-${3#/tenants/}" ] && [ -s "$home/$2.token" ] ||
+      err "want settings-writer as the logged-in tenant admin"
+    [ "$(jq -er .pair_id "$home/$2.cred.json")" = "$(cat "$state/bootstrap-${3#/tenants/}")" ] || err "wrong admin pair"
+    shift 2
     ns=$1 name=$2 d=$state/pairs/${1#/tenants/}
     [ -d "$d" ] || err "unknown tenant $ns"
     serial=$(cat "$state/serial")
@@ -126,6 +150,7 @@ if run; then
     grep -Fqx 'tenant-settings: alpha (741kqltx): providers PROVIDER_GOOGLE, created at revision 1 (DURABILITY_LOCAL)' "$work/out" &&
     grep -Fqx 'tenant-settings: beta (ewqybj38): providers PROVIDER_MICROSOFT, created at revision 1 (DURABILITY_LOCAL)' "$work/out" &&
     [ "$(head -1 "$work/calls")" = "seatrials login --as root" ] && [ "$(grep -cx 'seatrials login --as root' "$work/calls")" = 1 ] &&
+    grep -qx 'bootstrap alpha' "$work/calls" && grep -qx 'bootstrap beta' "$work/calls" &&
     [ -f "$home/tenant-settings.ok" ] && run ran && run written &&
     ok "first run: each tid has its provider and sign-in settings at revision 1, ran and written pass" ||
     fail "first run: settings, output, root login or markers"
@@ -135,14 +160,34 @@ else
   fail "first run failed"
 fi
 first=$(jq -r .pair_id "$home/settings-alpha.cred.json")
+first_beta=$(jq -r .pair_id "$home/settings-beta.cred.json")
+# Only the root and admin secrets carry over to the next job's home.
+rm -f "$home"/*.token "$home"/settings-*.cred.json
 if run; then
   record 741kqltx PROVIDER_GOOGLE 2 && record ewqybj38 PROVIDER_MICROSOFT 2 &&
     [ "$(grep -c 'updated at revision 2' "$work/out")" = 2 ] && [ "$(ls "$state/records" | wc -l)" = 2 ] &&
     pairs alpha && pairs beta && [ "$(jq -r .pair_id "$home/settings-alpha.cred.json")" != "$first" ] &&
+    [ "$(jq -r .pair_id "$home/settings-beta.cred.json")" != "$first_beta" ] &&
+    grep -qx 'exists alpha' "$work/calls" && grep -qx 'exists beta' "$work/calls" && ! grep -q '^bootstrap ' "$work/calls" &&
     ok "second run: both records updated at revision 2, one writer per tenant" || fail "second run: records or pairs"
 else
   fail "second run failed"
 fi
+
+mv "$home/admin-alpha.cred.json" "$work/saved-admin"
+if FLEET_ADMIN_CRED_SECRET_PREFIX=custom run; then fail "missing admin passed"; else
+  run written
+  [ "$?" = 1 ] && grep -Fq 'custom-alpha-seatrials' "$work/out" && grep -Fq 'ci_crypto admins' "$work/out" &&
+    ok "written names the missing admin secret and ci_crypto admins" || fail "missing admin: marker"
+fi
+jq '.pair_id = "admin-alpha-2"' "$work/saved-admin" > "$home/admin-alpha.cred.json"
+if run; then fail "replacement admin passed"; else
+  run written
+  [ "$?" = 1 ] && grep -Fq 'UpdateTenantGrants' "$work/out" && grep -Fq 'already bootstrapped' "$work/out" &&
+    grep -Fq 'once' "$work/out" && grep -Fq 'Jody' "$work/out" && run ran &&
+    ok "a refused second bootstrap reaches written with the one-time bootstrap hint" || fail "replacement admin: marker"
+fi
+mv "$work/saved-admin" "$home/admin-alpha.cred.json"
 
 # A failed marker replaces a previous success; written must carry the client's refusal into the item verbatim.
 denied() {
@@ -162,7 +207,7 @@ denied create
 if STUB_FAIL="tenant settings-writer" run; then fail "refused install passed"; else
   grep -q 'seatrials tenant settings-writer .*failed: rpc error: code = PermissionDenied' "$work/out" &&
     grep -Fq 'kernel TenantAdmin.UpdateTenantGrants needs KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS' "$work/out" &&
-    grep -Fq 'the installing token must cover the old and new entitlements' "$work/out" &&
+    grep -Fq "admin's token must cover the old and new entitlements" "$work/out" &&
     grep -Fq 'STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD' "$work/out" &&
     grep -Fq 'STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD' "$work/out" &&
     ok "a refused install names the call, the client's error and the grants the installing token needs" ||

@@ -17,11 +17,14 @@
 #                              the client-steps job administers the tenants with,
 #                              and its public pair (#77)
 #
-# All three in GCP_PROJECT (tacplus-dev), made with no version by
-# tacplus-dev/cloud (#28, #105). The job runs as seatrials-init-secrets, through
-# Workload Identity Federation (ci_gcp): it may add a version to these and list
-# their versions, nothing else, and no token is stored anywhere. The deploy jobs
-# read them as seatrials-deploy (ci_crypto in ci/lib.sh).
+#   fleet-admin-cred-T-seatrials  admin-T.cred.json for each tenant T in operator.yaml
+#   (FLEET_ADMIN_CRED_SECRET_PREFIX, default fleet-admin-cred)
+#
+# In GCP_PROJECT (tacplus-dev). The secrets need to exist with no version first
+# (tacplus-dev/cloud #28, #105; the admin secrets are a question for Jody).
+# The job runs as seatrials-init-secrets through Workload Identity Federation
+# (ci_gcp). It may add and list versions. The deploy jobs read them as
+# seatrials-deploy (ci_crypto in ci/lib.sh). No token is stored anywhere.
 #
 # The crypto file and the CA: both have an enabled version at the generation
 # deploy/key-generation names, or later: nothing is generated or added. Both
@@ -33,6 +36,7 @@
 # own: an enabled version, nothing is generated; none, a pair is made and
 # added, and its public half is printed as the root_cred_pairs entry to commit
 # in operator.yaml in place of the one there (the next apply registers it).
+# Each tenant admin is made once in the same way. Only its pair id is printed.
 # Nothing here prints a private or generated value; the account may not read one.
 #
 #   deploy/init-secrets.sh    # needs bin/schematic-operator, bin/seatrials, yq, jq and gcloud logged in (ci_gcp)
@@ -96,10 +100,37 @@ root_cred() {
   echo "    - $pair"
 }
 
+admin_cred() {
+  local t=$1 name=admin-$1 secret=${FLEET_ADMIN_CRED_SECRET_PREFIX:-fleet-admin-cred}-$1-seatrials
+  local file=$tmp/seatrials/$name.cred.json current id
+  current=$(version "$secret")
+  if [ -n "$current" ]; then
+    echo "init-secrets: $secret (version $current) exists (project $project): no tenant admin credential to generate"
+    return
+  fi
+  SEATRIALS_HOME=$tmp/seatrials seatrials keygen --tenant-admin --tenant "/tenants/$t" "$name" > /dev/null 2>&1 ||
+    die "seatrials keygen --tenant-admin failed for $name"
+  id=$(jq -er --arg ns "/tenants/$t" 'select(.key and .pair.tenant_name == $ns and .pair_id == .pair.id) | .pair_id' "$file") &&
+    [[ $id == "$name-"* && ${id#"$name-"} =~ ^[0-9a-f]{16}$ ]] || die "keygen wrote no tenant admin credential for $name"
+  add "$secret" "$file"
+  echo "init-secrets: $secret: pair $id"
+}
+
+credentials() {
+  local tenants t
+  # Leave the root_cred_pairs entry last in the log, even if an admin is missing.
+  trap 'cat "$tmp/root-info"; rm -rf "$tmp"' EXIT
+  root_cred > "$tmp/root-info"
+  tenants=$(yq -er '.tenants[]' "$here/deploy/bootstrap/operator.yaml") || die "cannot read tenants from operator.yaml"
+  while IFS= read -r t; do
+    admin_cred "$t"
+  done <<<"$tenants"
+}
+
 if [ -n "$crypto" ] && [ -n "$ca" ]; then
   if [ "$crypto" -ge "$generation" ] && [ "$ca" -ge "$generation" ]; then
     echo "init-secrets: $crypto_secret (version $crypto) and $ca_secret (version $ca) exist (project $project), at generation $generation or later: nothing to generate"
-    root_cred; exit 0
+    credentials; exit 0
   fi
   [ "$crypto" = "$ca" ] ||
     die "$crypto_secret is at version $crypto and $ca_secret at version $ca, not both behind generation $generation (project $project): they are a pair; disable the newer one's versions past the other's, and run this job again"
@@ -144,4 +175,4 @@ added=
 add "$crypto_secret" "$tmp/bootstrap/crypto.yaml"
 add "$ca_secret" "$tmp/bootstrap/ca.pem" \
   "; $crypto_secret has version $added without its CA: disable it (gcloud secrets versions disable $added --secret=$crypto_secret --project=$project) and run this job again"
-root_cred
+credentials

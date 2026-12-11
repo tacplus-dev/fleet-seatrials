@@ -69,6 +69,8 @@ check "test runs deploy/tenant-settings.sh before deploy/e2e.sh" \
    (map(test("^ *deploy/tenant-settings\\.sh( |$)")) | index(true)) as $write |
    (map(test("(^| )deploy/e2e\\.sh( |$)")) | index(true)) as $suite |
    $write != null and $suite != null and $write < $suite'
+check "test reads the admin secrets and reaches tenant-settings even if a read fails" \
+  '.test.script | join("\n") | test("ci_crypto admins \\|\\| true\n *deploy/tenant-settings\\.sh \\|\\| echo")'
 check "no job but test runs deploy/tenant-settings.sh" \
   '[to_entries[] | select([.value.before_script[]?, .value.script[]?, .value.after_script[]?] |
     join("\n") | contains("deploy/tenant-settings.sh")) | .key] == ["test"]'
@@ -142,6 +144,8 @@ check "init-secrets reaches Secret Manager as seatrials-init-secrets, through WI
 [ "$(yq '.variables.FLEET_ROOT_CRED_SECRET' "$here/ci/deploy.gitlab-ci.yml")" = fleet-root-cred-seatrials ] &&
   ok "the root credential is the secret fleet-root-cred-seatrials (tacplus-dev/cloud#105)" ||
   fail "the pipeline's FLEET_ROOT_CRED_SECRET is not fleet-root-cred-seatrials"
+[ "$(yq '.variables.FLEET_ADMIN_CRED_SECRET_PREFIX' "$here/ci/deploy.gitlab-ci.yml")" = fleet-admin-cred ] &&
+  ok "the tenant admin secret prefix is fleet-admin-cred" || fail "tenant admin secret prefix"
 # The client steps (#77): after apply, as the root credential the pipeline
 # holds, read as seatrials-deploy (the job's default account), never made here.
 check "client-steps follows apply, with the tools (bin/seatrials)" \

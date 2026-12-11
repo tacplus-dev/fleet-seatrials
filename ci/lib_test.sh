@@ -60,6 +60,10 @@ case "\$1 \$2" in
     *" --secret=fleet-root-cred-seatrials "*)
       [ -z "\${ROOT_NONE:-}" ] || { echo "ERROR: (gcloud.secrets.versions.access) NOT_FOUND: Secret [projects/1/secrets/fleet-root-cred-seatrials] not found or has no versions." >&2; exit 1; }
       payload=$work/root-cred ;;
+    *" --secret=fleet-admin-cred-alpha-seatrials "*) payload=$work/admin-alpha ;;
+    *" --secret=fleet-admin-cred-beta-seatrials "*)
+      [ -z "\${ADMIN_NONE:-}" ] || { echo "ERROR: NOT_FOUND: no enabled admin version" >&2; exit 1; }
+      payload=$work/admin-beta ;;
     *" --secret=fleet-crypto-seatrials "*|*" --secret=fleet-ca-seatrials "*)
       [ -z "\${FLEET_NONE:-}" ] || { echo "ERROR: (gcloud.secrets.versions.access) NOT_FOUND: Secret [projects/1/secrets/fleet-crypto-seatrials] not found or has no versions." >&2; exit 1; }
       case " \$* " in *fleet-crypto-*) payload=$work/fleet-crypto ;; *) payload=$work/fleet-ca ;; esac ;;
@@ -435,6 +439,29 @@ if job FLEET_CA_PEM=/builds/tmp/x -- "$root_job"; then
 else
   grep -q 'the job holds the GitLab variable FLEET_CA_PEM' "$work/out" &&
     ok "ci_crypto root refuses a job that holds a GitLab variable of the old way" || fail "ci_crypto root, FLEET_CA_PEM: $(cat "$work/out")"
+fi
+
+cp "$here/deploy/bootstrap/operator.yaml" "$src/deploy/bootstrap/"
+for t in alpha beta; do
+  printf '{"key":{"d":"TEST-ADMIN-KEY-%s"}}\n' "$t" > "$work/admin-$t"
+done
+admins_job='cd src && source ci/lib.sh && ci_gcp && ci_crypto root &&
+  touch "$SEATRIALS_HOME/admin-alpha.cred.json" && chmod 644 "$SEATRIALS_HOME/admin-alpha.cred.json" && ci_crypto admins'
+if job -- "$admins_job"' && for t in alpha beta; do
+  file=$SEATRIALS_HOME/admin-$t.cred.json
+  cmp -s "$file" "$HOME/admin-$t" && [ "$(stat -c %a "$file")" = 600 ] || exit 1
+done'; then
+  ! grep -q 'TEST-ADMIN-KEY' "$work/out" && ok "ci_crypto admins places both private credentials, mode 600" ||
+    fail "ci_crypto admins printed a private key"
+else
+  fail "ci_crypto admins: credentials or modes"
+fi
+if job ADMIN_NONE=1 -- "$admins_job"; then fail "missing admin version passed"; else
+  grep -q 'fleet-admin-cred-beta-seatrials has no version yet: run the manual init-secrets job' "$work/out" &&
+    ok "ci_crypto admins names a missing version" || fail "missing admin version: reason"
+fi
+if job -- 'cd src && source ci/lib.sh && ci_crypto admins'; then fail "ci_crypto admins without root passed"; else
+  grep -q 'ci_crypto root' "$work/out" && ok "ci_crypto admins needs ci_crypto root first" || fail "missing root: reason"
 fi
 
 # The init-secrets job: GCP through WIF (its account is the job's GCP_DEPLOY_SA,
