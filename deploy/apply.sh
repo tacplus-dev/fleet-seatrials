@@ -106,6 +106,19 @@ while :; do
   fi
   sleep "$interval"
 done
+# The suite starts only once each platform workload has rolled out to this render. The operator's helm upgrade does
+# not wait (its release is "deployed" as soon as the objects are), so on 2026-12-11 the test began at 01:42:02 while
+# the new kernel-0 was Ready only at 01:43:25, and alpha's PingPigeon dialled a kernel address that was gone at
+# 01:43:56 (tacplus#1169). One deadline for all; a workload still rolling past it is said, and the suite's
+# tenants/pods-ready item judges it.
+deadline=$((SECONDS + ${ROLLOUT_TIMEOUT:-600}))
+workloads=$(kubectl get statefulsets,deployments -n "$ns" -o name) ||
+  { echo "apply: cannot list the workloads in $ns; not waiting for their rollout" >&2; workloads=; }
+for w in $workloads; do
+  left=$((deadline - SECONDS)); [ "$left" -gt 0 ] || left=1
+  kubectl rollout status -n "$ns" "$w" --timeout="${left}s" ||
+    echo "apply: $w has not rolled out within ${ROLLOUT_TIMEOUT:-600}s of the apply; tenants/pods-ready judges it" >&2
+done
 kubectl get pods -n "$ns"
 # The tenant namespaces' pods too (#85): each tenant's Stratum, doppelganger and tenantecho, people's Stratum. Only a
 # list, and a refusal is shown, not failed: the deploy account reads there once deploymentproxy binds it

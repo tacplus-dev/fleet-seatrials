@@ -112,6 +112,11 @@ case "$*" in
     echo '{"level":"warn","msg":"IdentityManager: initial token exchange failed, retrying","attempt":7}'
     echo '{"level":"warn","msg":"ServiceManager init: identity not ready, retrying"}'
     echo '{"level":"warn","msg":"auto-upgrade: failed to get registry creds"}' ;;
+  "get statefulsets,deployments -n tac-seatrials -o name") printf 'statefulset.apps/kernel\ndeployment.apps/coop0\n' ;;
+  "rollout status -n tac-seatrials "*)
+    [ -z "${STUB_ROLLOUT_STUCK:-}" ] || [ "$5" != statefulset.apps/kernel ] ||
+      { echo "error: timed out waiting for the condition" >&2; exit 1; }
+    echo "$5 successfully rolled out" ;;
   "get pods -n tac-seatrials") echo "kernel0-0 1/1 Running" ;;
   # A tenant namespace's pods, or the refusal while deploymentproxy binds the deploy account there to nothing.
   "get pods -n tac-seatrials-"*)
@@ -184,6 +189,13 @@ if applysh "applies the render diff showed, through the operator" applied "$work
   [ "${rendered:-0}" -gt 0 ] && [ "$rendered" -lt "${installed:-0}" ] && ok "the render is checked before anything is installed" ||
     fail "the render is checked at line [$rendered], the install at [$installed]"
 fi
+check "each platform workload's rollout is waited for, after the operator applied and before the pod table" \
+  "$(grep -E '^kubectl (rollout status|get pods -n tac-seatrials$)' "$work/log" | sed 's/ --timeout=[0-9]*s//' | xargs)" \
+  "kubectl rollout status -n tac-seatrials statefulset.apps/kernel kubectl rollout status -n tac-seatrials deployment.apps/coop0 kubectl get pods -n tac-seatrials"
+applysh "a workload still rolling out is said, and the suite judges it" applied "$work/render.yaml" \
+    RENDER_DIGEST="$want" STUB_APPLIED="$work/render.yaml" STUB_ROLLOUT_STUCK=1 &&
+  { [[ "$out" == *"statefulset.apps/kernel has not rolled out"* ]] && ok "it names the workload" || fail "stuck: [$out]"
+    check "the others are still waited for" "$(grep -c '^kubectl rollout status .*coop0' "$work/log")" 1; }
 applysh "a tenant namespace the deploy account may not read fails no apply" applied "$work/render.yaml" \
     RENDER_DIGEST="$want" STUB_APPLIED="$work/render.yaml" STUB_TENANTS_FORBIDDEN=1 &&
   { [[ "$out" == *"pods in tac-seatrials-00000001:"*"Forbidden"* ]] && ok "it shows the refusal" || fail "forbidden: [$out]"; }
