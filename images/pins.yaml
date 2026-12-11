@@ -12,7 +12,9 @@
 # (2026-12-11) carries tacplus#1261 (no network write on fleet deployment-config roots: kernel.proto uses the new
 # option, so every service of this lock is re-pinned to it), #1260 (flock purge) and the go1.27.5 build image. tacplus_commit 6c553eec (2026-12-11) is that compiler at
 # tacplus's release commit (only build.lock moved): D4 matches records by exact commit, so every service re-pinned to it
-# (tacplus#1169). operator_commit is operator main 226142c (the same re-pin) over a97e240, and before that
+# (tacplus#1169). operator_commit is operator main 25092bf (2026-12-11: kernel.yaml's trace_roles reaches kernel's Config;
+# before it the operator dropped it, so requester_may_watch was never in effect: tacplus#1169) over 226142c (the same re-pin)
+# over a97e240, and before that
 # ce45b00: that re-pin, over bf4bbd4 (tacplus-dev/coop#25, option B): the chart renders the headless Service `pigeons` in every pigeons
 # namespace, which each pigeon's advertised name pigeon-<run>.pigeons.<ns>.svc.cluster.local resolves under.
 # Before it 2bc7447 (tacplus-dev/operator#87): every pod's bootstrap names its advertise_host (its cluster FQDN) and a
@@ -45,7 +47,7 @@ tacplus_version: v2.8.0-seatrials-main
 # pipeline's secrets reach each pod as the file at SECRETS_PATH, never env (step 2), the uni-config type and validate (step 3).
 # Before it 283de27 (2026-12-09): the tenant scheduling helper renders coop's pigeon_scheduling (operator#89, coop#35: the
 # pigeon Jobs schedule) and the kernel NetworkPolicy admits kernel's member port 5003 (kernel#42, kernel 0776fa3 locked here).
-operator_commit: 226142c27756697371100cf253da82a9cd94b1dd
+operator_commit: 25092bfe750703c85c0f3b6ec77f90134e70d54d
 # launcher 50b47a5 (2026-12-11, release v0.1.1): go1.27.5 and x/net v0.64.0 (GO-2026-7037..7052, tacplus#1169).
 # Before it c575e14 (grpc v1.81.1, x/net v0.51.0: launcher#4; its PROPOSALS asked this bump).
 launcher_commit: 50b47a53ac6e3d1612d4a6f536fc83eca91a2dca
