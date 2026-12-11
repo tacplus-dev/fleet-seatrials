@@ -41,7 +41,8 @@
 #
 #   deploy/e2e-rpc.sh trace-ready          the pairs; the first tenant's pair gets a trace token and may watch it
 #   deploy/e2e-rpc.sh trace-two-terminal   two tenants' watches: a traced ping's hops in order, another tenant's
-#                                          trace as markers only, ?trace_id= refused when malformed or mismatched
+#                                          trace as markers only, ?trace_id= refused when malformed or mismatched,
+#                                          a malformed body traceId refused 400 naming the reason
 #   deploy/e2e-rpc.sh trace-expiry-ready   trace-ready, and a token that expires within E2E_TRACE_EXPIRY_MAX (480s)
 #   deploy/e2e-rpc.sh trace-expiry         a watch ends at its token's exp, and one opened after it is refused
 #
@@ -852,11 +853,15 @@ trace_ready() {
 # config on stdin and the body from a file: neither is in an argument), its
 # status in $code and its answer in $dir/rest.body.
 rest() {
-  local host=${SEATRIALS_HOST:-seatrials.tacplus.dev}
   printf '%s' "$3" > "$dir/rest.req"
-  code=$(printf 'url = "https://%s%s?trace_id=%s"\n' "$host" "$1" "$(cat "$2")" |
-    curl -sS -K - -o "$dir/rest.body" -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data "@$dir/rest.req" 2>&1) ||
+  rest_body "$1?trace_id=$(cat "$2")" "$dir/rest.req" ||
     die "POST $1?trace_id=...: $code"
+}
+# rest_body PATH BODYFILE: POST BODYFILE to PATH as given, adding no query parameter.
+rest_body() {
+  local host=${SEATRIALS_HOST:-seatrials.tacplus.dev}
+  code=$(printf 'url = "https://%s%s"\n' "$host" "$1" |
+    curl -sS -K - -o "$dir/rest.body" -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data "@$2" 2>&1)
 }
 # refused400 WHAT FILE...: the REST answer is 400 naming trace_id, and repeats nothing any FILE holds.
 refused400() {
@@ -878,12 +883,15 @@ refused400() {
 # the second tenant's trace shows on the second's watch as crossed-context
 # markers only, and the second's pair may not watch the first's trace. At the
 # gateway's REST leg, a ?trace_id= that is no trace token, and one naming another
-# trace than the body's field 200, are refused 400, repeating neither value; a
-# valid one is taken; and the gateway's log holds neither a token nor its id.
+# trace than the body's field 200, are refused 400, repeating neither value. A
+# malformed field 200 alone is refused 400 naming trace_id and the reason (wrong
+# length, invalid character or low entropy), without repeating the value. A valid
+# query token is taken, and the gateway's log holds neither a token nor its id.
 trace_two_terminal() {
   trace_ready
   [ "${#tenants[@]}" -ge 2 ] || die "operator.yaml names one tenant: no second terminal"
   local a=${tenants[0]} b=${tenants[1]} t tr n f platform log i realm login order g k q r
+  local value reason what
   dir=$home/e2e-trace
   rm -rf "$dir"; mkdir -m 700 "$dir"
   trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$dir"' EXIT
@@ -966,6 +974,20 @@ trace_two_terminal() {
   rest /oauth/Auth/ListProviders "$dir/malformed" '{}'
   refused400 "POST /oauth/Auth/ListProviders?trace_id=not-a-trace-token" "$dir/malformed"
   say "POST /oauth/Auth/ListProviders?trace_id=not-a-trace-token: refused 400, naming trace_id, the value not repeated"
+  # Field 200 alone: the malformed ids from tacplus's cross-test/fixtures/trace_id_vectors.json.
+  while IFS='|' read -r value reason; do
+    what="POST /oauth/Auth/ListProviders, the body's traceId of $reason"
+    printf '%s' "$value" > "$dir/malformed"
+    printf '{"traceId":"%s"}' "$value" > "$dir/rest.req"
+    rest_body /oauth/Auth/ListProviders "$dir/rest.req" || die "$what: $code"
+    refused400 "$what" "$dir/malformed"
+    grep -qF "$reason" "$dir/rest.body" || die "$what: refused 400, but the refusal does not name \"$reason\": $(cut -c1-300 "$dir/rest.body")"
+    say "$what: refused 400, naming trace_id and \"$reason\", the value not repeated"
+  done <<'EOF'
+Zk3-_q9TmW0xR7vB2nL8c|wrong length
+Zk3+_q9TmW0xR7vB2nL8cY|invalid character
+AAAAAAAAAAAAAAAAAAAAAA|low entropy
+EOF
   rest /oauth/Auth/Authorize "$dir/$a.token" "{\"provider_index\":0,\"callback_url\":\"https://${SEATRIALS_HOST:-seatrials.tacplus.dev}/\",\"traceId\":\"$(cat "$dir/$b.id")\"}"
   refused400 "POST /oauth/Auth/Authorize?trace_id=<$a's token> with $b's trace id in the body" "$dir/$a.token" "$dir/$a.id" "$dir/$b.id"
   say "POST /oauth/Auth/Authorize?trace_id=<$a's token>, the body naming $b's trace: refused 400, naming trace_id, neither value repeated"

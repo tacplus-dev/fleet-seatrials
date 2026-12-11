@@ -220,7 +220,7 @@ tests:
   # markers. A gateway hop is required; today's gateway publishes none (gateway PROPOSALS), so the item fails,
   # saying so, once it runs.
   - name: trace/two-terminal
-    what: a tenant's ping with its trace attached shows on its watch as the gateway's, kernel's and tenantecho's events in that order, each with its tid (and a test-IdP sign-in with ?trace_id= as events too, with the seeds); another tenant's watch sees that ping on its own trace only as crossed-context markers and may not watch the first's; a malformed ?trace_id=, or one naming another trace than the body, is refused 400 without repeating it; the gateway's log holds no token or id
+    what: a tenant's ping with its trace attached shows on its watch as the gateway's, kernel's and tenantecho's events in that order, each with its tid (and a test-IdP sign-in with ?trace_id= as events too, with the seeds); another tenant's watch sees that ping on its own trace only as crossed-context markers and may not watch the first's; a malformed ?trace_id=, or one naming another trace than the body, is refused 400 without repeating it; a body traceId of wrong length, invalid character or low entropy is refused 400 naming the field and the reason without repeating the value; the gateway's log holds no token or id
     owner: tacplus-dev/tacplus
     waits_on: [tacplus-dev/tacplus#265, tacplus-dev/kernel#113, tacplus-dev/eventbus#63, tacplus-dev/gateway#101, "#132"]
     ready: deploy/e2e-rpc.sh trace-ready

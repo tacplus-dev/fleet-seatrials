@@ -23,8 +23,9 @@
 # to; each trace check passes on a fleet that keeps a trace to its tenant and
 # fails, naming what came, on one that does not (a hop missing or out of order,
 # another tenant's watch seeing a hop whole or watching a trace not its own, a
-# malformed or mismatched ?trace_id= taken, a token in the gateway's log, a watch
-# not ended at its token's exp). No private key, token or trace id reaches the output.
+# malformed or mismatched ?trace_id= taken, a malformed body traceId taken or its
+# reason missing, a token in the gateway's log, a watch not ended at its token's
+# exp). No private key, token or trace id reaches the output.
 #
 #   deploy/e2e-rpc_test.sh    # needs bash, jq and yq
 set -uo pipefail
@@ -448,8 +449,11 @@ printf '#!/bin/sh\nexec "%s" 0.05\n' "$real_sleep" > "$work/bin/sleep"
 # curl: the gateway's REST leg (gateway#101), the URL from its config on stdin
 # (-K -), the body from a file. A ?trace_id= that is not one of the stub
 # kernel's tokens is refused 400; a token whose trace the body's traceId does
-# not name, too; else 200. STUB_GATEWAY_TAKES_MALFORMED=1 answers a malformed
-# one 200; STUB_GATEWAY_ECHOES=1 repeats the value in the refusal.
+# not name, too; else 200. Without ?trace_id=, a malformed body traceId is
+# refused 400 naming the field and the reason. STUB_GATEWAY_TAKES_MALFORMED=1
+# answers a malformed query token 200, STUB_GATEWAY_TAKES_MALFORMED_BODY=1 a
+# malformed body id; STUB_GATEWAY_UNNAMED_REASON=1 omits the body's reason.
+# STUB_GATEWAY_ECHOES=1 repeats the value in the refusal.
 cat > "$work/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 echo "curl $*" >> "$STUB_CALLS"
@@ -457,7 +461,19 @@ url=$(sed -n 's/^url = "\(.*\)"$/\1/p') out="" data=""
 while [ $# -gt 0 ]; do case $1 in -o) out=$2; shift ;; --data) data=$(cat "${2#@}"); shift ;; esac; shift; done
 param=${url#*trace_id=}
 refuse() { printf '{"code":3,"message":"%s%s"}' "$1" "${STUB_GATEWAY_ECHOES:+ ($param)}" > "$out"; printf 400; exit 0; }
-if [ ! -f "$STUB_KERNEL/trace/tokens/$param" ]; then
+if [ "$param" = "$url" ]; then
+  reason=$(jq -r '.traceId // "" |
+    if . == "" then empty
+    elif test("[^A-Za-z0-9_-]") then "invalid character"
+    elif length != 22 then "wrong length"
+    elif (explode | unique | length) < 10 then "low entropy"
+    else empty end' <<<"$data")
+  if [ -n "$reason" ] && [ -z "${STUB_GATEWAY_TAKES_MALFORMED_BODY:-}" ]; then
+    param=$(jq -r .traceId <<<"$data")
+    [ -z "${STUB_GATEWAY_UNNAMED_REASON:-}" ] || reason=invalid
+    refuse "field trace_id: $reason"
+  fi
+elif [ ! -f "$STUB_KERNEL/trace/tokens/$param" ]; then
   [ -n "${STUB_GATEWAY_TAKES_MALFORMED:-}" ] || refuse "trace_id: not a trace token"
 else
   read -r id _ < "$STUB_KERNEL/trace/tokens/$param"
@@ -526,7 +542,7 @@ check() {
     grep -qF -- "$e" "$work/out" || { fail "$name: no [$e] in: $(cat "$work/out")"; return; }
   done
   ! grep -q 'PRIVATE-KEY\|TOKEN-OF' "$work/out" || { fail "$name: a key or token in the output"; return; }
-  ! grep -qE 'paJayzqos0_8ZJp_FJp3rg|Jp7xiQADgGIzqqKs6SJV9g|nO0bQFINYxpW6itbcBpIaw|Zk3-_q9TmW0xR7vB2nL8cY|q9Zx_3LmP0Zq_x9mL3P0qZ|ABCDEFGHIJKq9Zx_3mP0wT' "$work/out" ||
+  ! grep -qE 'paJayzqos0_8ZJp_FJp3rg|Jp7xiQADgGIzqqKs6SJV9g|nO0bQFINYxpW6itbcBpIaw|Zk3-_q9TmW0xR7vB2nL8c|Zk3\+_q9TmW0xR7vB2nL8cY|AAAAAAAAAAAAAAAAAAAAAA|q9Zx_3LmP0Zq_x9mL3P0qZ|ABCDEFGHIJKq9Zx_3mP0wT' "$work/out" ||
     { fail "$name: a trace id in the output"; return; }
   ok "$name"
 }
@@ -983,6 +999,9 @@ passes "trace-two-terminal: a traced ping's hops in order on its tenant's watch;
   "trace watch as e2e-beta: e2e-alpha's ping on beta's trace shows only as 6 crossed-context markers (the trace id, the kind, the time), nothing of alpha's whole" \
   "trace watch as e2e-beta of alpha's trace: refused (PermissionDenied)" \
   "POST /oauth/Auth/ListProviders?trace_id=not-a-trace-token: refused 400, naming trace_id, the value not repeated" \
+  "POST /oauth/Auth/ListProviders, the body's traceId of wrong length: refused 400, naming trace_id and \"wrong length\", the value not repeated" \
+  "POST /oauth/Auth/ListProviders, the body's traceId of invalid character: refused 400, naming trace_id and \"invalid character\", the value not repeated" \
+  "POST /oauth/Auth/ListProviders, the body's traceId of low entropy: refused 400, naming trace_id and \"low entropy\", the value not repeated" \
   "POST /oauth/Auth/Authorize?trace_id=<alpha's token>, the body naming beta's trace: refused 400, naming trace_id, neither value repeated" \
   "POST /oauth/Auth/ListProviders?trace_id=<alpha's token>: answered 200" \
   "gateway0's log (15 minutes): no trace token and no trace id of this run in it" \
@@ -1026,6 +1045,13 @@ fails "trace-two-terminal: a pair watching another tenant's trace fails" trace-t
 fresh
 fails "trace-two-terminal: a malformed ?trace_id= answered fails" trace-two-terminal \
   "POST /oauth/Auth/ListProviders?trace_id=not-a-trace-token: HTTP 200, not 400" -- STUB_GATEWAY_TAKES_MALFORMED=1
+fresh
+fails "trace-two-terminal: a malformed body traceId answered fails" trace-two-terminal \
+  "POST /oauth/Auth/ListProviders, the body's traceId of wrong length: HTTP 200, not 400: {\"providers\":[]}" -- STUB_GATEWAY_TAKES_MALFORMED_BODY=1
+fresh
+fails "trace-two-terminal: a malformed body traceId refused without its reason fails" trace-two-terminal \
+  "POST /oauth/Auth/ListProviders, the body's traceId of wrong length: refused 400, but the refusal does not name \"wrong length\"" \
+  "field trace_id: invalid" -- STUB_GATEWAY_UNNAMED_REASON=1
 fresh
 fails "trace-two-terminal: a refusal repeating the value fails" trace-two-terminal \
   "POST /oauth/Auth/ListProviders?trace_id=not-a-trace-token: the refusal repeats the value it was given" -- STUB_GATEWAY_ECHOES=1
