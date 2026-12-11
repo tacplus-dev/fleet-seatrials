@@ -8,7 +8,9 @@
 # Java keep the refresh token across renewals) and #1249 (a Rust static pool keeps redialing endpoints down at
 # startup). tacplus_commit 4437592c (2026-12-10) carries tacplus#1256: a tenant's pushed settings are written only
 # through its tenant API with the exact grant (stratum's SliceWriter); every service main of this lock is re-pinned
-# to it, since stratum's contract declares the writer, which an older tacplus cannot read. operator_commit is operator main
+# to it, since stratum's contract declares the writer, which an older tacplus cannot read. tacplus_commit d235a070
+# (2026-12-11) carries tacplus#1261 (no network write on fleet deployment-config roots: kernel.proto uses the new
+# option, so every service of this lock is re-pinned to it), #1260 (flock purge) and the go1.27.5 build image. operator_commit is operator main
 # ce45b00: that re-pin, over bf4bbd4 (tacplus-dev/coop#25, option B): the chart renders the headless Service `pigeons` in every pigeons
 # namespace, which each pigeon's advertised name pigeon-<run>.pigeons.<ns>.svc.cluster.local resolves under.
 # Before it 2bc7447 (tacplus-dev/operator#87): every pod's bootstrap names its advertise_host (its cluster FQDN) and a
@@ -25,9 +27,11 @@
 # Stratum in its own namespace (topology.stratum_members, tacplus-dev/operator#2), redo as one /system
 # instance in the platform namespace (tacplus-dev/operator#57), v0.2.1's coop pigeons_namespaces
 # (tacplus-dev/operator#47, #83) and the three hub/v0.1.0-volume-minimum fixes (tacplus-dev/operator#53).
-tacplus_commit: 4437592c
+tacplus_commit: d235a070
 tacplus_version: v2.8.0-seatrials-main
-# operator a474c7b (2026-12-10): Secrets leave the workload rule (fleet namespace only, read uncached, no watch:
+# operator a97e240 (2026-12-11): e623d23 (go 1.27.5 floor, x/net 0.64.0 for GO-2026-7037..7052, tacplus#1169; the
+# tenant-routing table print, operator#17 O2) re-pinned to tacplus d235a070 (tacplus#1261, #1260; build image go1.27.5).
+# Before it a474c7b (2026-12-10): Secrets leave the workload rule (fleet namespace only, read uncached, no watch:
 # deploy/operator-role.yaml follows) and the uni-config record, view and logs are secret-free (operator#17).
 # Before it b80d664 (2026-12-10): in its chart's pod it reads the Secret uni-config (key uni-config) in its namespace,
 # validates it in full and runs from it alone, refusing to start beside any config.* value (operator#17 step 4;
@@ -39,8 +43,10 @@ tacplus_version: v2.8.0-seatrials-main
 # pipeline's secrets reach each pod as the file at SECRETS_PATH, never env (step 2), the uni-config type and validate (step 3).
 # Before it 283de27 (2026-12-09): the tenant scheduling helper renders coop's pigeon_scheduling (operator#89, coop#35: the
 # pigeon Jobs schedule) and the kernel NetworkPolicy admits kernel's member port 5003 (kernel#42, kernel 0776fa3 locked here).
-operator_commit: a474c7b8988ba530f4f0d275cfad186a222458e9
-launcher_commit: c575e147eeb1b5fc7f242a41578831f61bbcf708
+operator_commit: a97e240d91efe4395ace98cdc84ba749dab66341
+# launcher 50b47a5 (2026-12-11, release v0.1.1): go1.27.5 and x/net v0.64.0 (GO-2026-7037..7052, tacplus#1169).
+# Before it c575e14 (grpc v1.81.1, x/net v0.51.0: launcher#4; its PROPOSALS asked this bump).
+launcher_commit: 50b47a53ac6e3d1612d4a6f536fc83eca91a2dca
 # The image of the operator chart's extract-config init container, which unpacks
 # the config bundle (deploy/apply.sh, #76): the chart says busybox:latest, and
 # deploy/operator-post-render.sh puts this in its place, pinned by digest (an
