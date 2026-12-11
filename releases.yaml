@@ -12,7 +12,7 @@ releases:
   - name: gateway
     commit: 70ee97ab8bd1ad601dba528ea95b45215e1fc529
   - name: eventbus
-    commit: 37b942d79a3f8c80da57f1c6090ff378587887f2
+    commit: e1508ccd3ab4b921290ff4ed2b19ca272d2adead
   - name: stratum
     commit: 927a6eb7cad1a698425ba60a01920d1f111a40b4
   - name: oauth

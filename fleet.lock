@@ -51,11 +51,11 @@ services:
       fleet_built_by: gateway
     - name: eventbus
       id: 18
-      version: main-37b942d79a3f
+      version: main-e1508ccd3ab4
       repo: https://github.com/tacplus-dev/eventbus.git
-      commit: 37b942d79a3f8c80da57f1c6090ff378587887f2
+      commit: e1508ccd3ab4b921290ff4ed2b19ca272d2adead
       contract: https://github.com/tacplus-dev/eventbus.git
-      contract_commit: 37b942d79a3f8c80da57f1c6090ff378587887f2
+      contract_commit: e1508ccd3ab4b921290ff4ed2b19ca272d2adead
       depends:
         - kernel
       inputs_digest: e4863b6703dd5999deea3b764ce715f82b2adb0fbb8a9404a713ae2618474268
