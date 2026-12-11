@@ -143,3 +143,12 @@ delegates:
       kubernetes_service_accounts:
         - kubernetes_namespace: tac-seatrials-00000001
           kubernetes_service_account: stratum-people
+# Trace roles (kernel#113, tacplus#265). Jody approved requester_may_watch for seatrials only (tacplus#1169,
+# 2026-12-11 02:35Z): a requester watches its own trace, within its own tenant; other requesters, other tenants and
+# platform-wide watches stay refused. A set trace_roles is exactly what it lists, so Skipper and Admiral are kept.
+trace_roles:
+  tenant_services:
+    - skipper
+  platform_services:
+    - admiral
+  requester_may_watch: true
