@@ -1,0 +1,10 @@
+# The paths of fleet-seatrials that are CI tooling (tacplus-dev/looper README, Security checks,
+# security-tooling.yaml): the Dockerfile of its CI image, which only the pipelines run. looper-scan reports
+# Trivy's misconfiguration findings in it, and the findings of the image it is built FROM, as CI tooling: listed,
+# never failing a land, a nightly or a release (the ship-only policy, tacplus-dev/roadmap
+# decisions/security-gates-ship-only-2026-11-23.md). ci/security.sh already reports the CI image as tooling (#72);
+# this tells the release's security job the same. Nothing else about it changes: a secret in it still fails.
+paths:
+  - path: images/tacplus-build.Dockerfile
+    reason: "the CI image every service build step of the images job runs in (ci/tacplus-build, built FROM tacplus's build image with the pinned tacplus and launcher); the images it builds run the services' own Dockerfiles, nothing the fleet deploys is built FROM it (#72)"
+    decided_by: "jodydadescott (the hub on tacplus#1238, 2026-12-07 21:30Z: a CI image's Dockerfile findings are CI tooling)"
