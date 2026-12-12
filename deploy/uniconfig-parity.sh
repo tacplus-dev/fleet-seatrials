@@ -74,9 +74,9 @@ cmp -s crypto.first "$today/crypto.yaml"
 result SAME
 
 assemble() {
-  FLEET_CRYPTO_YAML="$(cat "$today/crypto.yaml")" FLEET_APPLE_KEY_P8="$(cat apple.p8)" \
-    SCHEMATIC_OPERATOR_DIR="$1" "$operator" uni-config assemble --crypto-from-env FLEET_CRYPTO_YAML \
-    --secret-from-env oauth_apple_signin_key_p8=FLEET_APPLE_KEY_P8
+  PARITY_CRYPTO_YAML="$(cat "$today/crypto.yaml")" PARITY_APPLE_KEY_P8="$(cat apple.p8)" \
+    SCHEMATIC_OPERATOR_DIR="$1" "$operator" uni-config assemble --crypto-from-env PARITY_CRYPTO_YAML \
+    --secret-from-env oauth_apple_signin_key_p8=PARITY_APPLE_KEY_P8
 }
 refusal() {
   local reason=$1
