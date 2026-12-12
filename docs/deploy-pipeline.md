@@ -70,8 +70,9 @@ unexpired entry of [`security-exceptions.yaml`](../security-exceptions.yaml) acc
 entry accepts a tooling finding too). It also fails on a tool that cannot run, on a tooling target too, except Trivy
 on a tooling image (a CI image, the test IdP's): a scan of it that errors out (the CI image is large, and Trivy has
 20 minutes for an image) is reported in the summary, the report's `reported` and the verdict, and the job still
-passes (#79); a shipped image that cannot be scanned still fails. It also fails on an entry that has expired or has any field other than `id`, `reason`,
-`decided_by` and `expires` (YYYY-MM-DD), the form looper-scan reads. Its tests are
+passes (#79); a shipped image that cannot be scanned still fails. Every exception requires `id`, `reason`,
+`decided_by` and `expires` (YYYY-MM-DD). An optional `where` restricts the ID and its aliases to an exact
+location. For OSV findings this is the manifest path. The job rejects wildcards, expired entries and unknown fields. Its tests are
 [`ci/security_test.sh`](../ci/security_test.sh), run by `checks`: a planted secret fails, an expired exception
 fails, a clean tree passes, a finding in the operator's init image or a lock file fails, one in a pinned binary, the
 CI image or the test IdP's images is reported and passes, and a Trivy error on the CI image or the test IdP's passes,
