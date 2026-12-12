@@ -613,3 +613,18 @@ func TestBootstrapTenantAdminConcurrentTenants(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestPersonalContextUserHasNoAdminGrants(t *testing.T) {
+	t.Setenv("SEATRIALS_HOME", t.TempDir())
+	public, _, err := generateCredential("personal", "/tenants/alpha", []string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := tenantPair("/tenants/alpha", "personal", public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pair.GetEntitlements().GetGrants()) != 0 {
+		t.Fatal("personal user received grants")
+	}
+}

@@ -6,7 +6,7 @@
 // exchanges a signed proof for a kernel-minted token through the gateway, and
 // calls the fleet's client-facing services with it.
 //
-//	seatrials keygen [--tenant NS] [--tenant-admin | --grant TOKEN ...] NAME     # prints the cred_pair to configure
+//	seatrials keygen [--tenant NS] [--user | --tenant-admin | --grant TOKEN ...] NAME     # prints the cred_pair to configure
 //	seatrials login  [--as NAME]                                          # proof → token (~/.seatrials/NAME.token)
 //	seatrials context push DIR [--as NAME] [--tenant]                     # replace a doppelganger context with DIR's Markdown
 //	seatrials ask QUESTION [--as NAME] [--session ID] [--context TEXT]... # ask; --session continues an earlier one
@@ -235,6 +235,7 @@ func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
 func keygen(args []string) error {
 	fs := flag.NewFlagSet("keygen", flag.ContinueOnError)
 	tenant := fs.String("tenant", "/", `owning tenant namespace: "/" for the root pair, or /tenants/<name>`)
+	user := fs.Bool("user", false, "authenticated tenant user without grants")
 	firstAdmin := fs.Bool("tenant-admin", false, "make the tenant's first admin pair to install its settings writer")
 	var grants stringList
 	fs.Var(&grants, "grant", "entitlement grant token (repeatable); default KERNEL_ANY for the root pair, the tenant's own config admin otherwise")
@@ -242,7 +243,13 @@ func keygen(args []string) error {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return errors.New("usage: seatrials keygen [--tenant NS] [--tenant-admin | --grant TOKEN ...] NAME")
+		return errors.New("usage: seatrials keygen [--tenant NS] [--user | --tenant-admin | --grant TOKEN ...] NAME")
+	}
+	if *user {
+		if *firstAdmin || len(grants) != 0 || *tenant == "/" || *tenant == "" {
+			return errors.New("--user needs a non-root tenant and no admin or grants")
+		}
+		grants = stringList{}
 	}
 	if *firstAdmin {
 		if len(grants) != 0 {
@@ -286,7 +293,7 @@ func generateCredential(name, tenant string, grants []string) (json.RawMessage, 
 	// its own tenant config (the kernel requires one such pair per tenant and
 	// `tenant create` sets the ceiling to exactly these). tenantecho and
 	// doppelganger take any authenticated user, so no grant is needed for them.
-	if len(grants) == 0 {
+	if grants == nil {
 		if tenant == "/" {
 			grants = []string{"KERNEL_ANY"}
 		} else {
@@ -813,20 +820,20 @@ func ask(args []string) error {
 	c := m.Grpc().Clients().Services().DoppelgangerClient()
 	sessionID := *session
 	if sessionID == "" {
-		sess, err := c.CreateSession(ctx, &doppelganger_pb.CreateSessionRequest{Context: ctxs})
+		sess, err := c.CreateSession(ctx, &doppelganger_pb.CreateSessionRequest{Tenant: routeTenant("", *as), Context: ctxs})
 		if err != nil {
 			return err
 		}
 		sessionID = sess.GetSessionId()
 	} else if len(ctxs) > 0 {
-		if _, err := c.UpdateSession(ctx, &doppelganger_pb.UpdateSessionRequest{SessionId: sessionID, Context: ctxs}); err != nil {
+		if _, err := c.UpdateSession(ctx, &doppelganger_pb.UpdateSessionRequest{Tenant: routeTenant("", *as), SessionId: sessionID, Context: ctxs}); err != nil {
 			return err
 		}
 	}
 	// Printed before the answer so the session can be continued whether or
 	// not this turn's answer comes back.
 	fmt.Fprintln(os.Stderr, "session:", sessionID)
-	resp, err := c.GenerateAnswer(ctx, &doppelganger_pb.GenerateAnswerRequest{SessionId: sessionID, Question: q})
+	resp, err := c.GenerateAnswer(ctx, &doppelganger_pb.GenerateAnswerRequest{Tenant: routeTenant("", *as), SessionId: sessionID, Question: q})
 	if err != nil {
 		return err
 	}
@@ -882,13 +889,13 @@ func contextPush(args []string) error {
 	defer cancel()
 	c := m.Grpc().Clients().Services().DoppelgangerClient()
 	if *tenant {
-		resp, err := c.UpdateTenantContext(ctx, &doppelganger_pb.UpdateTenantContextRequest{Files: files})
+		resp, err := c.UpdateTenantContext(ctx, &doppelganger_pb.UpdateTenantContextRequest{Tenant: routeTenant("", *as), Files: files})
 		if err != nil {
 			return err
 		}
 		return printProto(resp)
 	}
-	resp, err := c.UpdateContext(ctx, &doppelganger_pb.UpdateContextRequest{Files: files})
+	resp, err := c.UpdateContext(ctx, &doppelganger_pb.UpdateContextRequest{Tenant: routeTenant("", *as), Files: files})
 	if err != nil {
 		return err
 	}

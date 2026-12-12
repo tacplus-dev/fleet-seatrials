@@ -496,7 +496,8 @@ test:
       bin/schematic-operator generate >/dev/null
       ci_crypto admins || true
       deploy/tenant-settings.sh || echo "tenant-settings: failed; the sign-in items fail with its reason"
-      E2E_CONFIGS=$PWD/deploy/bootstrap/configs E2E_JUNIT=$CI_PROJECT_DIR/e2e.xml E2E_RESULTS=$CI_PROJECT_DIR/e2e.json deploy/e2e.sh
+      E2E_CONFIGS=$PWD/deploy/bootstrap/configs E2E_JUNIT=$CI_PROJECT_DIR/e2e.xml E2E_RESULTS=$CI_PROJECT_DIR/e2e.json deploy/e2e.sh || exit
+      deploy/release.sh "$CI_PROJECT_DIR/e2e.json"
   # When the job failed, the fleet's pods as the cluster sees them, at the end of its log (#140,
   # deploy/diagnose.sh): nobody else can see the cluster. Read-only, as the deploy account; no key material.
   # after_script runs in a shell of its own, so it signs in again (ci_gcp, ci_kube), in a subshell that may

@@ -210,6 +210,17 @@ tests:
     ready: deploy/e2e-rpc.sh redo-ready
     run: deploy/e2e-rpc.sh redo
 
+  - name: release/trace-denied
+    what: a requester cannot watch its own trace in the 3.0 fleet
+    owner: tacplus-dev/kernel
+    run: deploy/e2e-rpc.sh trace-denied
+  - name: doppelganger/personal-context
+    what: two synthetic users in one tenant have isolated context and sessions and recall survives a service restart
+    owner: tacplus-dev/doppelganger
+    waits_on: [tacplus-dev/deploymentproxy#10]
+    ready: deploy/e2e-rpc.sh redo-ready
+    run: deploy/e2e-rpc.sh personal-context
+
   # The event trace (tacplus-dev/tacplus#265, #132), through the client's `trace start`, `trace watch` and
   # `--trace-token-file` (a trace token from kernel, kernel#113; the watch on eventbus, eventbus#63; `?trace_id=` at
   # the gateway, gateway#101), as the e2e-T pairs of two tenants, each its own terminal. The ready check is the
