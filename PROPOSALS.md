@@ -5,6 +5,14 @@ the looper then marks it `promoted` or `declined` here with the date.
 
 ## Open
 - **<title>** (<date>, <issue/run link>): <what and why>
+- **tenants/recreate-refuses-old-token gets its run once a recreated sub-tenant is told apart** (2026-12-12,
+  tacplus-dev/kernel#35): the item waits on kernel#35 with no ready check. The staged fixes (kernel's
+  TenantIncarnationInterceptor and refuseStaleTid, tacplus' generated host-tid check) compare the token's tid,
+  which names the top tenant (kernel#32). The suite can make only sub-tenants (kernel#69). So with both fixes
+  deployed the item still fails: the old token reads, writes and pings the recreated sub-tenant. Remove its
+  `waits_on` once kernel and tacplus refuse a recreated sub-tenant's old token. Jody's choice (both staged
+  children's question 2): a sub-tenant incarnation in the claim, or `iat` before the record's `created_at`. Or,
+  if a recreated sub-tenant is accepted, a way for the suite to recreate a top-level tenant.
 - **Microsoft: verify a real client-assertion exchange from the pipeline** (2026-12-10, tacplus-dev/cloud#169):
   To test an exchange in `entra-federation`, kernel would need to mint an assertion for a pipeline identity,
   and Entra would need to trust that subject. `signin/microsoft-session` would still prove oauth's own exchange.
