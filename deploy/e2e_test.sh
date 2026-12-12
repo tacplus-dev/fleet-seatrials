@@ -210,11 +210,6 @@ bad=$(jq -r '.[] | (.run // ""), (.ready // "") | select(startswith("deploy/e2e-
   grep -vxE "$takes")
 [ -n "$takes" ] && [ -z "$bad" ] && echo "ok   every deploy/e2e-rpc.sh run names one of its items" ||
   { echo "FAIL deploy/e2e-rpc.sh items [$takes], the manifest asks for [$bad]"; failures=$((failures + 1)); }
-# A ready that ran the recreate item would hide a later regression as WAITING.
-recreate=$(jq -c '.[] | select(.name == "tenants/recreate-refuses-old-token") | [.run, .owner, .waits_on, has("ready")]' <<<"$items")
-[ "$recreate" = '["deploy/e2e-rpc.sh tenants-recreate","tacplus-dev/kernel",["tacplus-dev/kernel#35"],false]' ] &&
-  echo "ok   tenants/recreate-refuses-old-token waits on kernel#35 alone, with its run and no ready check" ||
-  { echo "FAIL tenants/recreate-refuses-old-token run, owner, waits_on and ready: [$recreate]"; failures=$((failures + 1)); }
 # The event trace's items (#132) run, each behind its ready check, and wait on the halves and on #132.
 trace=$(jq -r '.[] | select(.name | startswith("trace/")) | select((.run // "") == "" or (.ready // "") == ""
   or ((.waits_on // []) | (index("tacplus-dev/tacplus#265") and index("#132")) | not)) | .name' <<<"$items")

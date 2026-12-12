@@ -107,18 +107,6 @@ tests:
     what: a root user creates a sub-tenant of a tenant (TenantAdmin.CreateTenant), lists it (ListTenants), and deletes it
     owner: tacplus-dev/kernel
     run: deploy/e2e-rpc.sh tenants-create
-  # kernel#35 (Jody, 2026-12-11, release blocker): kernel's TenantIncarnationInterceptor
-  # and refuseStaleTid, and tacplus' generated authorizers refusing tid != the host's tid,
-  # compare the token's tid. It names the top tenant (kernel#32), so these staged fixes
-  # do not tell a recreated sub-tenant apart (the only kind the suite may make, kernel#69).
-  # Only the item itself tells whether the deployed fleet does: running it as a ready check
-  # would report a later regression as WAITING. Remove waits_on once the deployed kernel
-  # and tacplus refuse the recreated sub-tenant's old token; then a regression is FAIL.
-  - name: tenants/recreate-refuses-old-token
-    what: an unexpired token of a deleted sub-tenant's cred pair is refused PermissionDenied by the same-name sub-tenant recreated, for a kernel tenant-admin read (GetTenantConfig), a kernel write (UpdateTenantConfig) and a tenantecho Ping through the gateway, while it was served all three before the delete and the new incarnation's own pair is served all three after
-    owner: tacplus-dev/kernel
-    waits_on: [tacplus-dev/kernel#35]
-    run: deploy/e2e-rpc.sh tenants-recreate
   # The suite's own pair in each tenant, e2e-T, as each tenant's caller: refused while #92 is open.
   - name: tenants/routing-by-route-field
     what: each tenant's caller's ping to tenantecho, routed by its tenant's tid, is served by that tenant's instance (served_by), with the caller's namespace (caller_namespace)

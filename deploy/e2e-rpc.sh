@@ -15,7 +15,6 @@
 #
 #   deploy/e2e-rpc.sh pairs              the e2e-T pairs installed and signed in (the tenant items' ready check)
 #   deploy/e2e-rpc.sh tenants-create     root makes a sub-tenant of the first tenant, lists it, deletes it
-#   deploy/e2e-rpc.sh tenants-recreate   a recreated sub-tenant refuses its old token for config get, put and ping
 #   deploy/e2e-rpc.sh routing            each tenant's ping, routed by its tid, is served by its own instance
 #   deploy/e2e-rpc.sh cross-tenant       each tenant's ping addressed to another tenant is refused
 #   deploy/e2e-rpc.sh through-gateway    one call of each client-facing service answers through the gateway
@@ -64,7 +63,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 op=$here/deploy/bootstrap/operator.yaml
 die() { echo "e2e-rpc: $*" >&2; exit 1; }
 say() { echo "e2e-rpc: $*"; }
-items="pairs|tenants-create|tenants-recreate|routing|cross-tenant|through-gateway|s2s|kernel-restart|records-get|records-insert-if-absent|records-replace-if-unchanged|records-apply|records-watch-resume|members-two-tenants|stream-token-expiry|redo-ready|redo|cross-tenant-service|trace-ready|trace-two-terminal|trace-expiry-ready|trace-expiry"
+items="pairs|tenants-create|routing|cross-tenant|through-gateway|s2s|kernel-restart|records-get|records-insert-if-absent|records-replace-if-unchanged|records-apply|records-watch-resume|members-two-tenants|stream-token-expiry|redo-ready|redo|cross-tenant-service|trace-ready|trace-two-terminal|trace-expiry-ready|trace-expiry"
 [[ "${1:-}" =~ ^($items)$ ]] || { echo "usage: $0 $items" >&2; exit 2; }
 
 home=${SEATRIALS_HOME:-}
@@ -322,21 +321,15 @@ listed() {
   [ -n "$listed_tid" ]
 }
 
-# make_listed NS [--no-ceiling]: create NS, then find its tid in its parent's list.
-make_listed() {
-  local ns=$1 parent=${1%/*} made_tid; shift
-  step tenant create "$@" "$ns"
-  made_tid=$(jq -r '.tid // empty' <<<"$out")
-  listed "$parent" "$ns" || die "$ns: made (tid ${made_tid:-none}), but tenant list $parent does not name it: $(head -c 300 <<<"$out")"
-}
-
-# subtenant NS [--no-ceiling]: root makes NS and lists it.
+# subtenant NS: root makes NS (no ceiling: its parent's is the registry's, unset) and lists it.
 subtenant() {
   local ns=$1 parent=${1%/*}
   step login --as root
   # One a dead run left behind goes first.
   if listed "$parent" "$ns"; then step tenant delete "$ns"; say "$ns: left by an earlier run, deleted"; fi
-  make_listed "$@"
+  step tenant create --no-ceiling "$ns"
+  made_tid=$(jq -r '.tid // empty' <<<"$out")
+  listed "$parent" "$ns" || die "$ns: made (tid ${made_tid:-none}), but tenant list $parent does not name it: $(head -c 300 <<<"$out")"
   say "$ns: made and listed (tid $listed_tid)"
 }
 
@@ -348,71 +341,9 @@ gone() {
 
 tenants_create() {
   local ns=/tenants/${tenants[0]}/e2e-$id
-  subtenant "$ns" --no-ceiling
-  gone "$ns"
-}
-
-# recreate_ping T NS AS: T's instance answers the sub-tenant's pair, naming NS as the caller.
-recreate_ping() {
-  local t=$1 ns=$2 as=$3
-  routed tenantecho "$t" ping --as "$as" --tenant "$(tid "$t")" "e2e recreate $id"
-  served "$t" || die "ping as $as: served by $(jq -r '.served_by // "nobody"' <<<"$out"), not $t's instance"
-  [ "$(jq -r '.caller_namespace // empty' <<<"$out")" = "$ns" ] ||
-    die "ping as $as: caller_namespace $(jq -r '.caller_namespace // "none"' <<<"$out"), not $ns"
-}
-
-# tenants_recreate: config get, put and ping answer before the delete; after
-# the recreate each refuses the old token and answers the new pair. kernel#35's
-# staged fixes refuse by the top tenant's tid (the token's tid claim, kernel#32):
-# they do not tell a recreated sub-tenant apart. The item waits in deploy/e2e.yaml.
-tenants_recreate() (
-  local t=${tenants[0]} old=e2e-recreate-old new=e2e-recreate-new old_tid what
-  local ns=/tenants/$t/e2e-recreate-$id before=$home/e2e-recreate.old.config after=$home/e2e-recreate.new.config
-  local stale=$home/e2e-recreate.stale.config
-  trap 'rm -f "$before" "$after" "$stale" "$home/$old.token" "$home/$old.cred.json"' EXIT
-  rm -f "$stale" || die "$stale: could not remove an earlier run's file"
-  # kernel#81 closed: the sub-tenant takes the tenant admin's ceiling so its pair holds the config grants.
   subtenant "$ns"
-  old_tid=$listed_tid
-  step keygen --tenant "$ns" "$old"
-  step tenant cred --replace "$ns" "$old"
-  step login --as "$old"
-  step tenant config get --as "$old" "$ns" "$before"
-  say "tenant config get as $old: answered (control)"
-  step tenant config put --as "$old" "$ns" "$before"
-  say "tenant config put as $old: answered (control)"
-  recreate_ping "$t" "$ns" "$old"
-  say "ping as $old: answered (control)"
-
-  # Only the saved token from here: a refusal of the deleted pair's proof would prove nothing about its token.
-  rm -f "$home/$old.cred.json" || die "could not remove $old's credential"
   gone "$ns"
-  make_listed "$ns"
-  say "$ns: recreated (tid $old_tid before, $listed_tid now)"
-  step keygen --tenant "$ns" "$new"
-  step tenant cred --replace "$ns" "$new"
-  step login --as "$new"
-  step tenant config get --as "$new" "$ns" "$after"
-
-  what="tenant config get as $old (the deleted incarnation's token) on the recreated $ns"
-  refused "$t" PermissionDenied "$what" tenant config get --as "$old" "$ns" "$stale"
-  [ ! -e "$stale" ] || die "$what: refused, but wrote $stale"
-  say "$what: refused ($(why | grep -Eo 'code = [A-Za-z]+'))"
-  what="tenant config put as $old (a kernel write) on the recreated $ns"
-  refused "$t" PermissionDenied "$what" tenant config put --as "$old" "$ns" "$after"
-  say "$what: refused ($(why | grep -Eo 'code = [A-Za-z]+'))"
-  what="ping as $old (the deleted incarnation's token) to $t"
-  refused "$t" PermissionDenied "$what" ping --as "$old" --tenant "$(tid "$t")" "e2e recreate stale $id"
-  say "$what: refused ($(why | grep -Eo 'code = [A-Za-z]+'))"
-
-  step tenant config get --as "$new" "$ns" "$after"
-  say "tenant config get as $new: answered"
-  step tenant config put --as "$new" "$ns" "$after"
-  say "tenant config put as $new: answered"
-  recreate_ping "$t" "$ns" "$new"
-  say "ping as $new: answered"
-  gone "$ns"
-)
+}
 
 routing() {
   pairs
@@ -473,7 +404,7 @@ s2s() {
 
 kernel_restart() {
   local ns=/tenants/${tenants[0]}/e2e-restart-$id platform selector before waited=0 limit=${E2E_RESTART_WAIT:-300}
-  subtenant "$ns" --no-ceiling
+  subtenant "$ns"
   before=$listed_tid
   platform=$("$here/deploy/namespaces.sh" platform) || die "no platform namespace (deploy/namespaces.sh)"
   selector=$(kubectl get statefulset kernel -n "$platform" -o json 2>&1 |

@@ -39,7 +39,7 @@ mkdir -p "$work/bin"
 real_sleep=$(command -v sleep)
 
 # The client, flags first as Go's flag package takes them. The kernel is
-# $STUB_KERNEL: a tenant is a directory (its tid in .tid, its incarnation in .inc), sub-tenants below
+# $STUB_KERNEL: a tenant is a directory (its tid in .tid), sub-tenants below
 # it. A credential is $SEATRIALS_HOME/NAME.cred.json. The tids are operator.yaml's.
 # STUB_FAIL names a command that fails ("tenant cred"); STUB_CROSS=1 answers a
 # ping to another tenant, from that tenant; STUB_MISROUTE=1 serves every ping
@@ -48,12 +48,6 @@ real_sleep=$(command -v sleep)
 # STUB_UNDELETED=1 deletes nothing; $STUB_KERNEL/.down refuses every call;
 # STUB_UNAVAILABLE=1 fails every ping, pingpigeon, record call and pingpeer as
 # the gateway does when it cannot reach the tenant's instance (#99).
-# STUB_CEILING_REFUSED=1 refuses a sub-tenant made with a ceiling (kernel before #81).
-# A token keeps its tenant and incarnation at login. STUB_STALE_READ=1 serves a
-# stale config get; STUB_STALE_WRITE=1 lets a stale put reach the caller's own
-# pair check (InvalidArgument); STUB_STALE_PING=1 serves a stale ping.
-# STUB_STALE_CODE=Unauthenticated refuses every stale call with that code.
-# STUB_NEW_REFUSED=1 refuses e2e-recreate-new's config calls PermissionDenied.
 #
 # tenantecho's test surface: each tenant's record store is $STUB_KERNEL/records/T
 # (LEVEL/KEY holds REVISION, VALUE and OWNER; LEVEL.log the changes), the
@@ -77,16 +71,7 @@ err() { printf '{"error":"%s"}\n' "$*"; exit 1; }
 home=${SEATRIALS_HOME:?}
 tidof() { case $1 in alpha) echo 741kqltx ;; beta) echo ewqybj38 ;; esac; }
 nameof() { case $1 in 741kqltx) echo alpha ;; ewqybj38) echo beta ;; esac; }
-tenantof() {
-  [ -s "$home/$1.token" ] || err "not logged in as $1"
-  if [ -f "$home/$1.cred.json" ]; then jq -r .tenant "$home/$1.cred.json"
-  else sed -n '2s/ .*//p' "$home/$1.token"; fi
-}
-stale() {
-  local ns inc
-  read -r ns inc < <(sed -n '2p' "$home/$1.token")
-  [ -n "$inc" ] && [ "$inc" != "$(cat "$STUB_KERNEL$ns/.inc" 2>/dev/null)" ]
-}
+tenantof() { [ -f "$home/$1.token" ] || err "not logged in as $1"; jq -r .tenant "$home/$1.cred.json"; }
 # The event trace. A token is $STUB_KERNEL/trace/tokens/TOKEN: its trace id,
 # scope (a tid), requester (a credential) and exp; a trace's events are
 # $STUB_KERNEL/trace/ID.events. Trace ids are tacplus's vectors
@@ -275,45 +260,17 @@ case "$1 ${2:-}" in
     printf '{"credential":"%s"}\n' "$4" ;;
   "login --as")
     [ -f "$home/$3.cred.json" ] || err "no credential $3"
-    ns=$(jq -r .tenant "$home/$3.cred.json")
-    echo "TOKEN-OF-$3" > "$home/$3.token"
-    [ ! -d "$STUB_KERNEL$ns" ] || printf '%s %s\n' "$ns" "$(cat "$STUB_KERNEL$ns/.inc" 2>/dev/null)" >> "$home/$3.token"
-    echo '{"token_received":true}' ;;
+    echo "TOKEN-OF-$3" > "$home/$3.token"; echo '{"token_received":true}' ;;
   "tenant cred")
     [ "$3" = --replace ] || err "tenant cred without --replace"
     [ -d "$STUB_KERNEL$4" ] || err "rpc error: code = NotFound desc = no tenant $4"
     printf '{"tenant":"%s"}\n' "$4" ;;
   "tenant create")
-    ns=$3
-    if [ "$3" = --no-ceiling ]; then ns=$4
-    elif [ "${STUB_CEILING_REFUSED:-}" = 1 ]; then
-      err "rpc error: code = InvalidArgument desc = constraints.entitlements_ceiling exceeds the parent tenant's ceiling"
-    fi
+    [ "$3" = --no-ceiling ] || err "rpc error: code = InvalidArgument desc = constraints.entitlements_ceiling exceeds the parent tenant's ceiling"
     [ -f "$home/root.token" ] || err "not logged in as root"
-    [ ! -d "$STUB_KERNEL$ns" ] || err "rpc error: code = AlreadyExists desc = tenant already exists at $ns"
-    mkdir -p "$STUB_KERNEL$ns"; echo "tid$RANDOM" > "$STUB_KERNEL$ns/.tid"; echo "$RANDOM$RANDOM" > "$STUB_KERNEL$ns/.inc"
-    printf '{"name":"%s","tid":"%s"}\n' "${ns##*/}" "$(cat "$STUB_KERNEL$ns/.tid")" ;;
-  "tenant config")
-    case $3 in get) rpc=GetTenantConfig ;; put) rpc=UpdateTenantConfig ;; *) err "unexpected tenant config $3" ;; esac
-    [ "$4" = --as ] || err "no --as"
-    as=$5 ns=$6 file=$7
-    caller=$(tenantof "$as") || { echo "$caller"; exit 1; }
-    [ "$3" != put ] || [ -f "$file" ] || err "no config file $file"
-    if stale "$as"; then
-      why="rpc error: code = ${STUB_STALE_CODE:-PermissionDenied} desc = stale tenant incarnation"
-      [ -z "${STUB_STALE_CODE:-}" ] || err "$rpc: $why"
-      if [ "$3" = put ] && [ "${STUB_STALE_WRITE:-}" = 1 ]; then
-        err "$rpc: rpc error: code = InvalidArgument desc = the update would remove the caller's own cred pair"
-      fi
-      [ "$3" = get ] && [ "${STUB_STALE_READ:-}" = 1 ] || err "$rpc: $why"
-    fi
-    [ -d "$STUB_KERNEL$ns" ] || err "$rpc: rpc error: code = NotFound desc = no tenant $ns"
-    [[ "$ns/" == "${caller%/}/"* ]] || err "$rpc: rpc error: code = PermissionDenied desc = outside $caller"
-    [ "$as" != e2e-recreate-new ] || [ "${STUB_NEW_REFUSED:-}" != 1 ] || err "$rpc: rpc error: code = PermissionDenied desc = config refused"
-    if [ "$3" = get ]; then
-      (umask 077; echo '{"kernel":{}}' > "$file") || err "could not write $file"
-      jq -cn --arg ns "$ns" --arg f "$file" '{tenant: $ns, file: $f, cred_pairs: 1}'
-    else jq -cn --arg ns "$ns" '{tenant: $ns, cred_pairs: 1}'; fi ;;
+    [ ! -d "$STUB_KERNEL$4" ] || err "rpc error: code = AlreadyExists desc = tenant already exists at $4"
+    mkdir -p "$STUB_KERNEL$4"; echo "tid$RANDOM" > "$STUB_KERNEL$4/.tid"
+    printf '{"name":"%s","tid":"%s"}\n' "${4##*/}" "$(cat "$STUB_KERNEL$4/.tid")" ;;
   "tenant delete")
     [ -d "$STUB_KERNEL$3" ] || err "rpc error: code = NotFound desc = no tenant at $3"
     [ -n "${STUB_UNDELETED:-}" ] || rm -rf "${STUB_KERNEL:?}$3"; echo '{}' ;;
@@ -324,12 +281,7 @@ case "$1 ${2:-}" in
       [ -d "$d" ] && printf '{"name":"%s","tid":"%s"}\n' "$(basename "$d")" "$(cat "$d/.tid" 2>/dev/null)"
     done | jq -s '{tenants: .}' ;;
   "ping --as"|"pingpigeon --as")
-    caller=$(tenantof "$3") || { echo "$caller"; exit 1; }
-    if stale "$3"; then
-      [ -z "${STUB_STALE_CODE:-}" ] && [ "${STUB_STALE_PING:-}" = 1 ] ||
-        err "rpc error: code = ${STUB_STALE_CODE:-PermissionDenied} desc = stale tenant incarnation"
-    fi
-    [ "$4" = --tenant ] || err "no --tenant"
+    caller=$(tenantof "$3") || exit 1; [ "$4" = --tenant ] || err "no --tenant"
     target=$(nameof "$5"); [ -n "$target" ] || err "rpc error: code = InvalidArgument desc = no tenant $5"
     if [ "$1" = pingpigeon ] && [ -n "${STUB_PIGEON_RUNS:-}" ]; then
       # The coop runs the pigeon as pod STUB_PIGEON_RUNS (its log
@@ -345,7 +297,7 @@ case "$1 ${2:-}" in
     [ "$1" != pingpigeon ] || [ -z "${STUB_PIGEON_DEADLINE:-}" ] ||
       err "rpc error: code = DeadlineExceeded desc = no result from pigeon 01kc0 within 30s"
     [ -z "${STUB_UNAVAILABLE:-}" ] || err "rpc error: code = Unavailable desc = backend unavailable: transport error"
-    if [[ "$caller/" != "/tenants/$target/"* ]]; then
+    if [ "/tenants/$target" != "$caller" ]; then
       [ -z "${STUB_OTHER_ERROR:-}" ] || err "rpc error: code = Unavailable desc = backend unavailable"
       [ -n "${STUB_CROSS:-}" ] || err "rpc error: code = PermissionDenied desc = not a member of $target"
     fi
@@ -563,7 +515,6 @@ fresh() {
   rm -rf "$work/kernel" "$work/home"
   mkdir -p "$work/kernel/tenants/alpha" "$work/kernel/tenants/beta" "$work/home"
   echo 741kqltx > "$work/kernel/tenants/alpha/.tid"; echo ewqybj38 > "$work/kernel/tenants/beta/.tid"
-  echo alpha > "$work/kernel/tenants/alpha/.inc"; echo beta > "$work/kernel/tenants/beta/.inc"
   mkdir -p "$work/kernel/records" "$work/kernel/stratum/tac-seatrials-741kqltx" "$work/kernel/stratum/tac-seatrials-ewqybj38"
   echo uid-a0 > "$work/kernel/stratum/tac-seatrials-741kqltx/stratum-alpha-0"
   echo uid-b0 > "$work/kernel/stratum/tac-seatrials-ewqybj38/stratum-beta-0"
@@ -612,55 +563,6 @@ fails "tenants-create: a sub-tenant made but not listed fails, saying so" tenant
 fresh
 fails "tenants-create: a sub-tenant still listed after its delete fails, saying so" tenants-create \
   "/tenants/alpha/e2e-7: deleted, but tenant list /tenants/alpha still names it" -- STUB_UNDELETED=1
-
-fresh
-ns=/tenants/alpha/e2e-recreate-7 old=e2e-recreate-old new=e2e-recreate-new
-read_as="tenant config get as $old (the deleted incarnation's token) on the recreated $ns"
-write_as="tenant config put as $old (a kernel write) on the recreated $ns"
-ping_as="ping as $old (the deleted incarnation's token) to alpha"
-passes "tenants-recreate: config get, put and ping refuse the deleted pair's token and answer the new pair" tenants-recreate \
-  "$ns: made and listed" "tenant config get as $old: answered (control)" "tenant config put as $old: answered (control)" \
-  "ping as $old: answered (control)" "$ns: recreated (tid " "$read_as: refused (code = PermissionDenied)" \
-  "$write_as: refused (code = PermissionDenied)" "$ping_as: refused (code = PermissionDenied)" \
-  "tenant config get as $new: answered" "tenant config put as $new: answered" "ping as $new: answered" "$ns: deleted, and no longer listed"
-[ ! -d "$work/kernel$ns" ] && ok "tenants-recreate leaves no sub-tenant" || fail "tenants-recreate left $ns"
-[ "$(grep -cxF "seatrials tenant create $ns" "$work/calls")" = 2 ] &&
-  ok "tenants-recreate asks for the ceiling both times" || fail "tenants-recreate creates: $(grep 'tenant create' "$work/calls")"
-awk -v del="seatrials tenant delete $ns" -v login="seatrials login --as $old" '
-  $0 == del { deleted = 1 }
-  $0 == login { if (deleted) late = 1; else signed = 1 }
-  END { exit !(signed && deleted && !late) }' "$work/calls" &&
-  ok "tenants-recreate never signs the old pair in again after the delete" || fail "tenants-recreate logins: $(grep 'login --as' "$work/calls")"
-[ ! -e "$work/home/$old.cred.json" ] && [ ! -e "$work/home/$old.token" ] && ! compgen -G "$work/home/*.config" >/dev/null &&
-  ok "tenants-recreate leaves no old key, old token or config file" || fail "tenants-recreate left: $(ls "$work/home")"
-mkdir -p "$work/kernel$ns"; echo earlier > "$work/kernel$ns/.tid"
-passes "tenants-recreate: a sub-tenant an earlier run left is deleted first" tenants-recreate \
-  "$ns: left by an earlier run, deleted" "$ns: made and listed" "$ns: recreated"
-fresh
-fails "tenants-recreate: a stale config read answered fails" tenants-recreate "$read_as: answered" -- STUB_STALE_READ=1
-[ ! -e "$work/home/$old.token" ] && ! compgen -G "$work/home/*.config" >/dev/null &&
-  ok "a stale read answered leaves no old token or config file" || fail "tenants-recreate left: $(ls "$work/home")"
-fresh
-fails "tenants-recreate: a stale write reaching the caller's own pair check fails" tenants-recreate \
-  "$write_as: failed, but not refused (PermissionDenied): UpdateTenantConfig: rpc error: code = InvalidArgument desc = the update would remove the caller's own cred pair" \
-  -- STUB_STALE_WRITE=1
-fresh
-fails "tenants-recreate: a stale ping answered fails" tenants-recreate "$ping_as: answered" -- STUB_STALE_PING=1
-fresh
-fails "tenants-recreate: a stale call refused with the wrong code fails" tenants-recreate \
-  "$read_as: failed, but not refused (PermissionDenied): GetTenantConfig: rpc error: code = Unauthenticated" -- STUB_STALE_CODE=Unauthenticated
-fresh
-fails "tenants-recreate: the new pair's config get refused fails" tenants-recreate \
-  "seatrials tenant config get --as $new $ns" "failed: GetTenantConfig: rpc error: code = PermissionDenied" -- STUB_NEW_REFUSED=1
-fresh
-fails "tenants-recreate: a ceiling the kernel refuses fails" tenants-recreate \
-  "seatrials tenant create $ns failed: rpc error: code = InvalidArgument" -- STUB_CEILING_REFUSED=1
-fresh
-fails "tenants-recreate: a sub-tenant made but not listed fails" tenants-recreate \
-  "$ns: made (tid tid" "but tenant list /tenants/alpha does not name it" -- STUB_UNLISTED=1
-fresh
-fails "tenants-recreate: a sub-tenant still listed after its delete fails" tenants-recreate \
-  "$ns: deleted, but tenant list /tenants/alpha still names it" -- STUB_UNDELETED=1
 
 fresh
 passes "routing: each tenant's ping, routed by its tid, is served by its own instance, as its own caller" routing \

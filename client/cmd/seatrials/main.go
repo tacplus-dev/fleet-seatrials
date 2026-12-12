@@ -12,8 +12,6 @@
 //	seatrials ask QUESTION [--as NAME] [--session ID] [--context TEXT]... # ask; --session continues an earlier one
 //	seatrials tenant create [--as root] [--if-missing] [--no-ceiling] NAMESPACE # --if-missing: a tenant that exists is no error
 //	seatrials tenant cred [--as root] [--replace] NAMESPACE CREDNAME       # installs CREDNAME's pair under the tenant
-//	seatrials tenant config get [--as NAME] NAMESPACE FILE                 # saves the tenant config as protojson (0600)
-//	seatrials tenant config put [--as NAME] NAMESPACE FILE                 # replaces the tenant config with FILE's config
 //	seatrials tenant admin [--as root] /tenants/NAME CREDNAME              # bootstraps the first admin pair once
 //	seatrials tenant settings-writer [--as NAME] /tenants/NAME CREDNAME    # rotates the tenant's settings-write pair
 //	seatrials tenant settings [--as NAME] [--tenant TID] FILE              # writes the kernel sign-in settings in FILE
@@ -140,21 +138,13 @@ func run(args []string) error {
 		return login(args[1:])
 	case "tenant":
 		if len(args) < 2 {
-			return errors.New("usage: seatrials tenant create|delete|cred|config|admin|list|settings-writer|settings ...")
+			return errors.New("usage: seatrials tenant create|delete|cred|admin|list|settings-writer|settings ...")
 		}
 		switch args[1] {
 		case "create":
 			return tenantCreate(args[2:])
 		case "cred":
 			return tenantCred(args[2:])
-		case "config":
-			if len(args) >= 3 {
-				switch args[2] {
-				case "get", "put":
-					return tenantConfig(args[2], args[3:])
-				}
-			}
-			return errors.New("usage: seatrials tenant config get|put [--as NAME] NAMESPACE FILE")
 		case "admin":
 			return tenantAdmin(args[2:])
 		case "settings-writer":
@@ -681,76 +671,6 @@ type tenantConfigReader interface {
 type tenantConfigAdmin interface {
 	tenantConfigReader
 	UpdateTenantConfig(context.Context, *kernel_pb.SetTenantConfigRequest, ...grpc.CallOption) (*tenant_config_pb.TenantConfig, error)
-}
-
-// tenantConfig makes one kernel tenant-admin RPC with the credential's saved
-// token for tenants/recreate-refuses-old-token (deploy/e2e-rpc.sh, kernel#35).
-// Each refusal names the call it refused. tenant cred reads before it writes,
-// so a refused read would hide the write. The config may hold secrets and
-// travels through FILE. Only the summary goes to stdout.
-func tenantConfig(op string, args []string) error {
-	fs := flag.NewFlagSet("tenant config "+op, flag.ContinueOnError)
-	as := fs.String("as", "root", "credential name")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() != 2 {
-		return fmt.Errorf("usage: seatrials tenant config %s [--as NAME] NAMESPACE FILE", op)
-	}
-	ns, file := fs.Arg(0), fs.Arg(1)
-	m, done, err := manager(*as)
-	if err != nil {
-		return err
-	}
-	defer done()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	admin := m.Grpc().Clients().Services().TenantAdminClient()
-	if op == "get" {
-		n, err := getTenantConfigTo(ctx, admin, ns, file)
-		if err != nil {
-			return err
-		}
-		printJSON(map[string]any{"tenant": ns, "file": file, "cred_pairs": n})
-		return nil
-	}
-	n, err := putTenantConfigFrom(ctx, admin, ns, file)
-	if err != nil {
-		return err
-	}
-	printJSON(map[string]any{"tenant": ns, "cred_pairs": n})
-	return nil
-}
-
-func getTenantConfigTo(ctx context.Context, admin tenantConfigReader, ns, file string) (int, error) {
-	cfg, err := admin.GetTenantConfig(ctx, &kernel_pb.GetTenantConfigRequest{TenantNamespace: ns})
-	if err != nil {
-		return 0, fmt.Errorf("GetTenantConfig: %w", err)
-	}
-	data, err := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(cfg)
-	if err != nil {
-		return 0, err
-	}
-	if err := writeSecretFile(file, string(data)); err != nil {
-		return 0, err
-	}
-	return len(cfg.GetKernel().GetCredPairs()), nil
-}
-
-func putTenantConfigFrom(ctx context.Context, admin tenantConfigAdmin, ns, file string) (int, error) {
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return 0, err
-	}
-	cfg := &tenant_config_pb.TenantConfig{}
-	if err := protojson.Unmarshal(data, cfg); err != nil {
-		return 0, fmt.Errorf("TenantConfig in %s: %w", file, err)
-	}
-	answer, err := admin.UpdateTenantConfig(ctx, &kernel_pb.SetTenantConfigRequest{TenantNamespace: ns, Config: cfg})
-	if err != nil {
-		return 0, fmt.Errorf("UpdateTenantConfig: %w", err)
-	}
-	return len(answer.GetKernel().GetCredPairs()), nil
 }
 
 // Both credential commands read the current pairs. The bootstrap command

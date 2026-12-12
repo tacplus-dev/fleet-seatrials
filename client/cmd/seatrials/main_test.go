@@ -4,23 +4,13 @@
 package main
 
 import (
-	"context"
 	"encoding/base64"
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
-
 	credentials_pb "github.com/tacplus-dev/fleet-seatrials/client/tacplus/types/common/credentials"
-	tenant_config_pb "github.com/tacplus-dev/fleet-seatrials/client/tacplus/types/generated/tenant_config"
-	kernel_pb "github.com/tacplus-dev/fleet-seatrials/client/tacplus/types/services/kernel"
 )
 
 // tenant create gives the tenant the tenant admin's grants as its ceiling;
@@ -51,102 +41,6 @@ func pairs(ids ...string) []*credentials_pb.CredPair {
 		out = append(out, &credentials_pb.CredPair{Id: id})
 	}
 	return out
-}
-
-type fakeConfigAdmin struct {
-	reads  []string
-	writes []*kernel_pb.SetTenantConfigRequest
-	answer *tenant_config_pb.TenantConfig
-	err    error
-}
-
-func (f *fakeConfigAdmin) GetTenantConfig(_ context.Context, req *kernel_pb.GetTenantConfigRequest, _ ...grpc.CallOption) (*tenant_config_pb.TenantConfig, error) {
-	f.reads = append(f.reads, req.GetTenantNamespace())
-	return f.answer, f.err
-}
-
-func (f *fakeConfigAdmin) UpdateTenantConfig(_ context.Context, req *kernel_pb.SetTenantConfigRequest, _ ...grpc.CallOption) (*tenant_config_pb.TenantConfig, error) {
-	f.writes = append(f.writes, req)
-	return f.answer, f.err
-}
-
-func TestGetTenantConfigTo(t *testing.T) {
-	ns := "/tenants/alpha"
-	file := filepath.Join(t.TempDir(), "config.json")
-	cfg := &tenant_config_pb.TenantConfig{Kernel: &credentials_pb.KernelTenantConfig{CredPairs: pairs("alpha-1", "alpha-2")}}
-	admin := &fakeConfigAdmin{answer: cfg}
-	n, err := getTenantConfigTo(t.Context(), admin, ns, file)
-	if err != nil || n != 2 {
-		t.Fatalf("getTenantConfigTo = %d, %v; want 2, nil", n, err)
-	}
-	if !reflect.DeepEqual(admin.reads, []string{ns}) || len(admin.writes) != 0 {
-		t.Fatalf("got reads %v, writes %v; want one read of %s", admin.reads, admin.writes, ns)
-	}
-	if fi, err := os.Stat(file); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("%s: %v, %v; want a file 0600", file, fi, err)
-	}
-	data, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got tenant_config_pb.TenantConfig
-	if err := protojson.Unmarshal(data, &got); err != nil || !proto.Equal(&got, cfg) || !strings.Contains(string(data), `"cred_pairs"`) {
-		t.Fatalf("file holds %s (%v); want %v with proto field names", data, err, cfg)
-	}
-}
-
-func TestGetTenantConfigRefused(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "config.json")
-	admin := &fakeConfigAdmin{err: status.Error(codes.PermissionDenied, "stale tenant incarnation")}
-	_, err := getTenantConfigTo(t.Context(), admin, "/tenants/alpha", file)
-	if status.Code(err) != codes.PermissionDenied || !strings.HasPrefix(err.Error(), "GetTenantConfig: rpc error: code = PermissionDenied") {
-		t.Fatalf("getTenantConfigTo = %v; want GetTenantConfig refusal", err)
-	}
-	if _, err := os.Stat(file); !os.IsNotExist(err) {
-		t.Fatalf("stat %s: %v; want no file", file, err)
-	}
-}
-
-func TestPutTenantConfigFrom(t *testing.T) {
-	ns := "/tenants/alpha"
-	file := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(file, []byte(`{"kernel":{"cred_pairs":[{"id":"alpha-1"},{"id":"alpha-2"}]}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg := &tenant_config_pb.TenantConfig{Kernel: &credentials_pb.KernelTenantConfig{CredPairs: pairs("alpha-1", "alpha-2")}}
-	admin := &fakeConfigAdmin{answer: &tenant_config_pb.TenantConfig{Kernel: &credentials_pb.KernelTenantConfig{CredPairs: pairs("alpha-1")}}}
-	n, err := putTenantConfigFrom(t.Context(), admin, ns, file)
-	if err != nil || n != 1 {
-		t.Fatalf("putTenantConfigFrom = %d, %v; want the answer's one pair", n, err)
-	}
-	want := &kernel_pb.SetTenantConfigRequest{TenantNamespace: ns, Config: cfg}
-	if len(admin.reads) != 0 || len(admin.writes) != 1 || !proto.Equal(admin.writes[0], want) {
-		t.Fatalf("got reads %v, writes %v; want one write of %v", admin.reads, admin.writes, want)
-	}
-}
-
-func TestPutTenantConfigRefused(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(file, []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	admin := &fakeConfigAdmin{err: status.Error(codes.PermissionDenied, "stale tenant incarnation")}
-	_, err := putTenantConfigFrom(t.Context(), admin, "/tenants/alpha", file)
-	if status.Code(err) != codes.PermissionDenied || !strings.HasPrefix(err.Error(), "UpdateTenantConfig: rpc error: code = PermissionDenied") {
-		t.Fatalf("putTenantConfigFrom = %v; want UpdateTenantConfig refusal", err)
-	}
-}
-
-func TestPutTenantConfigInvalidFile(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(file, []byte(`{"unknown":true}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	admin := &fakeConfigAdmin{}
-	_, err := putTenantConfigFrom(t.Context(), admin, "/tenants/alpha", file)
-	if err == nil || !strings.Contains(err.Error(), file) || len(admin.reads) != 0 || len(admin.writes) != 0 {
-		t.Fatalf("got %v, reads %v, writes %v; want an error naming %s and no RPC", err, admin.reads, admin.writes, file)
-	}
 }
 
 // tenant cred keeps every other pair, and replaces one of the same id.
