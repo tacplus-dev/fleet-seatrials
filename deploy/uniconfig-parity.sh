@@ -95,7 +95,9 @@ crypto: projects/tacplus-dev/secrets/fleet-crypto-seatrials/versions/1
 oauth_apple_signin_key_p8: projects/tacplus-dev/secrets/apple-signin-seatrials/versions/1
 YAML
 assemble "$uni" > uc.yaml
-refusal 'unknown field(s): services.kernel.trace_roles' "$operator" validate - < uc.yaml
+# The operator reads kernel.yaml's trace_roles since 25092bf (images/pins.yaml's operator_commit carries it).
+"$operator" validate - < uc.yaml >/dev/null
+result OK
 
 ns=tac-seatrials
 secret="Secret/$ns/kernel-0-config"
@@ -109,15 +111,12 @@ index_objects() {
 }
 config_text() { jq -ej --arg s "$secret" '.[$s].stringData["config.yaml"] | strings' "$1"; }
 
-check 'today drops trace_roles from kernel-0-config' "$trace"
+check 'today carries trace_roles into kernel-0-config' "$trace"
 yq -e 'has("trace_roles")' "$today/services/kernel.yaml" >/dev/null
 "$operator" apply --dry-run > committed.yaml
 index_objects committed.yaml > committed.json
-config_text committed.json | yq -o=json '.' | jq -e 'all(.. | objects; has("trace_roles") | not)' >/dev/null
+config_text committed.json | yq -o=json '.' | jq -e 'any(.. | objects; has("trace_roles"))' >/dev/null
 result OK
-echo 'For the comparison only, removing .trace_roles from services/kernel.yaml in both fixture directories.'
-cp "$today/services/kernel.yaml" kernel.committed
-for dir in "$today" "$uni"; do yq -i 'del(.trace_roles)' "$dir/services/kernel.yaml"; done
 # The regression test changes one supported setting in the uni fixture only.
 if [ "${PARITY_EXTRA_SERVICE_EDIT:-0}" = 1 ]; then
   yq -i '.health_poll_interval_seconds = 47' "$uni/services/gateway.yaml"
@@ -343,7 +342,6 @@ if [ -z "$src" ]; then
   echo 'chart: skipped (OPERATOR_SRC unset)'
 else
   [[ "$(git -C "$src" rev-parse HEAD)" = "$(yq -er '.operator_commit' "$here/images/pins.yaml")" ]]
-  cp kernel.committed "$today/services/kernel.yaml"
   find "$today" -mindepth 1 -maxdepth 1 ! -name operator.yaml ! -name crypto.yaml ! -name images.yaml ! -name configs \
     -printf '%f\n' | LC_ALL=C sort > bundle.list
   tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$today" -cf - -T bundle.list |

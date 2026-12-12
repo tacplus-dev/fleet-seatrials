@@ -28,8 +28,8 @@ while IFS= read -r finding; do
   grep -Fq -- "$finding" "$tmp/summary" || fail "missing summary finding: $finding"
 done <<'FINDINGS'
 REFUSED  assemble with tenants/alpha  kernel
-REFUSED  validate services.kernel.trace_roles  operator (KernelSourceConfig)
-OK  today drops trace_roles from kernel-0-config  operator (KernelSourceConfig)
+OK  validate services.kernel.trace_roles  operator (KernelSourceConfig)
+OK  today carries trace_roles into kernel-0-config  operator (KernelSourceConfig)
 REFUSED  validate without secret_versions.crypto  operator (Jody's Q4
 DIFFERS  Secret/tac-seatrials/kernel-0-config namespace.rego loses four tenant rules  kernel
 DIFFERS  StatefulSet/tac-seatrials/kernel pod template checksum/config-0 follows config.yaml  operator
