@@ -129,6 +129,11 @@ jq -e '.findings == [] and (.tools | has("osv-scanner") and has("govulncheck") a
   echo "ok   the report names the tools, the CI image and the binaries scanned" ||
   fail "the report: $(cat "$work/out/report.json")"
 
+r=$(repo policy)
+cp "$here/security-exceptions.yaml" "$r/"
+git -C "$r" add security-exceptions.yaml && git -C "$r" commit -qm policy
+scan "the repository exceptions parse and validate" pass "$r"
+
 r=$(repo secret)
 mkdir -p "$r/deploy/bootstrap"
 key > "$r/deploy/bootstrap/kernel.yaml"
@@ -144,10 +149,22 @@ scan "a HIGH dependency vulnerability with a fix fails" fail "$r" "GO-2026-0001"
 report "a lockfile's finding is shipped, and blocking" '.findings == [.findings[] | select(.scope == "shipped" and .blocking)] and (.findings | length) == 1'
 exceptions "$r" CVE-2026-0001 2999-01-01
 scan "an unexpired exception accepts it, by an alias" pass "$r"
+exceptions "$r" CVE-2026-0001 2999-01-01 "where: client/go.mod"
+osv_high 0.62.0 | jq '.results[0].source.path = "client/go.mod"' > "$stub/osv-scanner.json"
+scan "a scoped alias accepts the exact file" pass "$r"
+osv_high 0.62.0 | jq '.results[0].source.path = "other/client/go.mod"' > "$stub/osv-scanner.json"
+scan "a scoped alias still blocks the same finding elsewhere" fail "$r" "GO-2026-0001"
+report "a scoped mismatch remains blocking" '.findings[0].blocking and .findings[0].excepted == null'
+exceptions "$r" GO-2026-0001 2999-01-01 'where: ""'
+scan "an empty where fails" fail "$r" "invalid where"
+exceptions "$r" GO-2026-0001 2999-01-01 'where: "*/go.mod"'
+scan "a wildcard where fails" fail "$r" "invalid where"
+exceptions "$r" GO-2026-0001 2999-01-01 'where: null'
+scan "a null where fails" fail "$r" "invalid where"
 exceptions "$r" GO-2026-0001 2020-01-01
 scan "an expired exception fails" fail "$r" "expired on 2020-01-01"
 exceptions "$r" GO-2026-0001 2999-01-01 "owner: \"someone\""
-scan "an exception with a field beyond id, reason, decided_by and expires fails" fail "$r" "owner"
+scan "an exception with an unknown field fails" fail "$r" "owner"
 exceptions "$r" GO-2026-0001 "next month"
 scan "an exception whose expiry is not YYYY-MM-DD fails" fail "$r" "not a date"
 osv_high "" > "$stub/osv-scanner.json"

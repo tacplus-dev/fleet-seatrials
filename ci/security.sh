@@ -27,7 +27,7 @@
 # Any shipped secret fails, and so does a shipped HIGH or CRITICAL finding with a
 # fixed version, unless an unexpired entry of security-exceptions.yaml accepts it
 # (by its id or an alias; an entry accepts a tooling finding too). An entry has
-# exactly id, reason, decided_by and expires (YYYY-MM-DD); one that has expired,
+# id, reason, decided_by, expires (YYYY-MM-DD) and optionally an exact where; one that has expired,
 # or says less or more, fails, and so does a tool that cannot run, on a tooling
 # target too, except Trivy on a tooling image (a CI image, the test IdP's): a scan
 # of it that errors out (#79) is reported, never failing, while a shipped image
@@ -89,7 +89,7 @@ if need osv-scanner; then
             | finding("osv-scanner"; "sca"; $g.ids[0]; ($g.aliases + $g.ids);
                       ($g.max_severity | if . == null or . == "" then null else tonumber end | bucket);
                       $fix; ($p.name + "@" + ($p.version // "") + " (" + $where + ")");
-                      ([$vs[] | select(.id == $g.ids[0]) | .summary // empty][0]))]' \
+                      ([$vs[] | select(.id == $g.ids[0]) | .summary // empty][0])) + {file: $where}]' \
            "$out/raw/osv-scanner.json" --arg root "$tree" ;;
     128) echo '[]' > "$out/norm/osv-scanner.json" ;;
     *) problem "osv-scanner exited $rc: $(grep -m1 -i error "$out/raw/osv-scanner.log")" ;;
@@ -212,7 +212,7 @@ if need trivy; then
   done
 fi
 
-# The exceptions: exactly id, reason, decided_by and expires (YYYY-MM-DD), each unexpired.
+# The exceptions: id, reason, decided_by, expires (YYYY-MM-DD) and optionally an exact where, each unexpired.
 exceptions='[]'
 if [ -f "$tree/security-exceptions.yaml" ]; then
   if ! exceptions=$(yq -o=json '.' "$tree/security-exceptions.yaml" 2>"$work/exc.err" |
@@ -223,8 +223,10 @@ if [ -f "$tree/security-exceptions.yaml" ]; then
 fi
 while IFS= read -r e; do [ -z "$e" ] || problem "$e"; done < <(jq -r --arg today "$today" '.[] |
   if type != "object" then "security-exceptions.yaml: an entry that is not id, reason, decided_by and expires"
-  elif (keys - ["id", "reason", "decided_by", "expires"]) != [] then
-    "exception \(.id // "?"): \(keys - ["id", "reason", "decided_by", "expires"] | join(", ")): an entry has only id, reason, decided_by and expires"
+  elif (keys - ["id", "reason", "decided_by", "expires", "where"]) != [] then
+    "exception \(.id // "?"): \(keys - ["id", "reason", "decided_by", "expires", "where"] | join(", ")): allowed fields are id, reason, decided_by, expires and where"
+  elif has("where") and (.where | if type == "string" then test("^[^*?[:space:]]+$") | not else true end) then
+    "exception \(.id): invalid where, expected an exact location"
   elif ([.id, .reason, .decided_by] | map(type == "string" and . != "") | all | not) then
     "exception \(.id // "?"): it needs an id, a reason and who decided (decided_by)"
   elif ((.expires | tostring) | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") | not) then
@@ -239,6 +241,7 @@ jq -s --argjson exc "$exceptions" --arg today "$today" '
   [.[][]] | sort_by(.scope) | unique_by([.tool, .id, .where]) | map(
     . as $f
     | ([$exc[] | select(type == "object" and (.expires | tostring) >= $today
+                        and (has("where") == false or .where == ($f.file // $f.where))
                         and (.id as $x | $f.id == $x or any($f.aliases[]; . == $x)))][0]) as $e
     | . + {excepted: ($e.id // null),
            blocking: (.scope == "shipped" and $e == null

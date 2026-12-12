@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The known findings this repository accepts, each until its expiry, in the form looper-scan reads
-# (tacplus-dev/looper#49: exactly id, reason, decided_by and expires, YYYY-MM-DD). ci/security.sh enforces it
+# (tacplus-dev/looper#49: id, reason, decided_by, expires and optional where). ci/security.sh enforces it
 # (#36): an entry that has expired fails the security job, so does one with any other field. A finding in CI
 # tooling (the pinned tool binaries, bin/, and the CI image) is reported and never fails (#72), so it needs no entry
 # here: GO-2026-5932, gh's and docker-buildx's x/crypto v0.58.0 in the CI image, the last such entry, went with #72.
@@ -51,11 +51,11 @@
 exceptions:
   - id: CVE-2026-102554
     reason: "Guava 33.6.0-jre in the test IdP's Keycloak 26.8.2-4 (test-idp/keycloak.yaml, #27): one replica in the namespace test-idp, with test realms, test users and test data only, and not deployed yet (STATE.md); it forwards only the three test realms and their login pages to the internet. A denial of service by unthrottled allocation in deserialization: at worst the test IdP restarts. Fixed in Guava 33.7.2; no Keycloak release has it yet (26.8.2-3, the latest, has 33.6.0-jre): the fix is the first Keycloak release with Guava 33.7.2 or later, then move the pin to it by tag and digest."
-    decided_by: "jodydadescott (tacplus-dev/fleet-seatrials#41, 2026-11-06); renewed to 2026-12-15 by the project looper (tacplus-dev/looper#373, 2026-12-07) under Jody\'s standing rule of 2026-11-20: Keycloak 26.8.2-3 is still the latest image (quay, 2026-12-07) and none fixes it"
+    decided_by: "jodydadescott (tacplus-dev/fleet-seatrials#41, 2026-11-06); renewed to 2026-12-15 by the project looper (tacplus-dev/looper#373, 2026-12-07) under Jody's standing rule of 2026-11-20: Keycloak 26.8.2-3 is still the latest image (quay, 2026-12-07) and none fixes it"
     expires: 2026-12-15
   - id: CVE-2026-91403
     reason: "java-21-openjdk-headless 1:21.0.13.1.2-1.2.el9 (Red Hat 9.8), the JDK Keycloak runs on, in the test IdP's Keycloak 26.8.2-4 (test-idp/keycloak.yaml, #27): one replica in the namespace test-idp, with test realms, test users and test data only, and not deployed yet (STATE.md); it forwards only the three test realms and their login pages to the internet. Red Hat has no fix yet, and no Keycloak release has one (26.8.2-3, the latest, has the same JDK): the fix is the first Keycloak release rebuilt on a fixed OpenJDK 21, then move the pin to it by tag and digest."
-    decided_by: "jodydadescott (tacplus-dev/fleet-seatrials#41, 2026-11-06); renewed to 2026-12-15 by the project looper (tacplus-dev/looper#373, 2026-12-07) under Jody\'s standing rule of 2026-11-20: Keycloak 26.8.2-3 is still the latest image (quay, 2026-12-07) and none fixes it"
+    decided_by: "jodydadescott (tacplus-dev/fleet-seatrials#41, 2026-11-06); renewed to 2026-12-15 by the project looper (tacplus-dev/looper#373, 2026-12-07) under Jody's standing rule of 2026-11-20: Keycloak 26.8.2-3 is still the latest image (quay, 2026-12-07) and none fixes it"
     expires: 2026-12-15
   - id: CVE-2026-119379
     reason: "sqlite-libs 3.34.1-11.el9_8 (Red Hat 9.8) in the test IdP's Keycloak 26.8.2-3 (test-idp/keycloak.yaml, #27): one replica in the namespace test-idp, with test realms, test users and test data only, and not deployed yet (STATE.md); it forwards only the three test realms and their login pages to the internet. A heap overflow in sqlite3changeset_apply(), the session extension: Keycloak's database is H2 (KC_DB dev-file) and nothing in the image applies a changeset from outside, as for CVE-2026-119373 and 119586. Red Hat fixed it in sqlite-3.34.1-12.el9_9 (2026-11-30); no Keycloak release has it yet (26.8.2-3, the latest): the fix is the first Keycloak release rebuilt on it, then move the pin to it by tag and digest and remove this entry."
@@ -77,3 +77,8 @@ exceptions:
     reason: "Trivy's no-HEALTHCHECK check, for every Dockerfile in this repository (today images/tacplus-build.Dockerfile, the image the service builds run in on Cloud Build, #57): Kubernetes ignores Docker's HEALTHCHECK, and what this repository runs on a cluster is checked by its liveness and readiness probes (the operator's for the fleet, test-idp/keycloak.yaml's for the test IdP); a build step's image needs none. Every FROM is pinned by digest (images/build_test.sh). Non-blocking (LOW): no gate is bypassed."
     decided_by: "jodydadescott (hub), the triage rules' rule-wide DS-0026 exception (tacplus-dev/fleet-seatrials#57, 2026-11-18)"
     expires: 2027-05-17
+  - id: KSV-0056
+    where: deploy/operator-role.yaml
+    reason: "The operator manages NetworkPolicies to render the kernel member-port policy. Remove this entry when #120 retires the Role."
+    decided_by: "Jody Scott, 2026-12-12"
+    expires: 2026-12-26
