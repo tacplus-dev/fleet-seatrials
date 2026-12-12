@@ -64,6 +64,7 @@ check "apply applies the render diff showed (RENDER_DIGEST)" \
   '[.apply.needs[] | select(type == "object" and .job == "diff") | .artifacts] | all(. != false)'
 check "test follows apply" '.test.needs | index("apply") != null'
 check "test runs the functional suite, deploy/e2e.sh (#17)" '.test.script | join("\n") | test("deploy/e2e.sh")'
+check "test requires the 3.0 release report" '.test.script | join("\n") | test("deploy/release.sh")'
 check "test runs deploy/tenant-settings.sh before deploy/e2e.sh" \
   '.test.script | join("\n") | split("\n") |
    (map(test("^ *deploy/tenant-settings\\.sh( |$)")) | index(true)) as $write |

@@ -63,7 +63,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 op=$here/deploy/bootstrap/operator.yaml
 die() { echo "e2e-rpc: $*" >&2; exit 1; }
 say() { echo "e2e-rpc: $*"; }
-items="pairs|tenants-create|routing|cross-tenant|through-gateway|s2s|kernel-restart|records-get|records-insert-if-absent|records-replace-if-unchanged|records-apply|records-watch-resume|members-two-tenants|stream-token-expiry|redo-ready|redo|cross-tenant-service|trace-ready|trace-two-terminal|trace-expiry-ready|trace-expiry"
+items="pairs|tenants-create|routing|cross-tenant|through-gateway|s2s|kernel-restart|records-get|records-insert-if-absent|records-replace-if-unchanged|records-apply|records-watch-resume|members-two-tenants|stream-token-expiry|redo-ready|redo|cross-tenant-service|personal-context|trace-denied|trace-ready|trace-two-terminal|trace-expiry-ready|trace-expiry"
 [[ "${1:-}" =~ ^($items)$ ]] || { echo "usage: $0 $items" >&2; exit 2; }
 
 home=${SEATRIALS_HOME:-}
@@ -642,7 +642,7 @@ redo_ready() {
   done
 }
 
-# restart_pods PLATFORM NS POD...: deploymentproxy kills each POD in NS, one PodFault
+# restart_pods CASE PLATFORM NS POD...: deploymentproxy kills each POD in NS, one PodFault
 # (Kill) each, made in PLATFORM, the deployment's namespace: an earlier run's
 # go first; each is waited for until deploymentproxy has applied it
 # (Applied=True), then all are deleted. A refusal (Applied=False, with its
@@ -650,10 +650,10 @@ redo_ready() {
 # Each pod has 30s to stop, a pod's default grace period, as when the item
 # deleted the pods itself: a full stop, not a crash.
 restart_pods() {
-  local platform=$1 ns=$2 p name st waited made=(); shift 2
-  kubectl delete "$faults" -n "$platform" -l e2e.tacplus.dev/item=redo --ignore-not-found >/dev/null 2>&1
+  local scenario=$1 item=${1%%/*} platform=$2 ns=$3 p name st waited made=(); shift 3
+  kubectl delete "$faults" -n "$platform" -l "e2e.tacplus.dev/item=$item" --ignore-not-found >/dev/null 2>&1
   for p; do
-    name=e2e-$id-redo-$p
+    name=e2e-$id-$item-$p
     kubectl create -f - >/dev/null 2>"$home/kubectl.err" <<EOF || { unfault "$platform" "${made[@]}"; die "asking deploymentproxy to kill $p in $ns (PodFault $name in $platform): $(head -c 300 "$home/kubectl.err")"; }
 apiVersion: deploymentproxy.tacplus.dev/v1
 kind: PodFault
@@ -661,9 +661,9 @@ metadata:
   name: $name
   namespace: $platform
   labels:
-    e2e.tacplus.dev/item: redo
+    e2e.tacplus.dev/item: $item
 spec:
-  tag: "e2e=$id,item=redo/durability-levels"
+  tag: "e2e=$id,item=$scenario"
   action: Kill
   target:
     namespace: $ns
@@ -681,7 +681,7 @@ EOF
       case $st in
         "True "*) break ;;
         "False Error: "* | "Unknown "* | "") ;; # retried after an API error, being applied, or not seen yet
-        *) unfault "$platform" "${made[@]}"; die "deploymentproxy refused PodFault $name in $platform (kill ${name#e2e-"$id"-redo-} in $ns): ${st#False }" ;;
+        *) unfault "$platform" "${made[@]}"; die "deploymentproxy refused PodFault $name in $platform (kill ${name#e2e-"$id"-$item-} in $ns): ${st#False }" ;;
       esac
       waited=$((waited + 5))
       [ "$waited" -lt "${E2E_FAULT_WAIT:-60}" ] || {
@@ -728,7 +728,7 @@ redo() {
   [ -n "$before" ] || die "no Stratum pod (stratum-$t-N) in $ns"
   names=$(cut -d' ' -f1 <<<"$before" | paste -sd' ' -)
   # shellcheck disable=SC2086 # one argument a pod
-  restart_pods "$platform" "$ns" $names
+  restart_pods redo/durability-levels "$platform" "$ns" $names
   say "$t's Stratum pods ($names) in $ns killed by deploymentproxy (a PodFault each, in $platform)"
   until
     stratum_pods "$t"
@@ -829,6 +829,62 @@ settle() {
 marker='(.kind == "TRACE_EVENT_KIND_CROSSED_CONTEXT") and ((keys - ["trace_id", "kind", "round"]) == [])
   and (((.round // {}) | keys) - ["timestamp_ms"] == [])'
 
+# A fresh question after restart proves the answer came from stored context.
+personal_context() {
+  redo_ready
+  local t=${tenants[0]} ns platform user subject="" dir question session pod uid waited=0
+  local -A facts=()
+  ns=$(tns "$t")
+  platform=$("$here/deploy/namespaces.sh" platform) || die "no platform namespace"
+  dir=$(mktemp -d "$home/personal.XXXXXX") || die "no fixture directory"
+  question="What is my sailboat's registration code? Answer with just the code."
+  for user in personal-a personal-b; do
+    step keygen --tenant "/tenants/$t" --user "$user"
+    step tenant cred --replace "/tenants/$t" "$user"
+    step login --as "$user"
+    jq -e --arg tid "$(tid "$t")" --arg previous "$subject" \
+      '.tid == $tid and (.subject | length) > 0 and .subject != $previous' <<<"$out" >/dev/null ||
+      die "expected distinct signed-in users of the same tenant"
+    subject=$(jq -r .subject <<<"$out")
+    facts[$user]=$(openssl rand -hex 8) || die "fixture generation failed"
+    printf 'My sailboat registration code is %s.\n' "${facts[$user]}" >"$dir/boat.md" || die "fixture write failed"
+    call context push --as "$user" "$dir" || die "personal context upload failed"
+  done
+  for user in personal-a personal-b; do
+    seatrials ask --as "$user" "$question" >"$dir/answer" 2>"$dir/session" || die "question failed"
+    jq -e --arg fact "${facts[$user]}" '.answer == $fact' "$dir/answer" >/dev/null || die "wrong personal answer"
+  done
+  session=$(awk '/^session: / {print $2}' "$dir/session")
+  [ -n "$session" ] || die "missing session"
+  if seatrials ask --as personal-a --session "$session" "$question" >"$dir/answer" 2>/dev/null; then
+    die "another user's session was accessible"
+  fi
+  jq -e '.error | contains("code = NotFound ")' "$dir/answer" >/dev/null || die "expected session NotFound"
+  pod=$(personal_pod "$ns" "$t") || die "expected one ready Doppelganger pod"
+  uid=${pod#* }
+  restart_pods doppelganger/personal-context "$platform" "$ns" "${pod%% *}"
+  until pod=$(personal_pod "$ns" "$t") && [ "${pod#* }" != "$uid" ]; do
+    waited=$((waited + 5))
+    [ "$waited" -lt "${E2E_RESTART_WAIT:-300}" ] || die "Doppelganger did not restart"
+    sleep 5
+  done
+  for user in personal-a personal-b; do
+    call ask --as "$user" "$question" || die "question after restart failed"
+    tail -n1 <<<"$out" | jq -e --arg fact "${facts[$user]}" '.answer == $fact' >/dev/null ||
+      die "wrong personal answer after restart"
+  done
+  rm -rf "$dir"
+}
+
+personal_pod() {
+  kubectl get pods -n "$1" -o json | jq -er --arg account "doppelganger-$2" '
+    [.items[] | select(.spec.serviceAccountName == $account and .metadata.deletionTimestamp == null
+      and any(.status.conditions[]?; .type == "Ready" and .status == "True"))]
+    | select(length == 1) | .[0].metadata | .name + " " + .uid'
+}
+
+trace_denied() { trace_ready denied; }
+
 # trace_ready: the pairs; kernel mints the first tenant's pair a trace token
 # (kernel.UserMint/MintTraceToken, kernel#113); and eventbus lets that pair
 # watch it (TraceSession/SubscribeTrace on a trace token, eventbus#63, which asks
@@ -838,9 +894,17 @@ trace_ready() {
   local t=${tenants[0]} f=$home/e2e-trace-ready.token code
   call trace start --as "e2e-$t" --token-file "$f" ||
     { rm -f "$f"; die "kernel mints e2e-$t no trace token (kernel.UserMint/MintTraceToken, kernel#113): $(why)"; }
-  call trace watch --as "e2e-$t" --token-file "$f" --until 1 --timeout "${E2E_TRACE_WAIT:-30}s" && { rm -f "$f"; return 0; }
+  call trace watch --as "e2e-$t" --token-file "$f" --until 1 --timeout "${E2E_TRACE_WAIT:-30}s" && {
+    rm -f "$f"
+    [ "${1:-}" != denied ] || die "trace watch allowed"
+    return 0
+  }
   rm -f "$f"
   code=$(jq -r 'select(has("ended")) | .code // empty' <<<"$out" 2>/dev/null | tail -n1)
+  if [ "${1:-}" = denied ]; then
+    [ "$code" = PermissionDenied ] || die "expected PermissionDenied from trace watch"
+    return 0
+  fi
   case $code in
     PermissionDenied) die "e2e-$t may not watch its own trace: kernel grants it no trace role (kernel#113's trace_roles: a requester watches its own trace only with requester_may_watch, off by default, and seatrials runs no Skipper): $(why)" ;;
     Unavailable) die "eventbus refuses the watch, Unavailable: it asks kernel's Mint/AuthorizeTraceWatch, which its kernel client does not have yet (eventbus#63): $(why)" ;;

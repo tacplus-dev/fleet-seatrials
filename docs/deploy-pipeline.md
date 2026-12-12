@@ -1036,3 +1036,19 @@ Kernel must be built on stratum `31349dc` or later, and the gateway's stratum co
   the pipeline: `cert` finds none and obtains a new one.
 - **A failed test:** the job's report names the failing item and its output. `deploy/checks.sh <check>` runs one check alone,
   in a job with the same setup.
+
+## 3.0 release acceptance
+
+The test job runs the full suite and checks its JSON report with
+`deploy/release.sh`. Every test must pass, except that the two 3.1 trace
+scenarios may wait. Any failure still fails the job. The previous two-terminal
+failure remains open in #132. The fleet grants no watch roles and a requester
+must receive PermissionDenied. This check covers watch access only. Token
+issuance and propagation still require separate verification before release.
+
+Google and Microsoft test-provider sign-ins run separately. For the personal
+context test, two synthetic principals sign in to one tenant without admin
+grants. Each uploads a different random registration code. Their answers must
+match, a foreign session must return NotFound, and fresh sessions must recall
+the codes after deploymentproxy replaces the service pod. Missing PodFault
+support blocks acceptance for this test and for redo recovery.

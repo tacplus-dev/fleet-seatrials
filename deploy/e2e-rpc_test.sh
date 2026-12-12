@@ -255,12 +255,25 @@ if [ "$1" = record ] || [ "$1" = pingpeer ]; then
   exit 0
 fi
 case "$1 ${2:-}" in
+  "context push")
+    awk '{print $NF}' "$5/boat.md" | tr -d . >"$home/$4.fact"
+    echo '{}' ;;
+  "ask --as")
+    echo "session: s-$3" >&2
+    if [ "$4" = --session ] && [ -z "${STUB_SHARE_SESSION:-}" ]; then
+      err "rpc error: code = NotFound desc = session"
+    fi
+    fact=$(cat "$home/$3.fact")
+    [ -z "${STUB_SHARE_CONTEXT:-}" ] || fact=$(cat "$home/personal-a.fact")
+    if [ -n "${STUB_FORGET:-}" ] && [ -s "$STUB_KERNEL/faults.created" ]; then fact=lost; fi
+    jq -cn --arg answer "$fact" '{answer:$answer}' ;;
   "keygen --tenant")
+    if [ "$4" = --user ]; then set -- "$1" "$2" "$3" "$5"; fi
     printf '{"key":{"d":"TENANT-PRIVATE-KEY"},"pair_id":"%s-%s","tenant":"%s"}\n' "$4" "$RANDOM" "$3" > "$home/$4.cred.json"
     printf '{"credential":"%s"}\n' "$4" ;;
   "login --as")
     [ -f "$home/$3.cred.json" ] || err "no credential $3"
-    echo "TOKEN-OF-$3" > "$home/$3.token"; echo '{"token_received":true}' ;;
+    echo "TOKEN-OF-$3" > "$home/$3.token"; jq -cn --arg subject "$3" '{token_received:true,subject:$subject,tid:"741kqltx"}' ;;
   "tenant cred")
     [ "$3" = --replace ] || err "tenant cred without --replace"
     [ -d "$STUB_KERNEL$4" ] || err "rpc error: code = NotFound desc = no tenant $4"
@@ -386,7 +399,7 @@ if [ "$1 $2" = "get pods" ] && [ "$5 $6" = "-o json" ]; then
   ready=True; [ ! -f "$STUB_KERNEL/stratum/.down" ] || ready=False
   for f in "$STUB_KERNEL/stratum/$4"/*; do
     [ -f "$f" ] && jq -cn --arg n "${f##*/}" --arg u "$(cat "$f")" --arg r "$ready" \
-      '{metadata: {name: $n, uid: $u}, status: {conditions: [{type: "Ready", status: $r}]}}'
+      '{metadata: {name: $n, uid: $u}, spec:{serviceAccountName:$n}, status: {conditions: [{type: "Ready", status: $r}]}}'
   done | jq -sc '{items: .}'; exit 0
 fi
 if [ "$1 $2" = "delete pod" ] && [ "$4" != tac-seatrials ]; then
@@ -1065,6 +1078,16 @@ passes "trace-two-terminal: a gateway log the deploy account may not read is sai
   "gateway0's log: not read (Error from server (NotFound): deployments.apps \"gateway0\" not found), so not checked"
 
 fresh
+echo original > "$work/kernel/stratum/tac-seatrials-741kqltx/doppelganger-alpha"
+passes "personal context survives restart" personal-context
+fails "shared session fails" personal-context "session was accessible" -- STUB_SHARE_SESSION=1
+fails "shared context fails" personal-context "wrong personal answer" -- STUB_SHARE_CONTEXT=1
+rm -f "$work/kernel/faults.created"
+fails "lost context fails" personal-context "wrong personal answer after restart" -- STUB_FORGET=1
+fresh
+passes "release denies trace watches" trace-denied -- STUB_TRACE_NO_ROLE=1
+fails "an allowed watch blocks release" trace-denied "trace watch allowed"
+fails "an outage is not a denial" trace-denied "expected PermissionDenied" -- STUB_TRACE_UNAVAILABLE=1
 passes "trace-ready: the first tenant's pair gets a trace token and watches it" trace-ready
 fails "trace-ready: no MintTraceToken waits, saying so" trace-ready \
   "kernel mints e2e-alpha no trace token (kernel.UserMint/MintTraceToken, kernel#113): rpc error: code = Unimplemented" -- STUB_TRACE_NO_MINT=1
