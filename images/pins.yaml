@@ -13,8 +13,10 @@
 # option, so every service of this lock is re-pinned to it), #1260 (flock purge) and the go1.27.5 build image. tacplus_commit 6c553eec (2026-12-11) is that compiler at
 # tacplus's release commit (only build.lock moved): D4 matches records by exact commit, so every service re-pinned to it
 # (tacplus#1169). tacplus_commit 7fcf10b4 (2026-12-11): rustls 0.23.49 deprecated builder(), so tacplus's own Rust gates
-# went red; the generated TLS builders name the ring provider (same crypto) and every service re-pinned to it (tacplus#1169).
-# operator_commit is operator main 920bca9 (2026-12-11: that re-pin) over 25092bf (2026-12-11: kernel.yaml's trace_roles reaches kernel's Config;
+# went red; the generated TLS builders name the ring provider (same crypto) and every service re-pinned to it (tacplus#1169). tacplus_commit b02000fe (2026-12-12): the
+# post-acceptance batch (npm tar/.NET image fix, #1259 config redaction, kernel#35 tid check in the generated authorizers,
+# the #265 vector, #1038 fleet_built, fleet#73 gateway bin path, tenantecho's trace_pb import); every service re-pinned.
+# operator_commit is operator main a428953 (2026-12-12: the b02000fe re-pin, with the fleet-built declaration) over 920bca9 (2026-12-11: that re-pin) over 25092bf (2026-12-11: kernel.yaml's trace_roles reaches kernel's Config;
 # before it the operator dropped it, so requester_may_watch was never in effect: tacplus#1169) over 226142c (the same re-pin)
 # over a97e240, and before that
 # ce45b00: that re-pin, over bf4bbd4 (tacplus-dev/coop#25, option B): the chart renders the headless Service `pigeons` in every pigeons
@@ -34,7 +36,8 @@
 # instance in the platform namespace (tacplus-dev/operator#57), v0.2.1's coop pigeons_namespaces
 # (tacplus-dev/operator#47, #83) and the three hub/v0.1.0-volume-minimum fixes (tacplus-dev/operator#53).
 # tacplus 7fcf10b4 (2026-12-11): the rustls 0.23.49 builder fix (builder_with_provider(ring)); tacplus's release commit (tacplus#1169).
-tacplus_commit: 7fcf10b4
+# tacplus b02000fe (2026-12-12): the post-acceptance batch; released 07:50Z (tacplus#1169).
+tacplus_commit: b02000fe
 tacplus_version: v2.8.0-seatrials-main
 # operator a97e240 (2026-12-11): e623d23 (go 1.27.5 floor, x/net 0.64.0 for GO-2026-7037..7052, tacplus#1169; the
 # tenant-routing table print, operator#17 O2) re-pinned to tacplus d235a070 (tacplus#1261, #1260; build image go1.27.5).
@@ -51,7 +54,8 @@ tacplus_version: v2.8.0-seatrials-main
 # Before it 283de27 (2026-12-09): the tenant scheduling helper renders coop's pigeon_scheduling (operator#89, coop#35: the
 # pigeon Jobs schedule) and the kernel NetworkPolicy admits kernel's member port 5003 (kernel#42, kernel 0776fa3 locked here).
 # operator 920bca9 (2026-12-11): 25092bf re-pinned to tacplus 7fcf10b4 (tacplus#1169).
-operator_commit: 920bca94a00834962bd191b2937632be564fd2e1
+# operator a428953 (2026-12-12): re-pinned to tacplus b02000fe, declares fleet-built (registry#29, tacplus#1169).
+operator_commit: a4289531a8edf8bb29db671b50b3cdddc56b275b
 # launcher 50b47a5 (2026-12-11, release v0.1.1): go1.27.5 and x/net v0.64.0 (GO-2026-7037..7052, tacplus#1169).
 # Before it c575e14 (grpc v1.81.1, x/net v0.51.0: launcher#4; its PROPOSALS asked this bump).
 launcher_commit: 50b47a53ac6e3d1612d4a6f536fc83eca91a2dca

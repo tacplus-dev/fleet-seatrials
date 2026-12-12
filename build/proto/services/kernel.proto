@@ -355,6 +355,11 @@ message Config {
   // must be reachable from every kernel pod; the token, not the network, is
   // the door. See docs/fenced-lock-transport.md.
   host.Host member_listener = 46 [(spec.default_host) = {host: "0.0.0.0", port: 5003}];
+
+  // k8s_service_account_audience is the audience kernel requires on a projected
+  // Kubernetes service-account token presented to Mint.MintServiceToken.
+  // Kernel requests this audience in the TokenReview and checks the response.
+  string k8s_service_account_audience = 47 [(spec.assert_max_size) = 256, (spec.default_string) = "schematic-kernel"];
 }
 
 // TraceRoles says who holds the trace roles. A role is held by a service, by
@@ -1063,6 +1068,25 @@ enum PersonalLinkRefusal {
   PERSONAL_LINK_REFUSAL_ALREADY_LINKED = 11;
   // Another open transaction holds this id.
   PERSONAL_LINK_REFUSAL_TRANSACTION_IN_USE = 12;
+}
+
+// A sign-in refusal's status message starts with the value's exact name
+// and ": ", as PersonalLinkRefusal's do. Clients read up to the first ": "
+// and map the prefix with the generated SignInRefusal.valueOf. The remaining
+// text is for humans. (kernel#26; tacplus-dev/gateway#19)
+enum SignInRefusal {
+  // No refusal specified.
+  SIGN_IN_REFUSAL_UNSPECIFIED = 0;
+  // A company account whose binding fails closed (its person is gone or
+  // was merged away too long ago): it needs re-linking through the binding
+  // step, which this sign-in has opened as a re-bind.
+  SIGN_IN_REFUSAL_RELINK_NEEDED = 1;
+  // A re-bind was confirmed without a personal sign-in: re-linking never
+  // makes a new account, so it cannot be skipped.
+  SIGN_IN_REFUSAL_RELINK_NEEDS_PERSONAL = 2;
+  // A re-bind's personal account has no account here: re-linking binds only
+  // to a person kernel already holds.
+  SIGN_IN_REFUSAL_RELINK_UNKNOWN_PERSONAL = 3;
 }
 
 enum PersonalLinkStage {
