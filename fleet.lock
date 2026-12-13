@@ -3,15 +3,15 @@ tacplus: "2.8"
 images: source
 registries:
     - repo: https://github.com/tacplus-dev/registry.git
-      commit: b025a2e133750ee4e62f02d4a1afe17d53c931d1
+      commit: e566328503b039843cf25c7666a39690074bc5ae
 services:
     - name: kernel
       id: 8
-      version: main-30f95de7cbd1
+      version: main-78073efd867e
       repo: https://github.com/tacplus-dev/kernel.git
-      commit: 30f95de7cbd19245eb8fc13ec4a475c8865f7605
+      commit: 78073efd867e66b9f430da9d5d4d265056967ab8
       contract: https://github.com/tacplus-dev/kernel.git
-      contract_commit: 30f95de7cbd19245eb8fc13ec4a475c8865f7605
+      contract_commit: 78073efd867e66b9f430da9d5d4d265056967ab8
       depends:
         - opa
         - oauth
@@ -24,11 +24,11 @@ services:
       fleet_built: true
     - name: opa
       id: 29
-      version: main-f68620e81301
+      version: main-7473cf0012b4
       repo: https://github.com/tacplus-dev/opa.git
-      commit: f68620e813012b0e76a539e3893421e1db291fb7
+      commit: 7473cf0012b48b0ab38f525af211d47d028b9a21
       contract: https://github.com/tacplus-dev/opa.git
-      contract_commit: f68620e813012b0e76a539e3893421e1db291fb7
+      contract_commit: 7473cf0012b48b0ab38f525af211d47d028b9a21
       depends:
         - kernel
       inputs_digest: 4ddce56ec2cacf516e720baafe07b9d80a0cbee74542ac0282a7cadd1f5ab25a
@@ -38,11 +38,11 @@ services:
       fleet_built: true
     - name: gateway
       id: 7
-      version: main-c3092cfc1933
+      version: main-244b75fe40f7
       repo: https://github.com/tacplus-dev/gateway.git
-      commit: c3092cfc193320c4f5f994d72cffe480ad1ed358
+      commit: 244b75fe40f712ecb25467a42104424be58bde3e
       contract: https://github.com/tacplus-dev/gateway.git
-      contract_commit: c3092cfc193320c4f5f994d72cffe480ad1ed358
+      contract_commit: 244b75fe40f712ecb25467a42104424be58bde3e
       depends:
         - kernel
         - eventbus
@@ -53,11 +53,11 @@ services:
       fleet_built: true
     - name: eventbus
       id: 18
-      version: main-76357881a374
+      version: main-5e5202218e06
       repo: https://github.com/tacplus-dev/eventbus.git
-      commit: 76357881a374b0378ce503557ac62765d0a54d5b
+      commit: 5e5202218e06fe044d5cb7e3dbf3678b1df26da4
       contract: https://github.com/tacplus-dev/eventbus.git
-      contract_commit: 76357881a374b0378ce503557ac62765d0a54d5b
+      contract_commit: 5e5202218e06fe044d5cb7e3dbf3678b1df26da4
       depends:
         - kernel
       inputs_digest: 4ddce56ec2cacf516e720baafe07b9d80a0cbee74542ac0282a7cadd1f5ab25a
@@ -67,11 +67,11 @@ services:
       fleet_built: true
     - name: stratum
       id: 34
-      version: main-ecb1b7b3a2e3
+      version: main-5283c23e7c3f
       repo: https://github.com/tacplus-dev/stratum.git
-      commit: ecb1b7b3a2e37ed51f813545b21f49b0c7d6864f
+      commit: 5283c23e7c3f92a79165bb4845c5c5fd27dda6fc
       contract: https://github.com/tacplus-dev/stratum.git
-      contract_commit: ecb1b7b3a2e37ed51f813545b21f49b0c7d6864f
+      contract_commit: 5283c23e7c3f92a79165bb4845c5c5fd27dda6fc
       inputs_digest: 4ddce56ec2cacf516e720baafe07b9d80a0cbee74542ac0282a7cadd1f5ab25a
       pinned: true
       image_from: fleet
@@ -79,11 +79,11 @@ services:
       fleet_built: true
     - name: oauth
       id: 21
-      version: main-2f0725508c56
+      version: main-3d7f8f8c8d30
       repo: https://github.com/tacplus-dev/oauth.git
-      commit: 2f0725508c56293bd874fda4474ada964b4dc2eb
+      commit: 3d7f8f8c8d304d0674fbdca33d2abe9aca02b8fe
       contract: https://github.com/tacplus-dev/oauth.git
-      contract_commit: 2f0725508c56293bd874fda4474ada964b4dc2eb
+      contract_commit: 3d7f8f8c8d304d0674fbdca33d2abe9aca02b8fe
       depends:
         - kernel
       inputs_digest: 285837e6fc6c5d7ed6a0e1d65490dd42384e247384f9f662ea84ed2aaae405ee
@@ -92,11 +92,11 @@ services:
       fleet_built_by: images-source
     - name: llmproxy
       id: 75
-      version: main-8cf070c4ff3b
+      version: main-7193fd9213e1
       repo: https://github.com/tacplus-dev/llmproxy.git
-      commit: 8cf070c4ff3b9df786dbfbbbe0eb5ce580a36985
+      commit: 7193fd9213e13d75f71aa2c1832956162139ca3a
       contract: https://github.com/tacplus-dev/llmproxy.git
-      contract_commit: 8cf070c4ff3b9df786dbfbbbe0eb5ce580a36985
+      contract_commit: 7193fd9213e13d75f71aa2c1832956162139ca3a
       inputs_digest: 4ad7536a8ce77bd613d975047aecebe63c512883c873f06402524d3f5f76abf2
       pinned: true
       image_from: fleet
@@ -104,11 +104,11 @@ services:
       fleet_built: true
     - name: doppelganger
       id: 101
-      version: main-fe39dbe7d5f3
+      version: main-59cb3f58d41b
       repo: https://github.com/tacplus-dev/doppelganger.git
-      commit: fe39dbe7d5f305495117ccc652b8f547a13ae05e
+      commit: 59cb3f58d41beb66401dfc66890760916c96c405
       contract: https://github.com/tacplus-dev/doppelganger.git
-      contract_commit: fe39dbe7d5f305495117ccc652b8f547a13ae05e
+      contract_commit: 59cb3f58d41beb66401dfc66890760916c96c405
       depends:
         - llmproxy
         - eventbus
@@ -119,11 +119,11 @@ services:
       fleet_built_by: images-source
     - name: tenantecho
       id: 103
-      version: main-29acc84b41ba
+      version: main-4c9181e1f4fd
       repo: https://github.com/tacplus-dev/tenantecho.git
-      commit: 29acc84b41ba8baf08b408d82c5f1fe748c43a59
+      commit: 4c9181e1f4fd35c4af3b94d62843e008a5ab9fbd
       contract: https://github.com/tacplus-dev/tenantecho.git
-      contract_commit: 29acc84b41ba8baf08b408d82c5f1fe748c43a59
+      contract_commit: 4c9181e1f4fd35c4af3b94d62843e008a5ab9fbd
       depends:
         - coop
         - eventbus
@@ -133,18 +133,18 @@ services:
         webapp:
             dir: web
             title: Echo
-            tree: 148ef2065d31251ca74e761551598ead2206b8eb
+            tree: 3551611118c7c6fe67b90cecaa83a9d615f2e10e
             path: /-/apps/tenantecho/
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
     - name: coop
       id: 106
-      version: main-0a9096fdf7f3
+      version: main-05bbb2b3b601
       repo: https://github.com/tacplus-dev/coop.git
-      commit: 0a9096fdf7f34e2af0e8bad5f050d0482c841646
+      commit: 05bbb2b3b601521243a7ed2ef59ad0a669663ad3
       contract: https://github.com/tacplus-dev/coop.git
-      contract_commit: 0a9096fdf7f34e2af0e8bad5f050d0482c841646
+      contract_commit: 05bbb2b3b601521243a7ed2ef59ad0a669663ad3
       depends:
         - kernel
         - eventbus
@@ -155,11 +155,11 @@ services:
       fleet_built_by: images-source
     - name: pigeonhost
       id: 107
-      version: main-1060c14885ac
+      version: main-05fc2c78d943
       repo: https://github.com/tacplus-dev/pigeon.git
-      commit: 1060c14885ac4c4843492d85455b3fabc8e5682c
+      commit: 05fc2c78d943e7434d598fb0ab80b6c627e1eea0
       contract: https://github.com/tacplus-dev/pigeon.git
-      contract_commit: 1060c14885ac4c4843492d85455b3fabc8e5682c
+      contract_commit: 05fc2c78d943e7434d598fb0ab80b6c627e1eea0
       depends:
         - coop
         - eventbus
@@ -169,11 +169,11 @@ services:
       fleet_built_by: images-source
     - name: redo
       id: 108
-      version: main-7b5356aac472
+      version: main-ba4a5dd9803a
       repo: https://github.com/tacplus-dev/redo.git
-      commit: 7b5356aac472c1666385966fc9c88f9e673c6d2d
+      commit: ba4a5dd9803a8c7153f40757b2b32d219efc9996
       contract: https://github.com/tacplus-dev/redo.git
-      contract_commit: 7b5356aac472c1666385966fc9c88f9e673c6d2d
+      contract_commit: ba4a5dd9803a8c7153f40757b2b32d219efc9996
       depends:
         - kernel
       inputs_digest: e4768112cc8b343ef662c0d9532d5969512ecd8ff8d8caeaef9ffd79fc9ad400
