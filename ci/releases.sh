@@ -23,6 +23,7 @@
 #
 #   ci/releases.sh set        # the set this checkout applies: fleet.lock's services
 #   ci/releases.sh deployed   # the deployed set; nothing before the first apply
+#   ci/releases.sh preflight  # check release records before building tools, without reading the cluster
 #   ci/releases.sh plan       # every service's main release record read and checked (the releases job)
 #   ci/releases.sh guard      # refuses unless `set` is no older than `deployed`, every service (apply)
 #   ci/releases.sh record     # `set` as the deployed set (apply, once applied)
@@ -74,7 +75,7 @@ configmap=seatrials-releases
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-usage() { echo "usage: ci/releases.sh set | deployed | plan | guard | record | heads" >&2; exit 2; }
+usage() { echo "usage: ci/releases.sh set | deployed | preflight | plan | guard | record | heads" >&2; exit 2; }
 
 # lock_services: "<service> <repo> <commit> <version>" a line, fleet.lock's services in order.
 lock_services() {
@@ -182,8 +183,13 @@ check_record() {
 }
 
 plan() {
-  local dep s repo commit version oc ov r rc commit_new held=0 candidates=() tacplus="" built why
+  local dep
   dep=$(deployed) || { echo "dev stays where it is: nothing new deploys" >&2; return 1; }
+  check_releases "$dep"
+}
+
+check_releases() {
+  local dep=$1 s repo commit version oc ov r rc commit_new held=0 candidates=() tacplus="" built why
   while read -r s repo commit version; do
     r=$(repo_name "$repo")
     rc=0; fetch "$r" "$tmp/record-$s" || rc=$?
@@ -307,6 +313,7 @@ record() {
 case "${1:-}" in
   set) set_of_lock ;;
   deployed) deployed ;;
+  preflight) check_releases "" ;;
   plan) heads_run "the main releases are its heads, read by ci/heads.sh, not rolled to" || plan ;;
   guard) heads_run "its set is a trial, not checked against the deployed one" || guard ;;
   record) heads_run "its set is a trial, not recorded: the next deploy of the lock puts dev back" || record ;;

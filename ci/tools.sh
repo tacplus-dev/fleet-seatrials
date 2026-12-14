@@ -108,7 +108,12 @@ go_build_fixed() {
 # ci_github drops it. The CI build image does not include yq.
 go_install github.com/mikefarah/yq/v4 github.com/mikefarah/yq/v4 "$yq_version" "$yq_h1"
 export PATH="$here/bin:$PATH"
-if [ "${FLEET_HEADS:-}" = 1 ]; then "$here/ci/heads.sh" resolve; fi
+if [ "${FLEET_HEADS:-}" = 1 ]; then
+  "$here/ci/heads.sh" resolve
+elif [ -n "${FLEET_COMMIT:-}" ]; then
+  # The releases job checks again against the deployed set before rollout.
+  "$here/ci/releases.sh" preflight
+fi
 source "$here/ci/lib.sh"
 ci_github
 
