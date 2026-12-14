@@ -38,7 +38,8 @@
 # tacplus 7fcf10b4 (2026-12-11): the rustls 0.23.49 builder fix (builder_with_provider(ring)); tacplus's release commit (tacplus#1169).
 # tacplus b02000fe (2026-12-12): the post-acceptance batch; released 07:50Z (tacplus#1169).
 # tacplus 987bf3cd (2026-12-13): the fleet build table from registry declarations (#1038, tacplus#1263); released 12:19Z.
-tacplus_commit: 987bf3cd
+# tacplus 8a65bbc1 (2026-12-14): a Go pool keeps its active endpoint through a short health blip (the acceptance's records/get fail, tacplus#1246's follow-up); released 03:20Z.
+tacplus_commit: 8a65bbc1
 tacplus_version: v2.8.0-seatrials-main
 # operator a97e240 (2026-12-11): e623d23 (go 1.27.5 floor, x/net 0.64.0 for GO-2026-7037..7052, tacplus#1169; the
 # tenant-routing table print, operator#17 O2) re-pinned to tacplus d235a070 (tacplus#1261, #1260; build image go1.27.5).
@@ -57,7 +58,8 @@ tacplus_version: v2.8.0-seatrials-main
 # operator 920bca9 (2026-12-11): 25092bf re-pinned to tacplus 7fcf10b4 (tacplus#1169).
 # operator a428953 (2026-12-12): re-pinned to tacplus b02000fe, declares fleet-built (registry#29, tacplus#1169).
 # operator 2100fb6 (2026-12-13): re-pinned to tacplus 987bf3cd (tacplus#1038).
-operator_commit: 2100fb6ab53b3bd6387de3e4091db70c5e01567a
+# operator 7c391b4 (2026-12-14): re-pinned to tacplus 8a65bbc1 (tacplus#1169).
+operator_commit: 7c391b4f0b34481e30bc6071f21b1f83487b7c61
 # launcher 50b47a5 (2026-12-11, release v0.1.1): go1.27.5 and x/net v0.64.0 (GO-2026-7037..7052, tacplus#1169).
 # Before it c575e14 (grpc v1.81.1, x/net v0.51.0: launcher#4; its PROPOSALS asked this bump).
 launcher_commit: 50b47a53ac6e3d1612d4a6f536fc83eca91a2dca
