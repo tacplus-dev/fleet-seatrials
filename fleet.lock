@@ -67,11 +67,11 @@ services:
       fleet_built: true
     - name: stratum
       id: 34
-      version: main-70b4b04e275b
+      version: main-df89de7a463f
       repo: https://github.com/tacplus-dev/stratum.git
-      commit: 70b4b04e275b67db47d64ca8ece732d1aeaa770e
+      commit: df89de7a463f57e230b4a50f884d1d9504fbe5d5
       contract: https://github.com/tacplus-dev/stratum.git
-      contract_commit: 70b4b04e275b67db47d64ca8ece732d1aeaa770e
+      contract_commit: df89de7a463f57e230b4a50f884d1d9504fbe5d5
       inputs_digest: 6be276fda220ecc35e1e8b717571ad9d727ffd158e83d71ce4544b42e8964227
       pinned: true
       image_from: fleet
