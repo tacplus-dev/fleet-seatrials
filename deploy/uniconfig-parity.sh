@@ -49,6 +49,8 @@ today=$tmp/today
 uni=$tmp/uni
 mkdir "$today" "$uni"
 git -C "$here" archive HEAD:deploy/bootstrap | tar -x -C "$today"
+# Set a synthetic installation ID before copying the baseline services into the UniConfig fixture.
+yq -i '.cluster_id = "fixture-cluster"' "$today/services/kernel.yaml"
 # Seatrials supplies all six budgets explicitly. An operator with no runtime
 # tuning fields must not silently replace a configured deployment at cutover.
 check 'fleet supplies explicit runtime memory budgets'

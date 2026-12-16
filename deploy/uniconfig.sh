@@ -49,6 +49,14 @@ case "$mode" in
 esac
 : "${FLEET_APPLE_KEY_P8:?no FLEET_APPLE_KEY_P8: the file variable holding the Sign in with Apple .p8 key}"
 
+# Both jobs must stage the same private installation ID in the fleet workspace.
+# KernelSourceConfig is editable YAML. The operator accepts an omitted ID,
+# but the kernel refuses to start with one missing, padded or over 128 bytes.
+yq -o=json '.cluster_id' "$dir/services/kernel.yaml" 2>/dev/null |
+  jq -es 'length == 1 and (.[0] | type == "string" and length > 0 and
+    utf8bytelength <= 128 and (test("^[\\s\\x1c-\\x1f]|[\\s\\x1c-\\x1f]$") | not))' >/dev/null 2>&1 ||
+  { echo "refused: missing or invalid services.kernel.cluster_id" >&2; exit 1; }
+
 # The operator expands the document in a private temporary directory during
 # validation and dry runs. Require a memory-backed directory in the build container.
 [ "$(stat -f -c %T /dev/shm)" = tmpfs ] || { echo "uni-config requires tmpfs at /dev/shm" >&2; exit 1; }

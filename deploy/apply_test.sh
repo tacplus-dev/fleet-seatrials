@@ -67,7 +67,7 @@ cp "$here/apply.sh" "$here/namespaces.sh" "$here/operator-post-render.sh" "$here
 cp "$here/../images/pins.yaml" "$tree/images/"
 printf 'deployment: seatrials\ntenants: [alpha]\ntenant_ids: {alpha: 741kqltx}\n' > "$tree/deploy/bootstrap/operator.yaml"
 echo 'pki: SEKRIT' > "$tree/deploy/bootstrap/crypto.yaml"
-echo 'kernel: {}' > "$tree/deploy/bootstrap/services/kernel.yaml"
+echo 'cluster_id: fixture-cluster' > "$tree/deploy/bootstrap/services/kernel.yaml"
 echo 'oauth: {}' > "$tree/deploy/bootstrap/tenants/alpha/oauth.yaml"
 echo 'generated' > "$tree/deploy/bootstrap/configs/kernel.yaml"
 
@@ -489,6 +489,13 @@ installs() { grep '^helm \[upgrade\]' "$work/log" | grep -vcF '[--dry-run=server
 untouched() {
   check "$1" "$(grep -cE '^kubectl (create|apply) ' "$work/log") $(installs) $([ -e "$work/secret" ] && echo made || echo none)" "0 0 none"
 }
+
+echo '{}' > "$conf/services/kernel.yaml"
+applysh "refuses a missing cluster_id" refused "$work/render.yaml" \
+    RENDER_DIGEST="$want" STUB_APPLIED="$work/render.yaml" UNI_CONFIG_DIGEST="$unidigest" "${unisetup[@]}" &&
+  untouched "no cluster writes without an installation ID"
+[[ "$out" == *services.kernel.cluster_id* ]] && ok "apply names the missing field" || fail "apply omitted the missing field"
+echo 'cluster_id: fixture-cluster' > "$conf/services/kernel.yaml"
 
 if applysh "applies the uni-config diff validated, through the operator" applied "$work/render.yaml" \
     RENDER_DIGEST="$want" STUB_APPLIED="$work/render.yaml" UNI_CONFIG_DIGEST="$unidigest" "${unisetup[@]}"; then

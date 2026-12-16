@@ -153,6 +153,20 @@ diffsh
   ok "diff.sh without UNI_CONFIG_DIGEST_OUT leaves the uni-config alone: today's diff" ||
   fail "diff.sh without UNI_CONFIG_DIGEST_OUT: status $status, ran [$(ran)], out=[$out]"
 
+# The fleet's private assembly supplies the installation ID before both jobs.
+boundary=$(printf 'é%.0s' {1..64}) # 128 UTF-8 bytes
+for yaml in '{}' 'cluster_id: ""' 'cluster_id: "  "' 'cluster_id: " SEKRIT"' 'cluster_id: 123' \
+            'cluster_id: "trailing "' 'cluster_id: "\x1cfixture"' "cluster_id: ${boundary}x"; do
+  echo "$yaml" > "$conf/services/kernel.yaml"
+  : > "$work/log"
+  diffsh UNI_CONFIG_DIGEST_OUT="$work/refused.env"
+  [ "$status" -ne 0 ] && [[ "$out" == *cluster_id* && "$out" != *SEKRIT* ]] &&
+    [ ! -e "$work/refused.env" ] && [ -z "$(ran)" ] &&
+    ok "diff refuses a missing or invalid cluster_id before rendering" ||
+    fail "diff did not refuse an invalid cluster_id cleanly"
+done
+echo "cluster_id: $boundary" > "$conf/services/kernel.yaml"
+
 : > "$work/log"
 diffsh UNI_CONFIG_DIGEST_OUT="$work/uni.env" RENDER_DIGEST_OUT="$work/render.env"
 first=$(recorded "$work/uni.env")
@@ -270,6 +284,7 @@ full="$work/full config"
 mkdir -p "$full/services" "$full/tenants/alpha" "$full/extra" "$full/custom" "$full/configs"
 full=$(cd "$full" && pwd) # as uniconfig.sh resolves it for the links' targets
 cp "$conf/operator.yaml" "$conf/images.yaml" "$full/"
+cp "$conf/services/kernel.yaml" "$full/services/"
 echo 'health_poll_interval_seconds: 30' > "$full/services/gateway.yaml"
 echo 'issuer: synthetic' > "$full/tenants/alpha/oauth.yaml"
 echo 'crypto: synthetic/versions/1' > "$full/secret-versions.yaml"
