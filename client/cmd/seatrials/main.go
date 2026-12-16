@@ -10,13 +10,12 @@
 //	seatrials login  [--as NAME]                                          # proof → token (~/.seatrials/NAME.token)
 //	seatrials context push DIR [--as NAME] [--tenant]                     # replace a doppelganger context with DIR's Markdown
 //	seatrials ask QUESTION [--as NAME] [--session ID] [--context TEXT]... # ask; --session continues an earlier one
-//	seatrials tenant create [--as root] [--if-missing] [--no-ceiling] NAMESPACE # --if-missing: a tenant that exists is no error
 //	seatrials tenant cred [--as root] [--replace] NAMESPACE CREDNAME       # installs CREDNAME's pair under the tenant
 //	seatrials tenant admin [--as root] /tenants/NAME CREDNAME              # bootstraps the first admin pair once
 //	seatrials tenant settings-writer [--as NAME] /tenants/NAME CREDNAME    # rotates the tenant's settings-write pair
 //	seatrials tenant settings [--as NAME] [--tenant TID] FILE              # writes the kernel sign-in settings in FILE
 //	seatrials tenant delete [--as root] NAMESPACE
-//	seatrials tenant list [--as root] PARENT                               # PARENT's immediate child tenants ("/" the top-level ones)
+//	seatrials tenant list [--as root] PARENT                               # PARENT's immediate child tenants ("/tenants" for the fleet)
 //	seatrials ping MESSAGE [--as NAME] [--tenant TID]                      # --tenant: the route field, whose instance answers (default: its own tenant's tid)
 //	seatrials pingpigeon MESSAGE [--as NAME] [--tenant TID] [--keep]
 //	seatrials trackrecord [--as NAME] [--tenant TID]                       # doppelganger's panel track record, a read
@@ -89,7 +88,7 @@ func envOr(k, d string) string {
 }
 
 // tenantAdminGrants is what a tenant's cred pair may hold: read and replace
-// its own tenant config. It is also the ceiling `tenant create` gives a tenant.
+// its own tenant config.
 var tenantAdminGrants = []string{
 	"KERNEL_TENANT_ADMIN_GET_TENANT_CONFIG",
 	"KERNEL_TENANT_ADMIN_UPDATE_TENANT_CONFIG",
@@ -138,11 +137,9 @@ func run(args []string) error {
 		return login(args[1:])
 	case "tenant":
 		if len(args) < 2 {
-			return errors.New("usage: seatrials tenant create|delete|cred|admin|list|settings-writer|settings ...")
+			return errors.New("usage: seatrials tenant delete|cred|admin|list|settings-writer|settings ...")
 		}
 		switch args[1] {
-		case "create":
-			return tenantCreate(args[2:])
 		case "cred":
 			return tenantCred(args[2:])
 		case "admin":
@@ -290,8 +287,7 @@ func generateCredential(name, tenant string, grants []string) (json.RawMessage, 
 	pairID := name + "-" + hex.EncodeToString(idb)
 	kp.Id = pairID // the key is known by the pair id it backs; the proof's kid is the same
 	// Defaults: the root pair administers the fleet; a tenant pair administers
-	// its own tenant config (the kernel requires one such pair per tenant and
-	// `tenant create` sets the ceiling to exactly these). tenantecho and
+	// its own tenant config. tenantecho and
 	// doppelganger take any authenticated user, so no grant is needed for them.
 	if grants == nil {
 		if tenant == "/" {
@@ -518,48 +514,6 @@ func login(args []string) error {
 }
 
 // ---------------------------------------------------------------- tenants
-
-func tenantCreate(args []string) error {
-	fs := flag.NewFlagSet("tenant create", flag.ContinueOnError)
-	as := fs.String("as", "root", "credential name (a root pair)")
-	ifMissing := fs.Bool("if-missing", false, "a tenant that exists already is no error")
-	noCeiling := fs.Bool("no-ceiling", false, "give the tenant no entitlements ceiling (its pairs may hold no grant)")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() != 1 {
-		return errors.New("usage: seatrials tenant create [--as root] [--if-missing] [--no-ceiling] /tenants/NAME[/SUB]")
-	}
-	m, done, err := manager(*as)
-	if err != nil {
-		return err
-	}
-	defer done()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	t, err := m.Grpc().Clients().Services().TenantAdminClient().CreateTenant(ctx, createTenantRequest(fs.Arg(0), *noCeiling))
-	if *ifMissing && status.Code(err) == codes.AlreadyExists {
-		printJSON(map[string]any{"tenant": fs.Arg(0), "exists": true})
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return printProto(t)
-}
-
-// createTenantRequest asks for the tenant ns with the tenant admin's grants as
-// its ceiling, or with no ceiling at all: kernel bounds a sub-tenant's ceiling
-// by its parent's, and reads a sub-tenant's unset one as nothing granted.
-func createTenantRequest(ns string, noCeiling bool) *kernel_pb.CreateTenantRequest {
-	r := &kernel_pb.CreateTenantRequest{TenantNamespace: ns}
-	if !noCeiling {
-		r.Constraints = &kernel_pb.Constraints{
-			EntitlementsCeiling: &entitlements_pb.TokenEntitlements{Grants: tenantAdminGrants},
-		}
-	}
-	return r
-}
 
 // tenantList prints PARENT's immediate child tenants, every page of them.
 func tenantList(args []string) error {

@@ -153,8 +153,8 @@ never restarted no longer applies: there is nothing left to restart. The first t
    and prints only its public pair, the `root_cred_pairs` entry (`root_cred_pairs:` and one `- {...}` line).
 2. A commit puts that entry in `deploy/bootstrap/operator.yaml` in place of the one in `root_cred_pairs`.
 3. The pipeline: images, generate, diff, apply (by itself, registering the root pair), test.
-4. The manual `client-steps` job (`deploy/client-steps.sh`), as the root credential: for each of
-   `operator.yaml`'s tenants, `tenant create --if-missing /tenants/<t>`, a fresh pair `ci-<t>` made and
+4. The manual `client-steps` job (`deploy/client-steps.sh`), as the root credential: first check all tenant IDs in
+   `operator.yaml` against `tenant list /tenants`. For each existing tenant, a fresh pair `ci-<t>` is made and
    installed in place of its earlier one (`tenant cred --replace`), then `login` and `ping` with it, which the
    tenant's own instance must serve (`served_by` names `tenants/<t>`). It is idempotent: run it again at will.
 

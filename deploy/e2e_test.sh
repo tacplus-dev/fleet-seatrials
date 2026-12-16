@@ -187,7 +187,7 @@ else
   echo "ok   deploy/e2e.yaml is well formed"
   for want in platform/pods-ready tenants/pods-ready platform/gateway-cert platform/kernel-jwks platform/routing-policy \
     signin/providers-listed signin/google-session signin/microsoft-session signin/oidc-session \
-    tenants/create tenants/routing-by-route-field tenants/cross-tenant-user-refused tenants/cross-tenant-service-refused \
+    tenants/list tenants/routing-by-route-field tenants/cross-tenant-user-refused tenants/cross-tenant-service-refused \
     rpcs/through-gateway rpcs/s2s \
     records/get records/insert-if-absent records/replace-if-unchanged records/apply-across-maps records/watch-resume \
     members/two-tenants streams/end-at-token-expiry redo/durability-levels doppelganger/personal-context release/trace-denied kernel/restart-keeps-data trace/two-terminal trace/nothing-retained; do

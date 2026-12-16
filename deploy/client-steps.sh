@@ -8,7 +8,7 @@
 # Secret Manager secret fleet-root-cred-seatrials; ci_crypto root places it in
 # SEATRIALS_HOME as seatrials-deploy). For each tenant operator.yaml names:
 #
-#   seatrials tenant create --if-missing /tenants/T     made once; one that exists is no error
+#   seatrials tenant list /tenants                       verify all configured IDs before any writes
 #   seatrials keygen --tenant /tenants/T ci-T            a fresh pair of the pipeline's, each run
 #   seatrials tenant cred --replace /tenants/T ci-T      installed in place of its earlier ci-T pairs
 #   seatrials login --as ci-T; seatrials ping --as ci-T  served by /tenants/T's instance
@@ -21,7 +21,7 @@
 # (spiffe://tacplus.dev/tenants/<tid>/services/tenantecho): either is T's, and
 # any other tenant's is not (#124).
 #
-# so any number of runs leaves each tenant made once and one ci-T pair, and
+# so any number of runs leaves one ci-T pair in each existing tenant, and
 # keeps every other pair a tenant holds. The root credential must be the one
 # operator.yaml's root_cred_pairs registers (the entry init-secrets printed,
 # committed, then applied): otherwise it is refused before anything is asked.
@@ -34,6 +34,11 @@ op=$here/deploy/bootstrap/operator.yaml
 die() { echo "client-steps: $*" >&2; exit 1; }
 say() { echo "client-steps: $*"; }
 
+# An explicitly empty fixture has no CI pairs to install.
+if yq -o=json '.tenants' "$op" | jq -e '. == []' >/dev/null; then
+  say "no configured tenant fixtures"
+  exit 0
+fi
 home=${SEATRIALS_HOME:?no SEATRIALS_HOME: ci_crypto root places the root credential there}
 cred=$home/root.cred.json
 [ -s "$cred" ] || die "no root credential in $cred: ci_crypto root places it (the secret fleet-root-cred-seatrials)"
@@ -53,10 +58,21 @@ step() {
 
 step login --as root
 say "signed in as the root credential $id"
-for tenant in $(yq '.tenants[]' "$op"); do
+# Only the provisioning service creates tenants. Check every configured
+# name and immutable ID before replacing even the first test pair.
+step tenant list /tenants
+tenants=()
+while IFS= read -r name; do tenants+=("$name"); done < <(yq '.tenants[]' "$op")
+[ "${#tenants[@]}" -gt 0 ] || die "$op names no tenants"
+for tenant in "${tenants[@]}"; do
+  expected=$(yq ".tenant_ids.\"$tenant\" // \"\"" "$op")
+  jq -e --arg name "$tenant" --arg tid "$expected" '
+    [.tenants[]? | select(.name == $name)] | length == 1 and $tid != "" and .[0].tid == $tid
+  ' <<<"$out" >/dev/null || die "/tenants/$tenant: missing or wrong tenant ID"
+done
+for tenant in "${tenants[@]}"; do
   ns=/tenants/$tenant name=ci-$tenant
-  step tenant create --if-missing "$ns"
-  [ "$(jq -r '.exists // false' <<<"$out")" = true ] && say "$ns: exists" || say "$ns: created"
+  say "$ns: exists"
   step keygen --tenant "$ns" "$name"
   step tenant cred --replace "$ns" "$name"
   say "$ns: the pair $(jq -r '.cred_pair' <<<"$out") installed in place of its earlier $name pairs"

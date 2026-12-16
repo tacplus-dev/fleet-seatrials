@@ -478,7 +478,7 @@ client-steps:
 
 # The functional suite (deploy/e2e.yaml). Its RPC items (#88, deploy/e2e-rpc.sh) call the fleet through its
 # client as the fleet's root credential, read as client-steps reads it (ci_crypto root, as seatrials-deploy, into
-# the job's own SEATRIALS_HOME): they make and delete sub-tenants, install the suite's own pair in each tenant
+# the job's own SEATRIALS_HOME): they verify tenant IDs, install the suite's own pair in each tenant
 # (e2e-T, in place of its earlier one) and delete kernel's pods, so the job runs one at a time with apply.
 # The test job runs the tenant test client (Jody, December 9: never in generate, apply or client-steps).
 # It writes once before the suite for both tenant sign-in items and trace/two-terminal's traced sign-in of ada.

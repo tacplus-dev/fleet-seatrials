@@ -9,9 +9,8 @@
 # one that does not: a pair the kernel refuses (every tenant item then fails
 # with that reason, the pairs made once), a ping another tenant serves, a ping
 # to another tenant answered or failing for another reason, a pigeon that does
-# not echo the request, a sub-tenant not listed or not deleted, and a kernel that
-# loses its tenants or does not come back. A sub-tenant an earlier run left is
-# deleted first. Through tenantecho's test surface (tacplus-dev/tenantecho#19), a
+# not echo the request, an unlisted tenant, and a kernel that
+# loses its tenants or does not come back. Through tenantecho's test surface (tacplus-dev/tenantecho#19), a
 # stub record store per tenant: each record item passes on a store that keeps
 # its semantics and fails, naming what it read, on one that does not (a record
 # lost, a second insert or a stale replace applied, half an Apply, a resumed
@@ -39,13 +38,12 @@ mkdir -p "$work/bin"
 real_sleep=$(command -v sleep)
 
 # The client, flags first as Go's flag package takes them. The kernel is
-# $STUB_KERNEL: a tenant is a directory (its tid in .tid), sub-tenants below
-# it. A credential is $SEATRIALS_HOME/NAME.cred.json. The tids are operator.yaml's.
+# $STUB_KERNEL: a tenant is a directory (its tid in .tid). A credential is $SEATRIALS_HOME/NAME.cred.json. The tids are operator.yaml's.
 # STUB_FAIL names a command that fails ("tenant cred"); STUB_CROSS=1 answers a
 # ping to another tenant, from that tenant; STUB_MISROUTE=1 serves every ping
 # from alpha; STUB_OTHER_ERROR=1 refuses a cross-tenant ping as Unavailable;
 # STUB_PIGEON is the pigeon's result (default: the request, as echo.ping answers); STUB_UNLISTED=1 lists nothing;
-# STUB_UNDELETED=1 deletes nothing; $STUB_KERNEL/.down refuses every call;
+# $STUB_KERNEL/.down refuses every call;
 # STUB_UNAVAILABLE=1 fails every ping, pingpigeon, record call and pingpeer as
 # the gateway does when it cannot reach the tenant's instance (#99).
 #
@@ -278,20 +276,11 @@ case "$1 ${2:-}" in
     [ "$3" = --replace ] || err "tenant cred without --replace"
     [ -d "$STUB_KERNEL$4" ] || err "rpc error: code = NotFound desc = no tenant $4"
     printf '{"tenant":"%s"}\n' "$4" ;;
-  "tenant create")
-    [ "$3" = --no-ceiling ] || err "rpc error: code = InvalidArgument desc = constraints.entitlements_ceiling exceeds the parent tenant's ceiling"
-    [ -f "$home/root.token" ] || err "not logged in as root"
-    [ ! -d "$STUB_KERNEL$4" ] || err "rpc error: code = AlreadyExists desc = tenant already exists at $4"
-    mkdir -p "$STUB_KERNEL$4"; echo "tid$RANDOM" > "$STUB_KERNEL$4/.tid"
-    printf '{"name":"%s","tid":"%s"}\n' "${4##*/}" "$(cat "$STUB_KERNEL$4/.tid")" ;;
-  "tenant delete")
-    [ -d "$STUB_KERNEL$3" ] || err "rpc error: code = NotFound desc = no tenant at $3"
-    [ -n "${STUB_UNDELETED:-}" ] || rm -rf "${STUB_KERNEL:?}$3"; echo '{}' ;;
   "tenant list")
+    [ "$3" = /tenants ] && [ -f "$home/root.token" ] || err "expected root list of /tenants"
     [ -z "${STUB_UNLISTED:-}" ] || { echo '{"tenants":[]}'; exit 0; }
-    parent=${3%/}; [ -n "$parent" ] || parent=/tenants # "/" lists the top-level tenants
-    for d in "$STUB_KERNEL$parent"/*/; do
-      [ -d "$d" ] && printf '{"name":"%s","tid":"%s"}\n' "$(basename "$d")" "$(cat "$d/.tid" 2>/dev/null)"
+    for d in "$STUB_KERNEL/tenants"/*/; do
+      [ -d "$d" ] && printf '{"name":"%s","tid":"%s","created_at":"%s"}\n' "$(basename "$d")" "$(cat "$d/.tid")" "$(cat "$d/.created")"
     done | jq -s '{tenants: .}' ;;
   "ping --as"|"pingpigeon --as")
     caller=$(tenantof "$3") || exit 1; [ "$4" = --tenant ] || err "no --tenant"
@@ -325,7 +314,7 @@ esac
 EOF
 # kubectl: kernel's StatefulSet and its pods. Deleting them takes the kernel
 # down until a wait; STUB_KERNEL_LOSES=1 makes it come back with no
-# sub-tenants; STUB_KERNEL_STAYS_DOWN=1 never brings it back. The log of a
+# tenants; STUB_KERNEL_STAYS_DOWN=1 never brings it back. The log of a
 # Deployment NAME, of the pods labelled app=NAME or of the pod NAME is
 # $STUB_LOGS/NAMESPACE/NAME; STUB_LOGS_REFUSED=1 refuses every log. A
 # namespace's pigeon pods (coop.tacplus.dev/run) are $STUB_LOGS/NAMESPACE/.pigeons.json,
@@ -452,7 +441,8 @@ case "$1 $2" in
   "delete pod") touch "$STUB_KERNEL/.down" ;;
   "wait pod")
     [ -z "${STUB_KERNEL_STAYS_DOWN:-}" ] || exit 1
-    [ -z "${STUB_KERNEL_LOSES:-}" ] || rm -rf "$STUB_KERNEL"/tenants/*/*/
+    [ -z "${STUB_KERNEL_LOSES:-}" ] || rm -rf "$STUB_KERNEL"/tenants/*/
+    [ -z "${STUB_RESEED:-}" ] || echo '2026-02-02T00:00:00Z' > "$STUB_KERNEL/tenants/beta/.created"
     rm -f "$STUB_KERNEL/.down" ;;
   "auth whoami") echo seatrials-deploy ;;
   *) echo "unexpected kubectl $*" >&2; exit 1 ;;
@@ -528,6 +518,7 @@ fresh() {
   rm -rf "$work/kernel" "$work/home"
   mkdir -p "$work/kernel/tenants/alpha" "$work/kernel/tenants/beta" "$work/home"
   echo 741kqltx > "$work/kernel/tenants/alpha/.tid"; echo ewqybj38 > "$work/kernel/tenants/beta/.tid"
+  for t in alpha beta; do echo '2026-01-01T00:00:00Z' > "$work/kernel/tenants/$t/.created"; done
   mkdir -p "$work/kernel/records" "$work/kernel/stratum/tac-seatrials-741kqltx" "$work/kernel/stratum/tac-seatrials-ewqybj38"
   echo uid-a0 > "$work/kernel/stratum/tac-seatrials-741kqltx/stratum-alpha-0"
   echo uid-b0 > "$work/kernel/stratum/tac-seatrials-ewqybj38/stratum-beta-0"
@@ -563,19 +554,15 @@ passes() { check pass "$@"; }
 fails() { check fail "$@"; }
 
 fresh
-passes "tenants-create: root makes a sub-tenant of the first tenant, lists it, deletes it" tenants-create \
-  "/tenants/alpha/e2e-7: made and listed" "/tenants/alpha/e2e-7: deleted, and no longer listed"
-[ ! -d "$work/kernel/tenants/alpha/e2e-7" ] && ok "tenants-create leaves no sub-tenant" || fail "tenants-create left /tenants/alpha/e2e-7"
-grep -q '^seatrials tenant create --no-ceiling /tenants/alpha/e2e-7$' "$work/calls" &&
-  ok "tenants-create asks for no ceiling (the registry's tenants have none, kernel#81)" || fail "tenants-create: $(cat "$work/calls")"
-mkdir -p "$work/kernel/tenants/alpha/e2e-7"; echo old > "$work/kernel/tenants/alpha/e2e-7/.tid"
-passes "tenants-create: a sub-tenant an earlier run left is deleted first" tenants-create \
-  "/tenants/alpha/e2e-7: left by an earlier run, deleted" "/tenants/alpha/e2e-7: made and listed"
-fails "tenants-create: a sub-tenant made but not listed fails, saying so" tenants-create \
-  "/tenants/alpha/e2e-7: made (tid tid" "but tenant list /tenants/alpha does not name it" -- STUB_UNLISTED=1
-fresh
-fails "tenants-create: a sub-tenant still listed after its delete fails, saying so" tenants-create \
-  "/tenants/alpha/e2e-7: deleted, but tenant list /tenants/alpha still names it" -- STUB_UNDELETED=1
+cp "$src/deploy/bootstrap/operator.yaml" "$work/full.yaml"
+yq -i '.tenants = []' "$src/deploy/bootstrap/operator.yaml"
+passes "tenants-list: an empty fixture requires no tenant" tenants-list "no configured tenant fixtures"
+cp "$work/full.yaml" "$src/deploy/bootstrap/operator.yaml"
+passes "tenants-list: root sees both configured tenants" tenants-list "/tenants/alpha: listed" "/tenants/beta: listed"
+! grep -Eq '^seatrials tenant (create|delete)' "$work/calls" && ok "inventory is read only" || fail "inventory wrote a tenant"
+fails "tenants-list: no records refused" tenants-list "/tenants/alpha: missing" -- STUB_UNLISTED=1
+echo wrong > "$work/kernel/tenants/beta/.tid"
+fails "tenants-list: wrong tid refused" tenants-list "/tenants/beta: missing"
 
 fresh
 passes "routing: each tenant's ping, routed by its tid, is served by its own instance, as its own caller" routing \
@@ -623,15 +610,15 @@ fails "s2s: a pigeon that does not echo the request fails, saying what it answer
   'pingpigeon as e2e-alpha: the pigeon answered "pong", not the request "e2e s2s alpha"' -- STUB_PIGEON=pong
 
 fresh
-passes "kernel-restart: a sub-tenant made before kernel's pods are deleted is listed after, with its tid" kernel-restart \
-  "/tenants/alpha/e2e-restart-7: made and listed" "kernel's pods (app=kernel) in tac-seatrials deleted" \
-  "kernel is back: its pods Ready and root signs in" "/tenants/alpha/e2e-restart-7: listed after the restart, with its tid" \
-  "/tenants/alpha/e2e-restart-7: deleted, and no longer listed"
+passes "kernel-restart: records survive" kernel-restart \
+  "kernel's pods (app=kernel) in tac-seatrials deleted" "kernel is back: its pods Ready and root signs in" \
+  "tenant records retained their IDs and creation times"
 grep -q '^kubectl delete pod -n tac-seatrials -l app=kernel ' "$work/calls" && ok "kernel-restart deletes kernel's pods in the platform namespace" ||
   fail "kernel-restart: $(cat "$work/calls")"
 fresh
-fails "kernel-restart: a kernel that loses the sub-tenant fails, saying so" kernel-restart \
-  "/tenants/alpha/e2e-restart-7, made before the restart, is not listed after it" -- STUB_KERNEL_LOSES=1
+fails "kernel-restart: a kernel that loses its tenants fails" kernel-restart "/tenants/alpha: missing" -- STUB_KERNEL_LOSES=1
+fresh
+fails "kernel-restart: reseeding with unchanged TID fails" kernel-restart "tenant creation times changed" -- STUB_RESEED=1
 fresh
 fails "kernel-restart: a kernel that does not come back fails, saying so" kernel-restart \
   "kernel is not back after 30s: no Ready pod (app=kernel), or login refused" -- STUB_KERNEL_STAYS_DOWN=1

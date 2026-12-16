@@ -4,10 +4,10 @@
 #
 # Tests deploy/client-steps.sh (#77) against a stub seatrials that keeps the
 # kernel's tenants and their pairs in a directory: as the root credential
-# ci_crypto root placed, it creates operator.yaml's tenants alpha and beta,
+# ci_crypto root placed, it checks operator.yaml's tenants alpha and beta,
 # installs a fresh pair of each (ci-alpha, ci-beta), signs in with it and pings,
 # and each tenant's ping is served by that tenant. A second run is the same:
-# no tenant created twice, one ci- pair per tenant, a person's pair kept. A root
+# no tenant created, one ci- pair per tenant, a person's pair kept. A root
 # credential operator.yaml does not register (the pair init-secrets printed
 # not committed yet), or whose key is not the registered one, is refused before
 # the client is run; no root credential, a refused step, and a ping another
@@ -49,11 +49,11 @@ case "$1 ${2:-}" in
     case $ns in /tenants/alpha) tid=741kqltx ;; /tenants/beta) tid=ewqybj38 ;; *) tid= ;; esac
     [ -z "${STUB_NO_TID:-}" ] || tid=
     printf '{"credential":"%s","token_received":true,"namespace":"%s","tid":"%s"}\n' "$3" "$ns" "$tid" ;;
-  "tenant create")
-    [ "$3" = --if-missing ] || err "tenant create without --if-missing"
-    [ -f "$home/root.token" ] || err "not logged in as root"
-    d=$STUB_KERNEL/${4#/tenants/}
-    if [ -d "$d" ]; then printf '{"tenant":"%s","exists":true}\n' "$4"; else mkdir -p "$d"; printf '{"tenant_namespace":"%s"}\n' "$4"; fi ;;
+  "tenant list")
+    [ "$3" = /tenants ] && [ -f "$home/root.token" ] || err "expected a root listing of /tenants"
+    for d in "$STUB_KERNEL"/*/; do
+      case $(basename "$d") in alpha) echo '{"name":"alpha","tid":"741kqltx"}' ;; beta) printf '{"name":"beta","tid":"%s"}\n' "${STUB_BETA_TID:-ewqybj38}" ;; esac
+    done | jq -s --arg dup "${STUB_DUPLICATE:-}" '{tenants: (if $dup != "" then . + [.[0]] else . end)}' ;;
   "tenant cred")
     [ "$3" = --replace ] || err "tenant cred without --replace"
     d=$STUB_KERNEL/${4#/tenants/}
@@ -85,6 +85,7 @@ deployment: seatrials
 tenants:
     - alpha
     - beta
+tenant_ids: {alpha: 741kqltx, beta: ewqybj38}
 root_cred_pairs:
     - {"description": "seatrials client root", "id": "root-1", "public_key": $pub, "tenant_name": "/"}
 EOF
@@ -102,11 +103,27 @@ run() {
 }
 pairs() { ls "$work/kernel/$1" 2>/dev/null | sort | tr '\n' ' '; } # TENANT: its pairs' ids
 
-rm -rf "$work/kernel"; mkdir -p "$work/kernel"
+rm -rf "$work/kernel"; mkdir -p "$work/kernel/alpha"
 root_cred root-1
+if run; then fail "missing beta accepted"; else
+  grep -q "/tenants/beta" "$work/out" && ! grep -Eq '^seatrials (tenant (cred|create)|keygen)' "$work/calls" &&
+    ok "missing beta refused before writes" || fail "missing beta: no full preflight"
+fi
+mkdir -p "$work/kernel/beta"
+if run STUB_BETA_TID=wrongtid; then fail "wrong beta tid accepted"; else
+  grep -q "/tenants/beta" "$work/out" && ! grep -Eq '^seatrials (tenant (cred|create)|keygen)' "$work/calls" &&
+    ok "wrong beta tid refused before writes" || fail "wrong beta tid: no full preflight"
+fi
+cp "$src/deploy/bootstrap/operator.yaml" "$work/full.yaml"
+yq -i '.tenants = []' "$src/deploy/bootstrap/operator.yaml"
+if run && [ ! -s "$work/calls" ]; then ok "empty tenant fixture needs no calls"; else fail "empty fixture did not skip setup"; fi
+yq 'del(.tenant_ids)' "$work/full.yaml" > "$src/deploy/bootstrap/operator.yaml"
+if run || grep -Eq '^seatrials (keygen|tenant cred)' "$work/calls"; then fail "missing IDs accepted"; else ok "missing IDs refused before writes"; fi
+cp "$work/full.yaml" "$src/deploy/bootstrap/operator.yaml"
+if run STUB_DUPLICATE=1 || grep -Eq '^seatrials (keygen|tenant cred)' "$work/calls"; then fail "duplicate tenant accepted"; else ok "duplicate tenant refused before writes"; fi
 if run; then
   ok "first run passes"
-  [ -d "$work/kernel/alpha" ] && [ -d "$work/kernel/beta" ] && ok "first run: tenants alpha and beta created" ||
+  [ -d "$work/kernel/alpha" ] && [ -d "$work/kernel/beta" ] && ok "first run: bootstrap tenants retained" ||
     fail "first run: tenants: $(ls "$work/kernel")"
   [[ "$(pairs alpha)" == ci-alpha-*" " ]] && [[ "$(pairs beta)" == ci-beta-*" " ]] &&
     ok "first run: one pair of the pipeline's in each tenant" || fail "first run: pairs alpha [$(pairs alpha)] beta [$(pairs beta)]"
@@ -126,7 +143,7 @@ fi
 : > "$work/kernel/alpha/alpha-person"
 if run; then
   grep -q '/tenants/alpha: exists' "$work/out" && grep -q '/tenants/beta: exists' "$work/out" &&
-    ok "second run: the tenants exist, nothing created twice" || fail "second run: $(cat "$work/out")"
+    ok "second run: the tenants exist, no creation needed" || fail "second run: $(cat "$work/out")"
   [ "$(ls "$work/kernel/alpha" | grep -c '^ci-alpha-')/$(ls "$work/kernel/beta" | grep -c '^ci-beta-')" = 1/1 ] &&
     [ -f "$work/kernel/alpha/alpha-person" ] &&
     ok "second run: still one pipeline pair per tenant, a person's pair kept" || fail "second run: pairs alpha [$(pairs alpha)] beta [$(pairs beta)]"

@@ -101,12 +101,10 @@ tests:
         { echo "the test IdP's seeds are not in this job's environment (the secret test-idp-seeds; docs/deploy-pipeline.md, the test IdP)"; false; }
     run: python3 test-idp/testidp.py tacplus-refused "${SEATRIALS_HOST:-seatrials.tacplus.dev}" https://idp.test.tacplus.dev:8443/realms/apple <(yq -o=json . test-idp/realms/apple.yaml) cy@personal.test
 
-  # Tenants. CreateTenant makes sub-tenants only: a top-level tenant comes from the tenant
-  # registry operator.yaml's tenants write (kernel#69).
-  - name: tenants/create
-    what: a root user creates a sub-tenant of a tenant (TenantAdmin.CreateTenant), lists it (ListTenants), and deletes it
+  - name: tenants/list
+    what: the fleet root lists the existing tenants and verifies their configured immutable IDs
     owner: tacplus-dev/kernel
-    run: deploy/e2e-rpc.sh tenants-create
+    run: deploy/e2e-rpc.sh tenants-list
   # The suite's own pair in each tenant, e2e-T, as each tenant's caller: refused while #92 is open.
   - name: tenants/routing-by-route-field
     what: each tenant's caller's ping to tenantecho, routed by its tenant's tid, is served by that tenant's instance (served_by), with the caller's namespace (caller_namespace)
@@ -247,6 +245,6 @@ tests:
 
   # Last: it deletes kernel's pods, so sign-in is down on the fleet until kernel is Ready again, which it waits for.
   - name: kernel/restart-keeps-data
-    what: a tenant record kernel holds (a sub-tenant, made as root) is listed, with its tid, after kernel's pods are deleted and come back
+    what: configured tenants retain their IDs and original creation times across a kernel restart
     owner: tacplus-dev/kernel
     run: deploy/e2e-rpc.sh kernel-restart
