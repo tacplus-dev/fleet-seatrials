@@ -157,7 +157,7 @@ check "client-steps reads the root credential as seatrials-deploy (ci_gcp && ci_
 check "client-steps runs in the environment seatrials, one at a time with apply" \
   '."client-steps".environment.name == "seatrials" and ."client-steps".resource_group == "seatrials"'
 # The functional suite's RPC items (#88) call the fleet as that root credential too, read the same way,
-# one at a time with apply: they make and delete sub-tenants, install the suite's pairs and delete kernel's pods.
+# one at a time with apply: they verify tenant IDs, install the suite's pairs and delete kernel's pods.
 check "test reads the root credential as seatrials-deploy (ci_crypto root), after the key material" \
   '(.test.script | join("\n") | test("ci_crypto && ci_cert && ci_crypto root &&")) and
    ((.test.variables.GCP_DEPLOY_SA // "seatrials-deploy@tacplus-dev.iam.gserviceaccount.com") == "seatrials-deploy@tacplus-dev.iam.gserviceaccount.com")'

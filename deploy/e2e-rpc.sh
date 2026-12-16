@@ -14,12 +14,12 @@
 # route and the instance's log (evidence, #99).
 #
 #   deploy/e2e-rpc.sh pairs              the e2e-T pairs installed and signed in (the tenant items' ready check)
-#   deploy/e2e-rpc.sh tenants-create     root makes a sub-tenant of the first tenant, lists it, deletes it
+#   deploy/e2e-rpc.sh tenants-list       root verifies kernel lists the configured tenant IDs
 #   deploy/e2e-rpc.sh routing            each tenant's ping, routed by its tid, is served by its own instance
 #   deploy/e2e-rpc.sh cross-tenant       each tenant's ping addressed to another tenant is refused
 #   deploy/e2e-rpc.sh through-gateway    one call of each client-facing service answers through the gateway
 #   deploy/e2e-rpc.sh s2s                each tenant's PingPigeon (tenantecho to coop, S2S) answers
-#   deploy/e2e-rpc.sh kernel-restart     a sub-tenant made before kernel's pods are deleted is listed after
+#   deploy/e2e-rpc.sh kernel-restart     the configured tenants keep their IDs and creation times
 #
 # Through tenantecho's test surface (tacplus-dev/tenantecho#19: each record call
 # is one call of stratum's record plane on the routed tenant's store, and a
@@ -63,9 +63,13 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 op=$here/deploy/bootstrap/operator.yaml
 die() { echo "e2e-rpc: $*" >&2; exit 1; }
 say() { echo "e2e-rpc: $*"; }
-items="pairs|tenants-create|routing|cross-tenant|through-gateway|s2s|kernel-restart|records-get|records-insert-if-absent|records-replace-if-unchanged|records-apply|records-watch-resume|members-two-tenants|stream-token-expiry|redo-ready|redo|cross-tenant-service|personal-context|trace-denied|trace-ready|trace-two-terminal|trace-expiry-ready|trace-expiry"
+items="pairs|tenants-list|routing|cross-tenant|through-gateway|s2s|kernel-restart|records-get|records-insert-if-absent|records-replace-if-unchanged|records-apply|records-watch-resume|members-two-tenants|stream-token-expiry|redo-ready|redo|cross-tenant-service|personal-context|trace-denied|trace-ready|trace-two-terminal|trace-expiry-ready|trace-expiry"
 [[ "${1:-}" =~ ^($items)$ ]] || { echo "usage: $0 $items" >&2; exit 2; }
 
+if [ "$1" = tenants-list ] && yq -o=json '.tenants' "$op" | jq -e '. == []' >/dev/null; then
+  say "no configured tenant fixtures"
+  exit 0
+fi
 home=${SEATRIALS_HOME:-}
 [ -n "$home" ] && [ -s "$home/root.cred.json" ] ||
   die "no root credential in \$SEATRIALS_HOME/root.cred.json: the test job's ci_crypto root places it (the secret fleet-root-cred-seatrials)"
@@ -314,35 +318,27 @@ pairs() {
   say "the pairs$(printf ' e2e-%s' "${tenants[@]}") are installed and signed in"
 }
 
-# listed PARENT NS: NS is among PARENT's child tenants (root's tenant list); its tid in $listed_tid.
-listed() {
-  step tenant list "$1"
-  listed_tid=$(jq -r --arg leaf "${2##*/}" '.tenants[]? | select(.name == $leaf) | .tid' <<<"$out" | head -n1)
-  [ -n "$listed_tid" ]
+# Verify existing top-level tenants. Only a service can create tenants.
+# Keep the creation times too, since bootstrapping can recreate the same IDs.
+tenant_inventory() {
+  local t expected created
+  inventory=
+  step tenant list /tenants
+  for t in "${tenants[@]}"; do
+    expected=$(tid "$t")
+    created=$(jq -er --arg name "$t" --arg tid "$expected" '
+      [.tenants[]? | select(.name == $name)]
+      | select(length == 1 and $tid != "" and .[0].tid == $tid)
+      | .[0].created_at | strings | select(length > 0)
+    ' <<<"$out") || die "/tenants/$t: missing, wrong tenant ID or no creation time"
+    inventory+="$t=$created "
+    say "/tenants/$t: listed"
+  done
 }
 
-# subtenant NS: root makes NS (no ceiling: its parent's is the registry's, unset) and lists it.
-subtenant() {
-  local ns=$1 parent=${1%/*}
+tenants_list() {
   step login --as root
-  # One a dead run left behind goes first.
-  if listed "$parent" "$ns"; then step tenant delete "$ns"; say "$ns: left by an earlier run, deleted"; fi
-  step tenant create --no-ceiling "$ns"
-  made_tid=$(jq -r '.tid // empty' <<<"$out")
-  listed "$parent" "$ns" || die "$ns: made (tid ${made_tid:-none}), but tenant list $parent does not name it: $(head -c 300 <<<"$out")"
-  say "$ns: made and listed (tid $listed_tid)"
-}
-
-gone() {
-  step tenant delete "$1"
-  ! listed "${1%/*}" "$1" || die "$1: deleted, but tenant list ${1%/*} still names it"
-  say "$1: deleted, and no longer listed"
-}
-
-tenants_create() {
-  local ns=/tenants/${tenants[0]}/e2e-$id
-  subtenant "$ns"
-  gone "$ns"
+  tenant_inventory
 }
 
 routing() {
@@ -378,7 +374,7 @@ through_gateway() {
   pairs
   local t=${tenants[0]}
   step login --as root
-  step tenant list /
+  step tenant list /tenants
   say "kernel.TenantAdmin/ListTenants as root: $(jq '.tenants | length' <<<"$out") top-level tenants"
   routed tenantecho "$t" ping --as "e2e-$t" --tenant "$(tid "$t")" "e2e through the gateway"
   served "$t" || die "tenantecho.TenantEcho/Ping as e2e-$t: served by $(jq -r '.served_by // "nobody"' <<<"$out"), not $t's"
@@ -403,9 +399,9 @@ s2s() {
 }
 
 kernel_restart() {
-  local ns=/tenants/${tenants[0]}/e2e-restart-$id platform selector before waited=0 limit=${E2E_RESTART_WAIT:-300}
-  subtenant "$ns"
-  before=$listed_tid
+  local platform selector before waited=0 limit=${E2E_RESTART_WAIT:-300}
+  tenants_list
+  before=$inventory
   platform=$("$here/deploy/namespaces.sh" platform) || die "no platform namespace (deploy/namespaces.sh)"
   selector=$(kubectl get statefulset kernel -n "$platform" -o json 2>&1 |
     jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")' 2>/dev/null) && [ -n "$selector" ] ||
@@ -419,10 +415,9 @@ kernel_restart() {
     sleep 10
   done
   say "kernel is back: its pods Ready and root signs in"
-  listed "${ns%/*}" "$ns" || die "$ns, made before the restart, is not listed after it"
-  [ "$listed_tid" = "$before" ] || die "$ns: tid $before before the restart, $listed_tid after it"
-  say "$ns: listed after the restart, with its tid $before"
-  gone "$ns"
+  tenant_inventory
+  [ "$before" = "$inventory" ] || die "tenant creation times changed after restart"
+  say "tenant records retained their IDs and creation times"
 }
 
 # ---------------------------------------------------------------- tenantecho's test surface

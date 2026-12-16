@@ -13,17 +13,12 @@ import (
 	credentials_pb "github.com/tacplus-dev/fleet-seatrials/client/tacplus/types/common/credentials"
 )
 
-// tenant create gives the tenant the tenant admin's grants as its ceiling;
-// --no-ceiling gives it none, so a sub-tenant of a tenant whose own ceiling is
-// unset (the registry's, before kernel#81) is still made (the suite's
-// tenants/create, #88).
-func TestCreateTenantRequestCeiling(t *testing.T) {
-	r := createTenantRequest("/tenants/alpha/e2e-1", false)
-	if got := r.GetConstraints().GetEntitlementsCeiling().GetGrants(); r.GetTenantNamespace() != "/tenants/alpha/e2e-1" || !reflect.DeepEqual(got, tenantAdminGrants) {
-		t.Fatalf("got %q with ceiling %v, want /tenants/alpha/e2e-1 with %v", r.GetTenantNamespace(), got, tenantAdminGrants)
-	}
-	if r := createTenantRequest("/tenants/alpha/e2e-1", true); r.GetConstraints() != nil {
-		t.Fatalf("--no-ceiling: got constraints %v, want none", r.GetConstraints())
+func TestTenantCreateIsNotAClientCommand(t *testing.T) {
+	for _, ns := range []string{"/tenants/alpha", "/tenants/alpha/child"} {
+		err := run([]string{"tenant", "create", ns})
+		if err == nil || err.Error() != `unknown tenant command "create"` {
+			t.Fatalf("unexpected create result %v", err)
+		}
 	}
 }
 
