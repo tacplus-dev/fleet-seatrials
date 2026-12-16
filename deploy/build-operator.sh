@@ -9,12 +9,18 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 commit=$(sed -n 's/^operator_commit: *//p' "$here/images/pins.yaml")
 tacplus=${TACPLUS:-tacplus}
-src=$(mktemp -d)
+locked=$(awk '/^    - name: / { name = $3 } name == "operator" && $1 == "commit:" { print $2; exit }' "$here/fleet.lock")
+[ -n "$commit" ] && [ "$commit" = "$locked" ] || { echo "operator_commit differs from fleet.lock: relock the operator contract" >&2; exit 1; }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+src=$work/src
 git clone -q https://github.com/tacplus-dev/operator.git "$src" && git -C "$src" checkout -q "$commit"
+# Fleet assembly follows imports. UniConfig is a separate operator-only schema.
+cp -R "$here/build/proto" "$work/proto"
+cp "$src/proto/services/uniconfig.proto" "$work/proto/services/"
 ( cd "$src" \
-  && "$tacplus" build --src "$here/build/proto" >/dev/null \
+  && "$tacplus" build --src "$work/proto" >/dev/null \
   && go generate ./pkg/bootstrap \
   && mkdir -p "$here/bin" \
   && go build -trimpath -o "$here/bin/schematic-operator" ./cmd/cavalier-operator )
-rm -rf "$src"
 echo "bin/schematic-operator built from operator ${commit:0:12} against this fleet's protos"

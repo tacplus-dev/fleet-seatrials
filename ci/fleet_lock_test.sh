@@ -85,7 +85,13 @@ while read -r name stated; do
     done
     [ -z "$missing" ] && ok "$name: $version has its tacplus.yaml and Dockerfile" \
       || fail "$name: $version (${commit:0:12}) has no$missing: images/build.sh cannot build its image"
-    if ! port=$(git -C "$dir" cat-file blob FETCH_HEAD:Dockerfile | dockerfile_health_port); then
+    # Operator runs its own binary directly, without the chassis launcher.
+    if [ "$name" = operator ]; then
+      [ "$commit" = "$(yq '.operator_commit' "$here/images/pins.yaml")" ] \
+        && ok "operator: contract matches the image pin" || fail "operator: contract differs from operator_commit"
+      git -C "$dir" cat-file blob FETCH_HEAD:proto/services/operator.proto | cmp -s - "$here/build/proto/services/operator.proto" \
+        && ok "operator: generated fleet input matches its source" || fail "operator: stale contract in build/proto"
+    elif ! port=$(git -C "$dir" cat-file blob FETCH_HEAD:Dockerfile | dockerfile_health_port); then
       fail "$name: cannot read HEALTH_PORT from $version's Dockerfile"
     elif [ "$port" = 8444 ]; then
       ok "$name: $version's launcher probes the plaintext health port 8444"

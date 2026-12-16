@@ -37,6 +37,10 @@ services:
       tenant_slice_field: 2
       contract: https://github.com/tacplus-dev/opa.git
       visibility: public
+    - name: operator
+      id: 47
+      contract: https://github.com/tacplus-dev/operator.git
+      visibility: public
     - name: pigeonhost
       id: 107
       contract: https://github.com/tacplus-dev/pigeon.git

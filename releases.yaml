@@ -6,26 +6,28 @@
 # No image: the fleet builds every image from the commit (images: source).
 releases:
   - name: kernel
-    commit: 315f45abe9c31305f9f8dee19acad872f35349a0
+    commit: 4daa22e6bb879ca194bfd0d3089c5ef3873518db
   - name: opa
     commit: 309adf35f3f6004efee475a34f458b6f08e27b59
   - name: gateway
-    commit: 9200fa5a54538e3f9fd80c7d938048650a0dcfcf
+    commit: 0d47bb4ed16e485e6d210b8515a1ee4f4cd15bfd
   - name: eventbus
-    commit: be754765af0b2656440fbd47235832f7e419c3bd
+    commit: da07e406a3a97f983fcd8b48effedbc268d4d87a
   - name: stratum
     commit: 70b4b04e275b67db47d64ca8ece732d1aeaa770e
   - name: oauth
-    commit: 9331d8ddf77e68b5c046ab653525dfaad80ef103
+    commit: a9929eff76fb5150d74329e7ab09bcd23794419a
   - name: llmproxy
-    commit: c68dcb06df7b6db828443cc22ac9d69ed83eee36
+    commit: 713bf89eb29069a4a1962663e2fccb0e50e71e62
   - name: doppelganger
-    commit: 639219d85fa3badb559590316474b13286829ac9
+    commit: 2de03342f4717873485b079145f417b6761e5cc5
   - name: tenantecho
-    commit: 57dc5f46b72e5175511782d8daeed0d4ad619eef
+    commit: bac6de6aff48ffab6b00ec5046a328752c8bc628
   - name: coop
-    commit: 4af1af66f67bd90a0aa9442ea558138d844db234
+    commit: d94c26933bdea427d1ce11baa613b46ee4fcba2b
   - name: pigeonhost
-    commit: ebadea15c3f03c591c03f8b31d38133fcfe93bde
+    commit: 341a6f0a14616294cd05e6309fa67c1de490b433
   - name: redo
-    commit: d77401c519d442ce0ffa0f8c5075509a97c0894f
+    commit: cd5b9aad17f0f39c11512712fbc3b4230ebcffaf
+  - name: operator
+    commit: 98ea6cdc117e2ea617b8e94b9d7ad526119f0bed

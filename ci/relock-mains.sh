@@ -4,7 +4,8 @@
 #
 # Relocks the fleet at the services' mains (tacplus-dev/roadmap
 # decisions/release-cycle-2026-12-01.md, rules 1, 5, 6): releases.yaml, beside
-# fleet.yaml, names every service fleet.yaml runs at its repository's main head,
+# fleet.yaml, names each service at its main head except the separately built
+# operator, whose contract must match images/pins.yaml's operator_commit,
 # with no image, since the fleet builds every image itself from the locked
 # commit (images: source; tacplus-dev/tacplus's pkg/fleet takes an entry with
 # no image there). Then `tacplus fleet build` locks them: fleet.lock and
@@ -40,7 +41,12 @@ write() {
     echo "releases:"
   } > "$out"
   while IFS=$'\t' read -r name repo; do
-    head=$(git -c credential.helper= ls-remote "$repo" refs/heads/main | awk '{ print $1 }') || head=""
+    if [ "$name" = operator ]; then
+      head=$(yq '.operator_commit' "$fleet/images/pins.yaml") || head=""
+      [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { rm -f "$out"; die "invalid images/pins.yaml operator_commit"; }
+    else
+      head=$(git -c credential.helper= ls-remote "$repo" refs/heads/main | awk '{ print $1 }') || head=""
+    fi
     [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { rm -f "$out"; die "cannot read $name's main head ($repo)"; }
     printf '  - name: %s\n    commit: %s\n' "$name" "$head" >> "$out"
     echo "$name: main ${head:0:12}"

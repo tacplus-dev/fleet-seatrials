@@ -33,6 +33,8 @@ export PATH=$goroot/bin:$PATH GOTOOLCHAIN=local GOCACHE=$tmp/go-build GOMODCACHE
 services=$(yq '.services[] | .name + " " + .version + " " + .repo + " " + .commit' "$lock") && [ -n "$services" ] \
   || { fail "fleet.lock lists its services (yq reads them)"; echo "closure: failed"; exit 1; }
 while read -r name version repo commit; do
+  # The dedicated operator build uses cmd/cavalier-operator and go generate.
+  [ "$name" != operator ] || continue
   # A release is v<version>; a main release (pinned, releases.yaml) is main-<12 hex> as it stands.
   [[ "$version" == main-* ]] || version=v$version
   dir=$tmp/$name
