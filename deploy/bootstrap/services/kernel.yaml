@@ -44,6 +44,7 @@ delegates:
           kubernetes_service_account: operator
     - name: tenantecho
       tenant_namespace: /tenants/alpha
+      tid: 741kqltx
       authorized_services:
         - coop
         - eventbus
@@ -55,6 +56,7 @@ delegates:
           kubernetes_service_account: tenantecho-alpha
     - name: tenantecho
       tenant_namespace: /tenants/beta
+      tid: ewqybj38
       authorized_services:
         - coop
         - eventbus
@@ -75,6 +77,7 @@ delegates:
         - https://api.anthropic.com
     - name: doppelganger
       tenant_namespace: /tenants/alpha
+      tid: 741kqltx
       authorized_services:
         - doppelganger
         - eventbus
@@ -86,6 +89,7 @@ delegates:
           kubernetes_service_account: doppelganger-alpha
     - name: doppelganger
       tenant_namespace: /tenants/beta
+      tid: ewqybj38
       authorized_services:
         - doppelganger
         - eventbus
@@ -115,6 +119,7 @@ delegates:
           kubernetes_service_account: redo
     - name: stratum
       tenant_namespace: /tenants/alpha
+      tid: 741kqltx
       authorized_services:
         - eventbus
         - kernel
@@ -125,6 +130,7 @@ delegates:
           kubernetes_service_account: stratum-alpha
     - name: stratum
       tenant_namespace: /tenants/beta
+      tid: ewqybj38
       authorized_services:
         - eventbus
         - kernel

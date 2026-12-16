@@ -7,17 +7,17 @@ registries:
 services:
     - name: kernel
       id: 8
-      version: main-4daa22e6bb87
+      version: main-7147da74df23
       repo: https://github.com/tacplus-dev/kernel.git
-      commit: 4daa22e6bb879ca194bfd0d3089c5ef3873518db
+      commit: 7147da74df232a5a73704f3793f3e4e7d4c08ad8
       contract: https://github.com/tacplus-dev/kernel.git
-      contract_commit: 4daa22e6bb879ca194bfd0d3089c5ef3873518db
+      contract_commit: 7147da74df232a5a73704f3793f3e4e7d4c08ad8
       depends:
         - opa
         - oauth
         - stratum
         - eventbus
-      inputs_digest: 9bf8f5b1631985d855195f18c6052d57edad60f5bc9b48670aed4e20f4683c6d
+      inputs_digest: 6be276fda220ecc35e1e8b717571ad9d727ffd158e83d71ce4544b42e8964227
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -31,7 +31,7 @@ services:
       contract_commit: 309adf35f3f6004efee475a34f458b6f08e27b59
       depends:
         - kernel
-      inputs_digest: 9bf8f5b1631985d855195f18c6052d57edad60f5bc9b48670aed4e20f4683c6d
+      inputs_digest: 6be276fda220ecc35e1e8b717571ad9d727ffd158e83d71ce4544b42e8964227
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -46,7 +46,7 @@ services:
       depends:
         - kernel
         - eventbus
-      inputs_digest: 9bf8f5b1631985d855195f18c6052d57edad60f5bc9b48670aed4e20f4683c6d
+      inputs_digest: 6be276fda220ecc35e1e8b717571ad9d727ffd158e83d71ce4544b42e8964227
       pinned: true
       image_from: fleet
       fleet_built_by: gateway
@@ -60,7 +60,7 @@ services:
       contract_commit: da07e406a3a97f983fcd8b48effedbc268d4d87a
       depends:
         - kernel
-      inputs_digest: 9bf8f5b1631985d855195f18c6052d57edad60f5bc9b48670aed4e20f4683c6d
+      inputs_digest: 6be276fda220ecc35e1e8b717571ad9d727ffd158e83d71ce4544b42e8964227
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -72,7 +72,7 @@ services:
       commit: 70b4b04e275b67db47d64ca8ece732d1aeaa770e
       contract: https://github.com/tacplus-dev/stratum.git
       contract_commit: 70b4b04e275b67db47d64ca8ece732d1aeaa770e
-      inputs_digest: 9bf8f5b1631985d855195f18c6052d57edad60f5bc9b48670aed4e20f4683c6d
+      inputs_digest: 6be276fda220ecc35e1e8b717571ad9d727ffd158e83d71ce4544b42e8964227
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -86,7 +86,7 @@ services:
       contract_commit: a9929eff76fb5150d74329e7ab09bcd23794419a
       depends:
         - kernel
-      inputs_digest: 9d320c29d317acecbd04e4727ef743396ea3df1084caab39a54805033378a52f
+      inputs_digest: 9fb5ea76e7423a5f46a21e4fc084e0dcff4f21ce69c00e103afd10843a928090
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -113,22 +113,22 @@ services:
         - llmproxy
         - eventbus
         - stratum
-      inputs_digest: 181621288d37185eed6993d87872040ddf6f9a04a483edb060cd4dc977c0a7e0
+      inputs_digest: eb16b1183ff2ff6c23d648335c256fc790eef51229f5ab009c1e0586d2cd7a30
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
     - name: tenantecho
       id: 103
-      version: main-bac6de6aff48
+      version: main-46c8b809993a
       repo: https://github.com/tacplus-dev/tenantecho.git
-      commit: bac6de6aff48ffab6b00ec5046a328752c8bc628
+      commit: 46c8b809993a177881e6525ca42314a042f22a33
       contract: https://github.com/tacplus-dev/tenantecho.git
-      contract_commit: bac6de6aff48ffab6b00ec5046a328752c8bc628
+      contract_commit: 46c8b809993a177881e6525ca42314a042f22a33
       depends:
         - coop
         - eventbus
         - stratum
-      inputs_digest: 2ae73d923a823e7ea9d6eab48ec3d16ee7910f7c9d03f1b33ce270f74a3b0c7f
+      inputs_digest: be2bb34ac6c0d696e1c95f756b8a45b3d454f16978ad72a9bbace0e231bf4780
       contribute:
         webapp:
             dir: web
@@ -149,7 +149,7 @@ services:
         - kernel
         - eventbus
         - stratum
-      inputs_digest: c7b020e24f53ba50c8ad7157e97a7ad251da6c9117a2bbb7a09e1445f3886d9c
+      inputs_digest: 5262d753f18a4265d583077adbcaa659ac5baf59d14a66cab6d3c469f2a54ea6
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -163,7 +163,7 @@ services:
       depends:
         - coop
         - eventbus
-      inputs_digest: a36691e4703d26045c715fc2f22f28969b070bcd7d8c4ed60b4fe5d327ba1c2d
+      inputs_digest: 0f6438096b7565b924475f37f1f72e77a30a50e82df17ba99e02bf72106283c1
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -176,17 +176,17 @@ services:
       contract_commit: cd5b9aad17f0f39c11512712fbc3b4230ebcffaf
       depends:
         - kernel
-      inputs_digest: 692e32970d7963ea8986f87d71f1c4139146e5827c71bfc017f30d3ae19f6d5b
+      inputs_digest: 9dc5b06b1805b2ec566c8b9bd1fba21fdfd551888759e414c8abe9b4dfcd63ef
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
     - name: operator
       id: 47
-      version: main-98ea6cdc117e
+      version: main-be8122b6d655
       repo: https://github.com/tacplus-dev/operator.git
-      commit: 98ea6cdc117e2ea617b8e94b9d7ad526119f0bed
+      commit: be8122b6d6552dc671d1bc999adca9488a4c2ab2
       contract: https://github.com/tacplus-dev/operator.git
-      contract_commit: 98ea6cdc117e2ea617b8e94b9d7ad526119f0bed
+      contract_commit: be8122b6d6552dc671d1bc999adca9488a4c2ab2
       depends:
         - kernel
         - oauth
@@ -197,7 +197,7 @@ services:
         - redo
         - llmproxy
         - coop
-      inputs_digest: 9bf8f5b1631985d855195f18c6052d57edad60f5bc9b48670aed4e20f4683c6d
+      inputs_digest: 6be276fda220ecc35e1e8b717571ad9d727ffd158e83d71ce4544b42e8964227
       pinned: true
       image_from: fleet
       fleet_built_by: images-source

@@ -6,7 +6,7 @@
 # No image: the fleet builds every image from the commit (images: source).
 releases:
   - name: kernel
-    commit: 4daa22e6bb879ca194bfd0d3089c5ef3873518db
+    commit: 7147da74df232a5a73704f3793f3e4e7d4c08ad8
   - name: opa
     commit: 309adf35f3f6004efee475a34f458b6f08e27b59
   - name: gateway
@@ -22,7 +22,7 @@ releases:
   - name: doppelganger
     commit: 2de03342f4717873485b079145f417b6761e5cc5
   - name: tenantecho
-    commit: bac6de6aff48ffab6b00ec5046a328752c8bc628
+    commit: 46c8b809993a177881e6525ca42314a042f22a33
   - name: coop
     commit: d94c26933bdea427d1ce11baa613b46ee4fcba2b
   - name: pigeonhost
@@ -30,4 +30,4 @@ releases:
   - name: redo
     commit: cd5b9aad17f0f39c11512712fbc3b4230ebcffaf
   - name: operator
-    commit: 98ea6cdc117e2ea617b8e94b9d7ad526119f0bed
+    commit: be8122b6d6552dc671d1bc999adca9488a4c2ab2
