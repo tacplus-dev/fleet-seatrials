@@ -38,10 +38,8 @@
 # variable gives a new one. Kernel polls the override and installs it; nothing
 # restarts.
 #
-# Apple: the .p8 key's PEM text goes into the oauth-pipeline-secrets Secret
-# (apple_signin_key_p8), which reaches oauth as an environment variable, so
-# oauth is restarted to read it, before the override names Apple, and only
-# when the key differs from the one in place.
+# Apple: the UniConfig operator owns the key and the OAuth rollout. Only
+# legacy deployments need this script to update the Secret and restart oauth.
 #
 # The test IdP (#27, test-idp/): each provider whose issuer is one of its realms
 # gets the client secret derived from TEST_IDP_CLIENT_SEED for that realm
@@ -54,6 +52,7 @@
 # with it. So a provider whose credential is not in place is written with
 # enable: false, and turns on with the run that supplies it.
 set -euo pipefail
+set +x
 here=$(cd "$(dirname "$0")/.." && pwd)
 ns=${NAMESPACE:-$("$here/deploy/namespaces.sh" platform)}   # oauth's: the platform namespace
 [ $# -eq 0 ] || { echo "usage: $0 (the secrets come from FLEET_* variables; see the header)" >&2; exit 2; }
@@ -112,6 +111,34 @@ fi
 if [ -n "${TEST_IDP_CLIENT_SEED:-}" ] && [ "${#TEST_IDP_CLIENT_SEED}" -lt 32 ]; then
   refuse "TEST_IDP_CLIENT_SEED is shorter than 32 characters"
 fi
+# A manual sign-in job need not have the digest used to deploy the fleet.
+# Check the deployed operator and OAuth templates together. During a partial
+# cutover neither job should guess which one owns the key.
+owner=$(kubectl -n "$ns" get deployment schematic-operator oauth0 -o json | jq -er '
+  (.items[] | select(.metadata.name == "schematic-operator") | .spec.template.spec.volumes) as $volumes |
+  any($volumes[]; .secret.secretName == "uni-config") as $uni |
+  any($volumes[]; .name == "config-bundle" or .configMap.name == "schematic-operator-config") as $legacy |
+  .items[] | select(.metadata.name == "oauth0") |
+  (.spec.template.metadata.annotations // {} | has("checksum/secrets")) as $roll |
+  if $uni and $roll and ($legacy | not) then "operator"
+  elif $legacy and ($uni or $roll | not) then "pipeline"
+  else empty end') || refuse "cannot determine Apple key ownership" "check the operator and OAuth rollout"
+if [ "$owner" = operator ]; then
+  echo "apple: UniConfig owns the key and the OAuth rollout"
+  apple_key=
+  # A successful rollout of the old generation says nothing about a newly
+  # applied document. Compare the exact key bytes, including withdrawal.
+  desired=$({
+    kubectl -n "$ns" get secret uni-config -o jsonpath='{.data.uni-config}' |
+      base64 -d | yq -o=json '.operator |= from_yaml' - |
+      jq -er '.operator.topology.oauth_nodes as $n |
+        select($n | type == "number" and . > 0 and . == floor) |
+        "\($n):\((.secrets.oauth_apple_signin_key_p8 // "") | @base64)"'
+  } 2>/dev/null) || refuse "cannot read the applied UniConfig" "check the mounted document"
+  nodes=${desired%%:*}
+elif [ "$owner" != pipeline ] || [ -n "${UNI_CONFIG_DIGEST:-}" ]; then
+  refuse "unexpected Apple key owner" "finish the operator and OAuth rollout"
+fi
 if [ -n "$apple_key" ]; then
   [ -f "$apple_key" ] && grep -q "BEGIN PRIVATE KEY" "$apple_key" ||
     refuse "FLEET_APPLE_KEY_P8 is not a file variable holding a .p8 PEM key"
@@ -131,9 +158,27 @@ if [ -n "$apple_key" ]; then
 fi
 # Whether oauth has an Apple key to use, from this run or an earlier one.
 apple_ready=false
-if [ -n "$(kubectl -n "$ns" get secret oauth-pipeline-secrets -o jsonpath='{.data.apple_signin_key_p8}' 2>/dev/null)" ]; then
-  apple_ready=true
+if current=$(kubectl -n "$ns" get secret oauth-pipeline-secrets -o jsonpath='{.data.apple_signin_key_p8}' 2>/dev/null); then
+  if [ -n "$current" ]; then apple_ready=true; fi
+elif [ "$owner" = operator ]; then
+  refuse "OAuth Apple key is unreadable" "check the UniConfig rollout before updating sign-in providers"
 fi
+
+if [ "$owner" = operator ]; then
+  [ "$current" = "${desired#*:}" ] ||
+    refuse "OAuth has not received the applied Apple key" "wait for the operator to reconcile"
+  # Match operator/pkg/helm.WithServiceSecrets: a single JSON byte-map entry.
+  # Even after the Secret changes, a previous pod template can still be ready.
+  checksum=$(printf '{"apple_signin_key_p8":"%s"}' "$current" | sha256sum | cut -d' ' -f1)
+  for ((i=0; i<nodes; i++)); do
+    marker=$(kubectl -n "$ns" get deployment "oauth$i" -o jsonpath='{.spec.template.metadata.annotations.checksum/secrets}' 2>/dev/null) &&
+      [ "$marker" = "$checksum" ] ||
+      refuse "oauth$i has not adopted the Apple key" "wait for the operator to update the pod template"
+    kubectl -n "$ns" rollout status "deployment/oauth$i" --timeout=180s >/dev/null ||
+      refuse "OAuth rollout is not ready" "finish the rollout before updating sign-in providers"
+  done
+fi
+unset current desired
 
 yq -o=json '.providers' "$here/deploy/bootstrap/services/oauth.yaml" > "$tmp/bundle.json"
 # The test IdP's providers: {name: secret} for each whose realm answers now.

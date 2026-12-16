@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Copyright (c) 2026 Jody Scott
 # SPDX-License-Identifier: Apache-2.0
+# Requires Linux with tmpfs at /dev/shm and GNU stat for UniConfig expansion.
 #
 # Run both offline renders with the real operator. A uni-only gateway setting
 # changes the same kernel Secret as the public routes, which must still fail.
@@ -27,17 +28,24 @@ sed -n '/^Result  Check  Owner$/,$p' "$tmp/log" > "$tmp/summary"
 while IFS= read -r finding; do
   grep -Fq -- "$finding" "$tmp/summary" || fail "missing summary finding: $finding"
 done <<'FINDINGS'
+OK  fleet supplies explicit runtime memory budgets  fleet
 REFUSED  assemble with tenants/alpha  kernel
 OK  validate services.kernel.trace_roles  operator (KernelSourceConfig)
 OK  today carries trace_roles into kernel-0-config  operator (KernelSourceConfig)
-REFUSED  validate without secret_versions.crypto  operator (Jody's Q4
+OK  validate without secret_versions.crypto  operator (Jody's Q4
+SAME  version metadata leaves the workload render unchanged  operator
 DIFFERS  Secret/tac-seatrials/kernel-0-config namespace.rego loses four tenant rules  kernel
 DIFFERS  StatefulSet/tac-seatrials/kernel pod template checksum/config-0 follows config.yaml  operator
+DIFFERS  only UniConfig supplies the OAuth rollout checksum  operator
 SAME  all other manifest fields  fleet
 OK  Apple key unrendered and both oauth pods reference oauth-pipeline-secrets  operator + fleet (signin-secrets.sh)
+DIFFERS  Apple key rotation changes only the OAuth pod checksum  operator
 DIFFERS  tenant-routing lists four rules today and zero from uni-config  kernel
 DIFFERS  four routed sign-ins lose their tenant and negative probes have no tenant  kernel
 SAME  Entra re-auth with origin_tid still has no tenant  kernel
+SAME  seatrials staging preserves all four routes and OPA policy paths and bytes  fleet
+SAME  a different Apple key leaves the public digest unchanged  operator
+OK  both renders carry only permitted runtime env names and no envFrom  operator (operator#17)
 DIFFERS  gateway image edit changes both digests and only gateway objects  fleet
 FINDINGS
 
@@ -56,6 +64,19 @@ cat > "$tmp/expected" <<'RULES'
 /tenants/beta https://login.microsoftonline.com/common/v2.0 tid ec3604c3-01c7-4537-aa2b-c39874000664
 RULES
 cmp -s "$tmp/expected" "$tmp/rules" || fail 'namespace.rego diff must show the four removed rules'
+
+# Every fixture claim must be probed exactly once against each other fixture
+# issuer, with no tenant in either render.
+pairs=0
+while read -r _ issuer key value; do
+  while read -r _ other _; do
+    [[ "$other" = "$issuer" ]] && continue
+    pairs=$((pairs + 1))
+    [[ "$(grep -Fxc -- "$other $key=$value | no tenant | no tenant" "$tmp/log")" = 1 ]] ||
+      fail "cross-provider pair must be probed once with no tenant: $other $key=$value"
+  done < "$tmp/expected"
+done < "$tmp/expected"
+[[ $pairs = 12 ]] || fail "expected 12 cross-provider pairs, checked $pairs"
 
 run 1 1 "$tmp/edited"
 grep -Fxq 'UNEXPECTED  Secret/tac-seatrials/kernel-0-config stringData config.yaml ["configs","gateway_config","health_poll_interval_seconds"]' \

@@ -24,6 +24,10 @@ case "$*" in
   # The fleet's Java and Rust services are themselves; every other one is Go.
   "clone -q "*) mkdir -p "$4"
     case "$3" in */kernel.git|*/eventbus.git|*/stratum.git) l=java ;; */gateway.git|*/oauth.git|*/llmproxy.git) l=rust ;; *) l=go ;; esac
+    if [[ "$3" == */operator.git ]]; then
+      mkdir -p "$4/proto/services"
+      echo "package operatorv1;" > "$4/proto/services/uniconfig.proto"
+    fi
     echo "language: $l" > "$4/tacplus.yaml" ;;
   *"checkout -q"*) ;;
   *) echo "unexpected git $*" >&2; exit 3 ;;
@@ -40,6 +44,9 @@ case "$*" in
   "builds submit "*)
     for a in "$@"; do case "$a" in --substitutions=*|_REGISTRY=*) s=$a ;; esac; done
     svc=${s#*_SERVICE=}; svc=${svc%%,*}
+    if [ "$svc" = operator ] && cmp -s "$3/proto/services/uniconfig.proto" "$3/.fleet/proto/services/uniconfig.proto"; then
+      echo "operator UniConfig staged" >> "$STUB_LOG"
+    fi
     [ ! -f "$3/.gcloudignore" ] || echo "gcloudignore $svc $(tr '\n' ' ' < "$3/.gcloudignore")" >> "$STUB_LOG"
     echo "build-$svc" ;;
   "artifacts docker images describe "*/schematic/gateway@sha256:*)
@@ -64,7 +71,7 @@ chmod +x "$work/bin/"*
 # Exercise legacy standalone builds even when the checkout has a fleet gateway.
 mkdir -p "$work/legacy/images" "$work/legacy/build"
 cp "$here/"{build.sh,pins.yaml,*.cloudbuild.yaml,tacplus-build.Dockerfile} "$work/legacy/images/"
-ln -s "$here/../build/proto" "$work/legacy/build/proto"
+cp -R "$here/../build/proto" "$work/legacy/build/proto"
 awk '/^[^[:space:]#]/ { skip = /^gateway:/ } !skip' "$here/../fleet.lock" > "$work/legacy/fleet.lock"
 failures=0
 run() { # NAME WANT(pass|fail) [VAR=VALUE...]
@@ -79,7 +86,7 @@ run() { # NAME WANT(pass|fail) [VAR=VALUE...]
   echo "ok   $name"
 }
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2], want [$3]"; failures=$((failures + 1)); fi; }
-services=$(grep -c '^    - name: ' "$here/../fleet.lock")
+services=$(awk '/^    - name: / && $3 != "operator" { n++ } END { print n }' "$here/../fleet.lock")
 builds=$((services + 1))   # and the operator's (#76)
 
 run "without WAIT it returns after submitting" pass &&
@@ -119,7 +126,7 @@ status=$?
 # the tree whose pins.yaml says PLATFORMS_LINE.
 platforms_run() { # PLATFORMS_LINE ARGS... -> build.sh's output; the gcloud calls in $work/log
   local tree=$work/tree; rm -rf "$tree"
-  mkdir -p "$tree/images" "$tree/build/proto"
+  mkdir -p "$tree/images" "$tree/build/proto/services"
   cp "$here/build.sh" "$here/gateway.sh" "$here/service.cloudbuild.yaml" \
     "$here/tacplus-build.cloudbuild.yaml" "$here/tacplus-build.Dockerfile" "$tree/images/"
   cp "$work/legacy/fleet.lock" "$here/../build.lock" "$tree/"
@@ -391,6 +398,7 @@ operator_subst() { # NAME -> its value in the operator's build
   grep -m1 '^builds submit .*_SERVICE=operator,' "$work/log" | tr ',' '\n' | sed -n "s/^$1=//p" | cut -d' ' -f1
 }
 op_fp() { platforms_run "platforms: [arm64]" fingerprint | awk '$1 == "operator" { print $2 }'; }
+check "one operator fingerprint even with the operator contract in the lock" "$(op_fp | wc -l | tr -d ' ')" 1
 fp_operator=$(op_fp)
 [[ "$fp_operator" =~ ^[0-9a-f]{12}$ ]] && echo "ok   fingerprint prints the operator's" ||
   { echo "FAIL fingerprint prints no operator fingerprint: [$fp_operator]"; failures=$((failures + 1)); }
@@ -408,6 +416,7 @@ check "the service build runs _GO_GENERATE, for Go, before it builds" \
 STUB_SERVICE_TAGS="fp-$fp_operator" platforms_run "platforms: [arm64]" changed > /dev/null
 check "changed, the operator image built: it is not built again" "$(operator_subst _SERVICE)" ""
 platforms_run "platforms: [arm64]" operator > /dev/null
+check "operator: the image receives its local UniConfig schema" "$(grep -c '^operator UniConfig staged$' "$work/log")" 1
 check "operator: the operator alone, after the build image" "$(submits) / $(built_services)" \
   "tacplus-build.cloudbuild.yaml service.cloudbuild.yaml / operator"
 # Its upload is the checkout less .git, by a .gcloudignore of its own: gcloud otherwise leaves out what the
@@ -418,6 +427,11 @@ for change in "pins.yaml|s/^operator_commit: .*/operator_commit: 000000000000000
               "pins.yaml|s/^tacplus_commit: .*/tacplus_commit: 0000000000000000000000000000000000000000/" \
               "pins.yaml|s/^tacplus_version: .*/tacplus_version: v9.9.9-seatrials-heads/"; do
   tree=$work/tree2; rm -rf "$tree"; cp -R "$work/tree" "$tree"; sed -i "${change#*|}" "$tree/images/pins.yaml"
+  if [[ "$change" == *operator_commit* ]]; then
+    out=$(env PATH="$work/bin:$PATH" STUB_LOG=/dev/null "$tree/images/build.sh" fingerprint 2>&1)
+    [[ "$out" == *"operator_commit differs"* ]] || { echo "FAIL operator contract and pin must match"; failures=$((failures + 1)); }
+    sed -i '/^    - name: operator$/,/^      commit:/s/^      commit: .*/      commit: 0000000000000000000000000000000000000000/' "$tree/fleet.lock"
+  fi
   fp=$(env PATH="$work/bin:$PATH" STUB_LOG=/dev/null "$tree/images/build.sh" fingerprint 2>&1 | awk '$1 == "operator" { print $2 }')
   [ -n "$fp" ] && [ "$fp" != "$fp_operator" ] && echo "ok   ${change#*|} changes the operator's fingerprint" ||
     { echo "FAIL ${change#*|} leaves the operator's fingerprint [$fp]"; failures=$((failures + 1)); }

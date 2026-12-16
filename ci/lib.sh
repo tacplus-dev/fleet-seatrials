@@ -80,6 +80,23 @@ ci_entra() {
   echo "entra: signed in to Graph as $client_id through GitLab OIDC"
 }
 
+# The private job stages the same installation ID in services/kernel.yaml
+# for both jobs. Never fall back to the legacy render if diff's report is absent.
+ci_uniconfig() {
+  if [ "$1" = apply ]; then
+    [[ ${RENDER_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ && ${UNI_CONFIG_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]] ||
+      { echo "refused: apply requires RENDER_DIGEST and UNI_CONFIG_DIGEST from diff" >&2; return 1; }
+  fi
+  SCHEMATIC_OPERATOR_DIR="$fleet/deploy/bootstrap" "$fleet/deploy/uniconfig.sh" inputs
+}
+
+# The two writers each truncate their output. Publish only their public digests.
+ci_diff() {
+  RENDER_DIGEST_OUT="$ci_tmp/render.env" UNI_CONFIG_DIGEST_OUT="$ci_tmp/uni.env" "$fleet/deploy/diff.sh" || return 1
+  grep -Ex 'RENDER_DIGEST=sha256:[0-9a-f]{64}' "$ci_tmp/render.env" > "$CI_PROJECT_DIR/render.env" || return 1
+  grep -Ex 'UNI_CONFIG_DIGEST=sha256:[0-9a-f]{64}' "$ci_tmp/uni.env" >> "$CI_PROJECT_DIR/render.env"
+}
+
 # ci_kube: kubectl on the cluster seatrials deploys to (CLUSTER in ZONE: dev,
 # in tacplus-dev), as the deploy service account. Every job calls it in an &&
 # list, where errexit is off, so it returns on its own failures: no credentials

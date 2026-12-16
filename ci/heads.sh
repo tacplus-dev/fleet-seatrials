@@ -71,7 +71,7 @@ owner_of() { local r=${1%/}; r=${r%.git}; r=${r#*://}; r=${r#*/}; echo "$r"; }
 # lock_services FILE: "<service> <repo> <commit> <version>" a line, a fleet.lock's services in order.
 lock_services() {
   awk '
-    /^    - name: / { if (n) print n, r, c, v; n = $3; r = c = v = "" }
+    /^    - name: / { if (n) print n, r, c, v; n = ($3 == "operator" ? "" : $3); r = c = v = "" }
     n && $1 == "repo:" { r = $2 } n && $1 == "commit:" { c = $2 } n && $1 == "version:" { v = $2 }
     /^[a-z]/ && n { print n, r, c, v; n = "" }
     END { if (n) print n, r, c, v }' "$1"
@@ -106,8 +106,9 @@ resolve() {
       [ "$s" != tacplus ] || continue
       printf '  - name: %s\n    commit: %s\n' "$s" "$c"
       [ "$i" = - ] || printf '    image: %s\n' "$i"
-    done < "$tmp/records"; } > "$overlay/releases.yaml"
-  grep -q '^  - name:' "$overlay/releases.yaml" || sed -i 's/^releases:$/releases: []/' "$overlay/releases.yaml"
+    done < "$tmp/records"
+    printf '  - name: operator\n    commit: %s\n' "$operator"
+  } > "$overlay/releases.yaml"
   while read -r s c i; do
     case $s:$c:$i in
       tacplus:*) ;;

@@ -18,7 +18,9 @@
 #   deploy/checks.sh opa CONFIGS   # the rendered routing policy (CONFIGS: the configs/
 #                                  # directory `schematic-operator generate` writes) sends each
 #                                  # tenant's claim matcher to that tenant, and nothing else
-#   deploy/checks.sh all [CONFIGS] # all of the above (opa only with CONFIGS)
+#   deploy/checks.sh all [CONFIGS] # all checks including env (opa only with CONFIGS)
+#   deploy/checks.sh env           # no container of the fleet's pods has an env
+#                                  # var outside the runtime allowlist, or any envFrom (#28)
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 host=${SEATRIALS_HOST:-seatrials.tacplus.dev}
@@ -145,6 +147,69 @@ check_tenant_pods() {
   done < <("$here/deploy/namespaces.sh")
 }
 
+# SECRETS_PATH names the mount. Runtime tuning is scoped separately to
+# consumers of operator.runtime_memory, never arbitrary container names.
+env_allow='SECRETS_PATH'
+
+# check_env: each container, init container and ephemeral container (a debug container added to a running pod,
+# which no render holds) of the fleet's pods has only allowlisted env names and no envFrom (a
+# Secret's or ConfigMap's keys, which no allowlist bounds). Only the restore namespace can be empty.
+# Check runtime tuning literals against the rendered format. Never print values.
+check_env() {
+  local ns namespaces
+  if ! namespaces=$("$here/deploy/namespaces.sh") || [ -z "$namespaces" ]; then
+    bad "env: cannot list fleet namespaces"; return
+  fi
+  check_namespace_env "$namespace"
+  while read -r ns; do
+    [ -n "$ns" ] && [ "$ns" != "$namespace" ] || continue
+    check_namespace_env "$ns"
+  done <<<"$namespaces"
+}
+
+check_namespace_env() {
+  local ns=$1 json total found
+  if ! json=$(kubectl get pods -n "$ns" -o json 2>/dev/null); then
+    bad "env: pods cannot be read in $ns"; return
+  fi
+  if ! total=$(jq -es '
+    if length == 1 and (.[0] | type == "object" and (.items | type == "array"))
+    then .[0].items | length
+    else error("invalid pod list")
+    end' <<<"$json" 2>/dev/null); then
+    bad "env: invalid pod list"; return
+  fi
+  if [ "$total" -eq 0 ]; then
+    if [ "$ns" = "$namespace-00000002" ]; then
+      good "env: no pods expected in $ns"; return
+    fi
+    bad "env: no pods found in $ns"; return
+  fi
+  if ! found=$(jq -L "$here/deploy" -r --arg allow "$env_allow" '
+    include "runtime-env";
+    def named: type == "object" and (.name | type == "string" and length > 0);
+    def optional_array: if . == null or type == "array" then . // [] else error("invalid array") end;
+    ($allow | split(" ")) as $ok | .items[]
+    | if (.metadata | named | not) or (.spec.containers | type != "array" or length == 0)
+      then error("invalid pod")
+      else .
+      end
+    | .metadata.name as $pod
+    | (.spec.containers | map(.name)) as $apps
+    | ((.spec.initContainers | optional_array) + .spec.containers + (.spec.ephemeralContainers | optional_array))[]
+    | if named then . else error("invalid container") end
+    | .name as $c
+    | ((.env | optional_array)[] | if named then . else error("invalid env entry") end
+       | select((($c | IN($apps[])) and runtime_memory_env($c)) | not) | select(.valueFrom != null or (.name | IN($ok[]) | not)) | "\($pod)/\($c): \(.name)\(if .valueFrom != null then " (valueFrom)" else "" end)"),
+      (select((.envFrom | optional_array) | length > 0) | "\($pod)/\($c): envFrom")' <<<"$json" 2>/dev/null); then
+    bad "env: invalid pod list"; return
+  fi
+  if [ -n "$found" ]; then
+    bad "env: outside the allowlist ($env_allow and scoped runtime memory) in $ns:"; sed 's/^/       /' <<<"$found"; return
+  fi
+  good "env: every container's env is within the allowlist ($env_allow and scoped runtime memory) in $ns"
+}
+
 check_cert() {
   local pem
   pem=$(openssl s_client -connect "$host:443" -servername "$host" -verify_hostname "$host" \
@@ -230,7 +295,8 @@ case "${1:-}" in
   jwks) check_jwks ;;
   signin) check_signin ;;
   opa) [ -n "${2:-}" ] || { echo "usage: $0 opa CONFIGS_DIR" >&2; exit 2; }; check_opa "$2" ;;
-  all) check_pods pods "$namespace"; check_tenant_pods; check_cert; check_jwks; check_signin; [ -z "${2:-}" ] || check_opa "$2" ;;
-  *) echo "usage: $0 pods | tenant-pods | cert | jwks | signin | opa CONFIGS_DIR | all [CONFIGS_DIR]" >&2; exit 2 ;;
+  all) check_pods pods "$namespace"; check_env; check_tenant_pods; check_cert; check_jwks; check_signin; [ -z "${2:-}" ] || check_opa "$2" ;;
+  env) check_env ;;
+  *) echo "usage: $0 pods | tenant-pods | cert | jwks | signin | opa CONFIGS_DIR | all [CONFIGS_DIR] | env" >&2; exit 2 ;;
 esac
 exit "$failed"

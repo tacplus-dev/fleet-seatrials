@@ -23,8 +23,20 @@
 # (#75). It names those objects instead, by name only. The digest is still the
 # whole render's.
 #
+# With UNI_CONFIG_DIGEST_OUT set (or UNI_CONFIG_DIGEST in the apply job's
+# repeat diff) it first assembles the uni-config in memory,
+# validates it and records its digest there (deploy/uniconfig.sh, #28), and
+# fails before any render when it does not validate.
+# The selected render reads the validated document on stdin, including
+# the operator-generated sign-in policy from the current fleet inputs.
+#
 #   deploy/diff.sh     # exit 0: the diff ran (changes or not)
 set -euo pipefail
+[ -z "${UNI_CONFIG_DIGEST+set}" ] || [ -n "$UNI_CONFIG_DIGEST" ] ||
+  { echo "refused: UNI_CONFIG_DIGEST is set but empty; cannot repeat the validated diff" >&2; exit 1; }
+[ -z "${UNI_CONFIG_DIGEST_OUT+set}" ] || [ -n "$UNI_CONFIG_DIGEST_OUT" ] ||
+  { echo "refused: UNI_CONFIG_DIGEST_OUT is set but empty; cannot record the public digest" >&2; exit 1; }
+uni=${UNI_CONFIG_DIGEST_OUT:-}${UNI_CONFIG_DIGEST:-}
 here=$(cd "$(dirname "$0")/.." && pwd)
 export SCHEMATIC_OPERATOR_DIR="$here/deploy/bootstrap"
 export SCHEMATIC_LOCAL_IMAGES=${REGISTRY:-us-central1-docker.pkg.dev/tacplus-dev/seatrials}
@@ -33,13 +45,23 @@ ctx=$(kubectl config current-context)
 want_ctx=gke_${GCP_PROJECT:-tacplus-dev}_${ZONE:-us-central1-a}_${CLUSTER:-dev}
 [ "$ctx" = "$want_ctx" ] || { echo "kube context is $ctx, not $want_ctx, the cluster seatrials deploys to" >&2; exit 1; }
 
-tmp=$(mktemp -d)
+if [ -n "$uni" ]; then
+  tmp=$(mktemp -d /dev/shm/fleet-diff.XXXXXXXX)
+else
+  tmp=$(mktemp -d)
+fi
 trap 'rm -rf "$tmp"' EXIT
 # The render is by digest: images.yaml names each service's image of the lock's fingerprint, so a new image changes
 # its pod template and the pods roll (by :local alone they never did: deploy AE ran gateway 0.2.0 on a 0.3.1 lock,
 # #73, #99). It fails while the registry lacks one: the images job builds them first.
 "$here/images/build.sh" digests > "$here/deploy/bootstrap/images.yaml"
-(cd "$here" && "$operator" apply --dry-run) > "$tmp/manifest.yaml"
+if [ -n "$uni" ]; then
+  OPERATOR="$operator" "$here/deploy/uniconfig.sh" render > "$tmp/manifest.yaml"
+  # kubectl diff stages both sets of objects, including Secrets, under TMPDIR.
+  export TMPDIR="$tmp"
+else
+  (cd "$here" && "$operator" apply --dry-run) > "$tmp/manifest.yaml"
+fi
 digest=sha256:$(sha256sum < "$tmp/manifest.yaml" | cut -d' ' -f1)
 echo "render $digest"
 if [ -n "${RENDER_DIGEST:-}" ] && [ "$digest" != "$RENDER_DIGEST" ]; then
@@ -82,7 +104,7 @@ if [ "$status" -gt 1 ] && grep -q "$forbidden" "$tmp/diff.err" && ! grep -v "$fo
   KUBECTL_EXTERNAL_DIFF="$here/deploy/diff-names.sh" kubectl diff -f "$tmp/rest.yaml" 2> "$tmp/diff.err" || status=$?
   [ "$status" -gt 1 ] || status=1
 fi
-[ ! -s "$tmp/diff.err" ] || cat "$tmp/diff.err" >&2
+[ -n "$uni" ] || [ ! -s "$tmp/diff.err" ] || cat "$tmp/diff.err" >&2
 case "$status" in
   0) echo "no difference: the render matches the cluster" ;;
   1) ;;

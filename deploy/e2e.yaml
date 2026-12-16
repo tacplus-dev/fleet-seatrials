@@ -36,6 +36,10 @@ tests:
     what: every pod of the fleet's platform namespace is Ready, and each of its Deployments and StatefulSets has the replicas it wants Ready
     owner: tacplus-dev/operator
     run: deploy/checks.sh pods
+  - name: platform/runtime-env
+    what: platform, tenant, people and restore pods carry only permitted runtime settings and no envFrom
+    owner: tacplus-dev/operator
+    run: deploy/checks.sh env
   # Each tenant's Stratum, doppelganger and tenantecho, and people's Stratum (#85). The deploy account reads the
   # tenant namespaces once deploymentproxy binds it there; until then the item waits, saying so.
   - name: tenants/pods-ready

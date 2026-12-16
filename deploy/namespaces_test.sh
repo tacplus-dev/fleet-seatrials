@@ -40,6 +40,8 @@ tac-seatrials-00000002
 tac-seatrials-741kqltx
 tac-seatrials-ewqybj38" "$seatrials"
 run "platform: the platform namespace alone" pass tac-seatrials "$seatrials" platform
+run "empty document is not a legacy deployment" fail "refused" ""
+run "blank namespace is refused" fail "refused" 'namespace: " "'
 run "no deployment: the one legacy namespace" pass schematic 'tenants: [alpha, beta]'
 run "no deployment, a namespace: that namespace" pass fleet 'namespace: fleet
 tenants: [alpha]'

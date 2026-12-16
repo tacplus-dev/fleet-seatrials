@@ -4,7 +4,8 @@
 #
 # Compare the two fleet renders offline at the operator pin (operator#17).
 # Keys are ephemeral. Service image digests are fixtures derived from fleet.lock.
-# Exit 0 includes the known refusals and missing routes. Any other delta fails.
+# Exit 0 includes the known refusals, the missing routes and no unexpected environment
+# inputs (#28). Any other delta fails.
 #
 # Needs bin/schematic-operator (or OPERATOR), yq v4, jq, openssl and opa.
 # The optional chart check also needs helm and the pinned operator checkout.
@@ -48,8 +49,20 @@ today=$tmp/today
 uni=$tmp/uni
 mkdir "$today" "$uni"
 git -C "$here" archive HEAD:deploy/bootstrap | tar -x -C "$today"
+# Set a synthetic installation ID before copying the baseline services into the UniConfig fixture.
+yq -i '.cluster_id = "fixture-cluster"' "$today/services/kernel.yaml"
+# Seatrials supplies all six budgets explicitly. An operator with no runtime
+# tuning fields must not silently replace a configured deployment at cutover.
+check 'fleet supplies explicit runtime memory budgets'
+yq -o=json '.runtime_memory' "$today/operator.yaml" |
+  jq -e '[.kernel_heap_mib, .eventbus_heap_mib, .stratum_heap_mib, .java_initial_mib,
+          .redo_limit_mib, .blobstore_limit_mib] | all(type == "number" and . > 0)' >/dev/null
+result OK
 cp -R "$today/operator.yaml" "$today/services" "$uni/"
 export SCHEMATIC_LOCAL_IMAGES=example.invalid/seatrials
+# The direct renders need the registry that uniconfig.sh stages for the
+# deployment. The operator reads it from the document, never the environment.
+yq -i '.local_images = strenv(SCHEMATIC_LOCAL_IMAGES)' "$uni/operator.yaml"
 export SCHEMATIC_OPERATOR_DIR=$today
 fqdn=$(yq -er '.fqdn' "$today/operator.yaml")
 gateways=$(yq -er '.topology.gateway_nodes // 1' "$today/operator.yaml")
@@ -125,11 +138,14 @@ fi
 check 'validate without secret_versions.crypto' "$versions"
 mv "$uni/secret-versions.yaml" versions.yaml
 assemble "$uni" > unversioned.yaml
-refusal 'secret_versions.crypto is required' "$operator" validate - < unversioned.yaml
-mv versions.yaml "$uni/secret-versions.yaml"
+"$operator" validate - < unversioned.yaml >/dev/null
+yq -e '(.secret_versions // .secretVersions // {}) | length == 0' unversioned.yaml >/dev/null
+result OK
 
 check 'assembled document validates' operator
+mv versions.yaml "$uni/secret-versions.yaml"
 assemble "$uni" > uc.yaml
+yq -e '(.secret_versions // .secretVersions // {}) | length == 2' uc.yaml >/dev/null
 "$operator" validate - < uc.yaml >/dev/null
 result OK
 render_uni() {
@@ -140,6 +156,15 @@ check 'render the two deployment manifests'
 "$operator" apply --dry-run > today.yaml
 mkdir fresh
 render_uni "$tmp/fresh" uc.yaml > uni.yaml
+result OK
+
+check 'version metadata leaves the workload render unchanged' operator
+mkdir unversioned
+render_uni "$tmp/unversioned" unversioned.yaml > unversioned-render.yaml
+cmp -s uni.yaml unversioned-render.yaml
+result SAME
+
+check 'index the two deployment manifests'
 index_objects today.yaml > today.json
 index_objects uni.yaml > uni.json
 
@@ -210,6 +235,14 @@ field_diffs() {
     diffs($a[0]; $b[0]; []) |
     if $prefix == "" then .[0] + " " + (.[1:] | tojson) else $prefix + tojson end'
 }
+oauth="Deployment/$ns/oauth0"
+check 'only UniConfig supplies the OAuth rollout checksum' operator
+jq -e --arg id "$oauth" '.[$id].spec.template.metadata.annotations | has("checksum/secrets") | not' today.rest >/dev/null
+jq -e --arg id "$oauth" '.[$id].spec.template.metadata.annotations["checksum/secrets"] | test("^[0-9a-f]{64}$")' uni.rest >/dev/null
+jq --arg id "$oauth" 'del(.[$id].spec.template.metadata.annotations["checksum/secrets"])' uni.rest > checked.rest
+mv checked.rest uni.rest
+result DIFFERS
+
 check 'all other manifest fields'
 field_diffs today.rest uni.rest > unexpected
 if [ -s unexpected ]; then
@@ -227,19 +260,35 @@ check 'Apple key unrendered and both oauth pods reference oauth-pipeline-secrets
 # The environment strips the final LF. Look for a unique PEM body line (also
 # catches indented/escaped PEM) and both possible base64 encodings.
 has_no_apple_key() {
-  jq -Rse --rawfile pem apple.p8 '
+  jq -Rse --rawfile pem "${2:-apple.p8}" '
     . as $text | ($pem | rtrimstr("\n")) as $key |
     all(($key | split("\n")[1]), ($key | @base64), ($pem | @base64);
         . as $needle | $text | contains($needle) | not)' "$1" >/dev/null
 }
 yq -o=json '.secrets.oauth_apple_signin_key_p8' uc.yaml |
   jq -e --rawfile pem apple.p8 '. == ($pem | rtrimstr("\n"))' >/dev/null
+# The manual sign-in job uses the applied document and the template's
+# checksum to distinguish a ready old generation from a reconciled key.
+yq -o=json '.operator |= from_yaml' uc.yaml | jq -e '.operator.topology.oauth_nodes == 1' >/dev/null
+expected=$(yq -o=json '.secrets.oauth_apple_signin_key_p8' uc.yaml | jq -cj '{apple_signin_key_p8:@base64}' | hash)
+[[ "$expected" = "$(jq -r --arg ns "$ns" '.["Deployment/"+$ns+"/oauth0"].spec.template.metadata.annotations["checksum/secrets"]' uni.json)" ]]
 for side in today uni; do
   has_no_apple_key "$side.yaml"
   jq -e --arg ns "$ns" 'any(.["Deployment/"+$ns+"/oauth0"].spec.template.spec.volumes[];
     .secret.secretName == "oauth-pipeline-secrets")' "$side.json" >/dev/null
 done
 result OK
+
+check 'Apple key rotation changes only the OAuth pod checksum' operator
+openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt > rotated.p8
+yq -o=json '.' uc.yaml | jq --rawfile key rotated.p8 '.secrets.oauth_apple_signin_key_p8 = ($key | rtrimstr("\n"))' > rotated.yaml
+mkdir rotated
+render_uni "$tmp/rotated" rotated.yaml > rotated.render
+has_no_apple_key rotated.render rotated.p8
+index_objects rotated.render > rotated.json
+field_diffs uni.json rotated.json > rotated.changes
+[[ "$(cat rotated.changes)" = "$oauth "'["spec","template","metadata","annotations","checksum/secrets"]' ]]
+result DIFFERS
 
 check 'tenant-routing lists four rules today and zero from uni-config' "$routing"
 for side in today uni; do
@@ -267,9 +316,12 @@ probe() {
 while read -r issuer key value tenant; do
   probe "$issuer" "$key" "$value" "$tenant"
   probe "$issuer" "$key" "other-$value" ''
+  # A fixture claim presented by any other fixture issuer must not route.
+  while read -r other _; do
+    [[ "$other" = "$issuer" ]] || probe "$other" "$key" "$value" ''
+  done < routes
 done < routes
 probe https://accounts.google.com email_domain gmail.com ''
-probe https://idp.test.tacplus.dev:8443/realms/microsoft email_domain alpha.test ''
 result DIFFERS
 check 'Entra re-auth with origin_tid still has no tenant' "$routing"
 probe https://login.microsoftonline.com/common/v2.0 origin_tid ec3604c3-01c7-4537-aa2b-c39874000664 ''
@@ -281,6 +333,48 @@ assemble "$uni" > second.yaml
 doc_digest=$(digest uc.yaml)
 [[ "$doc_digest" =~ ^sha256:[0-9a-f]{64}$ && "$(digest second.yaml)" = "$doc_digest" ]]
 echo "Uni-config digest $doc_digest"
+result SAME
+
+# The script deploy/diff.sh and the apply step run (#28), on this operator: crypto.yaml is outside the uni directory here.
+check 'deploy/uniconfig.sh gives that digest and hands over that document'
+uniconfig() {
+  OPERATOR="$operator" SCHEMATIC_OPERATOR_DIR="$uni" UNI_CONFIG_CRYPTO="$today/crypto.yaml" \
+    FLEET_APPLE_KEY_P8="$tmp/apple.p8" "$here/deploy/uniconfig.sh" "$@"
+}
+[[ "$(uniconfig digest)" = "uni-config $doc_digest" ]]
+UNI_CONFIG_DIGEST=$doc_digest uniconfig document > handed.yaml
+[[ "$(digest handed.yaml)" = "$doc_digest" ]]
+jq -e --arg id "Deployment/$ns/gateway0" --arg prefix "$SCHEMATIC_LOCAL_IMAGES/schematic/gateway@" '
+  any(.[$id].spec.template.spec.containers[]; .name == "gateway0" and (.image | startswith($prefix)))' \
+  uni.json >/dev/null
+result SAME
+
+# The direct tenant-free control above loses the four rules. The actual
+# seatrials path must retain the entire policy generated by the operator.
+check 'seatrials staging preserves all four routes and OPA policy paths and bytes'
+mkdir -p trial/deploy
+cp "$here/deploy/uniconfig.sh" trial/deploy/
+ln -s "$today" trial/deploy/bootstrap
+OPERATOR="$operator" SCHEMATIC_OPERATOR_DIR="$today" FLEET_APPLE_KEY_P8="$tmp/apple.p8" \
+  trial/deploy/uniconfig.sh render > staged.yaml
+index_objects staged.yaml > staged.json
+for side in today staged; do
+  config_text "$side.json" | yq -o=json '.' | jq -Sec '
+    .configs.opa_config.entitlements_policy.bundle |
+    walk(if type == "object" then del(.permission) else . end |
+         if type == "array" and all(.[]; type == "object" and has("name")) then sort_by(.name) else . end)' > "$side.bundle"
+done
+cmp -s today.bundle staged.bundle
+result SAME
+
+# The pipeline must preserve private inputs separately. A new Apple key changes
+# the assembled document but not its public record when the version is unchanged.
+check 'a different Apple key leaves the public digest unchanged' operator
+openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt > other.p8
+OPERATOR="$operator" SCHEMATIC_OPERATOR_DIR="$uni" UNI_CONFIG_CRYPTO="$today/crypto.yaml" \
+  FLEET_APPLE_KEY_P8="$tmp/other.p8" UNI_CONFIG_DIGEST=$doc_digest "$here/deploy/uniconfig.sh" document > other.yaml
+if cmp -s handed.yaml other.yaml; then exit 1; fi
+[[ "$(digest other.yaml)" = "$doc_digest" ]]
 result SAME
 
 check 'secret-free record validates and matches the document digest' operator
@@ -300,6 +394,25 @@ jq -r 'to_entries[] | .key as $id | .value |
   then "pinned" else "UNEXPECTED  \($id) \($list)[\(.key)].image" end' uni.json > image-checks
 test -s image-checks
 if grep -F 'UNEXPECTED  ' image-checks; then exit 1; fi
+result OK
+
+# Check the same scoped runtime names as the live fleet check.
+check "both renders carry only permitted runtime env names and no envFrom" 'operator (operator#17)'
+env_allow=$(sed -n "s/^env_allow='\(.*\)'$/\1/p" "$here/deploy/checks.sh")
+test -n "$env_allow"
+for side in today uni; do
+  jq -L "$here/deploy" -r --arg allow "$env_allow" 'include "runtime-env"; ($allow | split(" ")) as $ok | to_entries[] | .key as $id | .value |
+    (.spec.template.spec // .spec.jobTemplate.spec.template.spec // (select(.kind == "Pod") | .spec)) |
+    ((.containers // []) | map(.name)) as $apps |
+    ((.initContainers // []) + (.containers // []))[] | .name as $c |
+    ((.env // [])[] | select((($c | IN($apps[])) and runtime_memory_env($c)) | not) | select(.valueFrom != null or (.name | IN($ok[]) | not)) | .name | "\(.) \($id) \($c)"),
+    (select((.envFrom // []) | length > 0) | "envFrom \($id) \($c)")' "$side.json" | LC_ALL=C sort > "$side.env"
+  if [[ -s "$side.env" ]]; then
+    echo "UNEXPECTED  $side contains unapproved environment inputs"
+    sed 's/^/UNEXPECTED  /' "$side.env"
+    exit 1
+  fi
+done
 result OK
 
 check 'recreated fleet has the same render digest'
@@ -337,32 +450,25 @@ jq -e --arg id "Deployment/$ns/gateway0" --arg digest "$gateway_digest" '
   edited.json >/dev/null
 result DIFFERS
 
-check 'both operator chart renders pass the post-renderer'
+check 'operator chart accepts UniConfig and rejects removed values'
 if [ -z "$src" ]; then
   echo 'chart: skipped (OPERATOR_SRC unset)'
 else
   [[ "$(git -C "$src" rev-parse HEAD)" = "$(yq -er '.operator_commit' "$here/images/pins.yaml")" ]]
-  find "$today" -mindepth 1 -maxdepth 1 ! -name operator.yaml ! -name crypto.yaml ! -name images.yaml ! -name configs \
-    -printf '%f\n' | LC_ALL=C sort > bundle.list
-  tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$today" -cf - -T bundle.list |
-    gzip -n | base64 -w0 > bundle.b64
   deployment=$(yq -er '.deployment' "$today/operator.yaml")
+  chart_image="$SCHEMATIC_LOCAL_IMAGES/schematic/operator@sha256:$(printf %s operator | hash)"
   chart() {
-    helm template schematic-operator "$src/helm" --namespace "$ns" --post-renderer "$here/deploy/operator-post-render.sh" \
-      --set-string operator.deployment="$deployment" --set-string operator.image="$SCHEMATIC_LOCAL_IMAGES/schematic/operator@sha256:$(printf %s operator | hash)" \
-      --set-string operator.imagePullSecret= --set-string operator.localImages="$SCHEMATIC_LOCAL_IMAGES" "$@"
+    helm template schematic-operator "$src/helm" --namespace "$ns" --is-upgrade="$upgrade" \
+      --set-string operator.deployment="$deployment" --set-string operator.image="$chart_image" \
+      --set-string operator.imagePullSecret= "$@"
   }
-  chart --set-file config.settings="$today/operator.yaml" --set-file config.crypto="$today/crypto.yaml" \
-    --set-file config.images="$today/images.yaml" --set-file config.bundle=bundle.b64 > chart.today
-  chart > chart.uni
-  for side in today uni; do
-    index_objects "chart.$side" | jq -r '.[] | .kind + "/" + .metadata.name' | LC_ALL=C sort > "chart.$side.names"
+  for upgrade in false true; do
+    # Check the exact directory mount and Secret projection required by apply, not just the argument.
+    chart | "$here/deploy/apply.sh" uni-config-post-render "$ns" "$chart_image" "$tmp/chart.refusal" >/dev/null
+    for key in config.crypto operator.localImages; do
+      if chart --set-string "$key=fixture" >/dev/null 2> chart.error; then exit 1; fi
+      grep -Fq 'uni-config Secret' chart.error
+    done
   done
-  echo 'Chart objects only with config.*'
-  LC_ALL=C comm -23 chart.today.names chart.uni.names | tee chart.only.today
-  echo 'Chart objects only without config.*'
-  LC_ALL=C comm -13 chart.today.names chart.uni.names | tee chart.only.uni
-  [[ "$(cat chart.only.today)" = 'Secret/schematic-operator-bundle' && ! -s chart.only.uni ]]
-  echo '(none)'
   result OK
 fi

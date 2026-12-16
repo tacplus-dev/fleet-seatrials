@@ -82,7 +82,7 @@ chmod +x "$work/bin/"*
 
 pod() { # NAMESPACE NAME PHASE READY
   jq -n --arg ns "$1" --arg n "$2" --arg p "$3" --arg r "$4" \
-    '{metadata: {namespace: $ns, name: $n}, status: {phase: $p, conditions: [{type: "Ready", status: $r}]}}'
+    '{metadata: {namespace: $ns, name: $n}, spec: {containers: [{name: "app"}]}, status: {phase: $p, conditions: [{type: "Ready", status: $r}]}}'
 }
 { pod "$platform" kernel0-a Running True; pod "$platform" tenantecho-1 Running True
   pod "$platform" job-x Succeeded False; } | jq -s '{items: .}' > "$work/pods-ok.json"
@@ -321,6 +321,109 @@ run "opa: a policy routing the wrong domain" fail "want /tenants/alpha" opa "$wo
 run "opa: no policy" fail "no tenants routing policy" opa "$work/configs-none"
 run "all: one failure fails the whole" fail "FAIL pods" all "$work/configs-text" -- STUB_PODS="$work/pods-bad.json"
 run "all: the tenant namespaces' pods too" fail "FAIL tenant-pods" all "$work/configs-text" -- STUB_TENANTS="$work/tenants-bad"
+
+# ---- env (#28): a pod's env holds only the runtime allowlist's names; a service's config is never its environment.
+envpod() { # NAME CONTAINER(JSON: its env, envFrom)
+  pod "$platform" "$1" Running True | jq --argjson c "$2" '.spec = {containers: [{name: "app"} + $c]}'
+}
+secrets_path='{"name": "SECRETS_PATH", "value": "/run/pipeline/secrets"}'
+{ envpod kernel0-a "{\"env\": [$secrets_path]}"; envpod tenantecho-1 '{}'; } | jq -s '{items: .}' > "$work/pods-env-ok.json"
+{ envpod kernel0-a "{\"env\": [$secrets_path, {\"name\": \"KERNEL_CONFIG\", \"value\": \"SEKRIT\"}]}"; envpod tenantecho-1 '{}'; } |
+  jq -s '{items: .}' > "$work/pods-env-extra.json"
+{ envpod kernel0-a "{\"env\": [$secrets_path]}"; envpod oauth0-c '{"envFrom": [{"secretRef": {"name": "oauth-pipeline-secrets"}}]}'; } |
+  jq -s '{items: .}' > "$work/pods-env-from.json"
+run "env: the runtime allowlist is accepted" pass \
+  "ok   env: every container's env is within the allowlist (SECRETS_PATH and scoped runtime memory) in $platform" env -- STUB_PODS="$work/pods-env-ok.json"
+run "env: empty restore namespace checked" pass "env: no pods expected in $restore" env
+run "env: missing tenant pods refused" fail "env: no pods found in $beta" env -- STUB_TENANTS="$work/tenants-empty"
+cp -R "$work/tenants-ok" "$work/tenants-env"
+jq '.items[0].spec.containers[0].env = [{name:"TENANT_CONFIG",value:"SEKRIT"}]' "$work/tenants-ok/$beta.json" > "$work/tenants-env/$beta.json"
+run "env: tenant configuration is refused" fail "stratum-beta-0/app: TENANT_CONFIG" env -- STUB_TENANTS="$work/tenants-env"
+run "env: unreadable people namespace fails" fail "pods cannot be read in $people" env -- STUB_TENANTS="$work/tenants-forbidden"
+run "all: earlier readiness failure does not skip tenant env" fail "stratum-beta-0/app: TENANT_CONFIG" all -- STUB_PODS="$work/pods-bad.json" STUB_TENANTS="$work/tenants-env"
+cp "$work/tenants-ok/$beta.json" "$work/tenants-env/$beta.json"
+jq '.items[0].spec.containers[0].envFrom = [{configMapRef:{name:"config"}}]' "$work/tenants-ok/$beta.json" > "$work/tenants-env/$restore.json"
+run "env: restore can be empty but its pods are checked" fail "stratum-beta-0/app: envFrom" env -- STUB_TENANTS="$work/tenants-env"
+envpod oauth0-a '{"env":[{"name":"SECRETS_PATH","valueFrom":{"secretKeyRef":{"name":"example","key":"key"}}}]}' |
+  jq -s '{items: .}' > "$work/pods-env-reference.json"
+run "env: allowlisted names cannot source a secret" fail "oauth0-a/app: SECRETS_PATH (valueFrom)" env -- STUB_PODS="$work/pods-env-reference.json"
+run "env: a namespace with no pods fails" fail "FAIL env: no pods found" env -- STUB_PODS="$work/pods-none.json"
+: > "$work/pods-env-blank.json"
+echo 'SEKRIT' > "$work/pods-env-invalid.json"
+echo '{"items":{"value":"SEKRIT"}}' > "$work/pods-env-wrong-shape.json"
+jq '.items[0].spec.containers[0].env = "SEKRIT"' "$work/pods-env-extra.json" > "$work/pods-env-invalid-container.json"
+jq '.items[0].spec.containers[0].name = {"value":"SEKRIT"}' "$work/pods-env-extra.json" > "$work/pods-env-invalid-container-name.json"
+jq '.items[0].spec.containers[0].env[1].name = {"value":"SEKRIT"}' "$work/pods-env-extra.json" > "$work/pods-env-invalid-env-name.json"
+jq 'del(.items[0].spec.containers[0].env[1].name)' "$work/pods-env-extra.json" > "$work/pods-env-missing-env-name.json"
+for fixture in blank invalid wrong-shape invalid-container invalid-container-name invalid-env-name missing-env-name; do
+  status=0
+  out=$(env PATH="$work/bin:$PATH" STUB_TENANTS="$work/tenants-ok" STUB_PODS="$work/pods-env-$fixture.json" "$here/checks.sh" env 2>&1) || status=$?
+  if [ "$status" -eq 1 ] && [[ "$out" == "FAIL env: invalid pod list"$'\n'* && "$out" != *SEKRIT* ]]; then
+    echo "ok   env: $fixture output fails with a generic diagnostic"
+  else
+    echo "FAIL env: expected only a generic diagnostic for $fixture output"
+    failures=$((failures + 1))
+  fi
+done
+run "env: an env var outside the allowlist is refused, named by pod and container" fail \
+  "FAIL env: outside the allowlist (SECRETS_PATH and scoped runtime memory) in $platform:
+       kernel0-a/app: KERNEL_CONFIG" env -- STUB_PODS="$work/pods-env-extra.json"
+# The check fails here, as the case above requires: its exit is not this case's, and must not end the test.
+out=$(env PATH="$work/bin:$PATH" STUB_PODS="$work/pods-env-extra.json" "$here/checks.sh" env 2>&1) || true
+if [[ "$out" == *KERNEL_CONFIG* && "$out" != *SEKRIT* && "$out" != *": SECRETS_PATH"* ]]; then
+  echo "ok   env: only the unexpected name is printed, never a value"
+else echo "FAIL env: a value or an allowed name printed, or no name: out=[$out]"; failures=$((failures + 1)); fi
+run "env: envFrom is refused: no allowlist bounds its keys" fail "oauth0-c/app: envFrom" env -- STUB_PODS="$work/pods-env-from.json"
+# Runtime tuning belongs only on the matching workload containers.
+{ envpod kernel-0 '{"name":"kernel","env":[{"name":"JDK_JAVA_OPTIONS","value":"-Xmx512m -Xms128m -XX:+UseContainerSupport"}]}'
+  envpod eventbus0-a '{"name":"eventbus0","env":[{"name":"JDK_JAVA_OPTIONS","value":"-Xmx1024m -XX:+UseContainerSupport"}]}'
+  envpod redo-0 '{"name":"redo","env":[{"name":"GOMEMLIMIT","value":"400MiB"}]}'
+} | jq -s '{items:.}' > "$work/pods-memory.json"
+run "env: allow the configured runtimes" pass \
+  "ok   env: every container's env is within the allowlist (SECRETS_PATH and scoped runtime memory) in $platform" env -- STUB_PODS="$work/pods-memory.json"
+jq '.items[0].spec.containers[0].env[0].value += " -Dtest=extra"' "$work/pods-memory.json" > "$work/pods-memory-extra.json"
+run "all: includes runtime environment validation" fail "kernel-0/kernel: JDK_JAVA_OPTIONS" all -- STUB_PODS="$work/pods-memory-extra.json"
+run "env: refuse extra JVM flags" fail "kernel-0/kernel: JDK_JAVA_OPTIONS" env -- STUB_PODS="$work/pods-memory-extra.json"
+jq '.items[2].spec.containers[0].env[0].value = "unbounded"' "$work/pods-memory.json" > "$work/pods-memory-go.json"
+run "env: refuse non-MiB Go limits" fail "redo-0/redo: GOMEMLIMIT" env -- STUB_PODS="$work/pods-memory-go.json"
+envpod redo-0 '{"name":"redo","env":[{"name":"GOMEMLIMIT","valueFrom":{"secretKeyRef":{"name":"unexpected"}}}]}' |
+  jq -s '{items:.}' > "$work/pods-memory-source.json"
+run "env: refuse a memory limit from another source" fail \
+  "FAIL env: outside the allowlist (SECRETS_PATH and scoped runtime memory) in $platform:
+       redo-0/redo: GOMEMLIMIT (valueFrom)" env -- STUB_PODS="$work/pods-memory-source.json"
+jq '.items[0].spec.initContainers = [{name:"redo",env:[{name:"GOMEMLIMIT"}]}]' "$work/pods-memory.json" > "$work/pods-memory-init.json"
+run "env: an init container cannot use a runtime setting" fail \
+  "kernel-0/redo: GOMEMLIMIT" env -- STUB_PODS="$work/pods-memory-init.json"
+# What the operator at 7c391b4 renders beside SECRETS_PATH (deploy/uniconfig-parity.sh): refused, each by name,
+# even the two runtime settings, because this container consumes neither.
+envpod kernel0-a "{\"env\": [$secrets_path, {\"name\": \"BOOTSTRAP_CONFIG\"}, {\"name\": \"GOMEMLIMIT\"},
+  {\"name\": \"JDK_JAVA_OPTIONS\"}, {\"name\": \"KERNEL_K8S_TOKEN_AUDIENCE\"}]}" | jq -s '{items: .}' > "$work/pods-env-pin.json"
+run "env: the four names the pinned operator renders are refused, each named" fail \
+  "       kernel0-a/app: BOOTSTRAP_CONFIG
+       kernel0-a/app: GOMEMLIMIT
+       kernel0-a/app: JDK_JAVA_OPTIONS
+       kernel0-a/app: KERNEL_K8S_TOKEN_AUDIENCE" env -- STUB_PODS="$work/pods-env-pin.json"
+# An ephemeral (debug) container is a container of the pod like any: its env and envFrom are held to the same
+# allowlist, the pod's own containers being within it.
+ephemeral() { # CONTAINER(JSON: its env, envFrom): kernel0-a, its app within the allowlist, and that debug container
+  envpod kernel0-a "{\"env\": [$secrets_path]}" | jq --argjson c "$1" '.spec.ephemeralContainers = [{name: "debug"} + $c]' |
+    jq -s '{items: .}'
+}
+ephemeral "{\"env\": [$secrets_path]}" > "$work/pods-env-ephemeral-ok.json"
+ephemeral "{\"env\": [$secrets_path, {\"name\": \"DEBUG_TOKEN\", \"value\": \"SEKRIT\"}]}" > "$work/pods-env-ephemeral-extra.json"
+ephemeral '{"envFrom": [{"secretRef": {"name": "oauth-pipeline-secrets"}}]}' > "$work/pods-env-ephemeral-from.json"
+run "env: an ephemeral container within the allowlist is accepted" pass \
+  "ok   env: every container's env is within the allowlist (SECRETS_PATH and scoped runtime memory) in $platform" env -- STUB_PODS="$work/pods-env-ephemeral-ok.json"
+run "env: an ephemeral container's env var outside the allowlist is refused, named by pod and container" fail \
+  "FAIL env: outside the allowlist (SECRETS_PATH and scoped runtime memory) in $platform:
+       kernel0-a/debug: DEBUG_TOKEN" env -- STUB_PODS="$work/pods-env-ephemeral-extra.json"
+out=$(env PATH="$work/bin:$PATH" STUB_PODS="$work/pods-env-ephemeral-extra.json" "$here/checks.sh" env 2>&1) || true
+if [[ "$out" == *DEBUG_TOKEN* && "$out" != *SEKRIT* && "$out" != *": SECRETS_PATH"* ]]; then
+  echo "ok   env: an ephemeral container's unexpected name is printed, never a value"
+else echo "FAIL env: an ephemeral container's value or an allowed name printed, or no name: out=[$out]"; failures=$((failures + 1)); fi
+run "env: an ephemeral container's envFrom is refused" fail \
+  "FAIL env: outside the allowlist (SECRETS_PATH and scoped runtime memory) in $platform:
+       kernel0-a/debug: envFrom" env -- STUB_PODS="$work/pods-env-ephemeral-from.json"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failed"; exit 1

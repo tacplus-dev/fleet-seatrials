@@ -3,21 +3,21 @@ tacplus: "2.8"
 images: source
 registries:
     - repo: https://github.com/tacplus-dev/registry.git
-      commit: e566328503b039843cf25c7666a39690074bc5ae
+      commit: 57d5c6a133e0ac8ef591f513a00496ca548101ae
 services:
     - name: kernel
       id: 8
-      version: main-315f45abe9c3
+      version: main-7147da74df23
       repo: https://github.com/tacplus-dev/kernel.git
-      commit: 315f45abe9c31305f9f8dee19acad872f35349a0
+      commit: 7147da74df232a5a73704f3793f3e4e7d4c08ad8
       contract: https://github.com/tacplus-dev/kernel.git
-      contract_commit: 315f45abe9c31305f9f8dee19acad872f35349a0
+      contract_commit: 7147da74df232a5a73704f3793f3e4e7d4c08ad8
       depends:
         - opa
         - oauth
         - stratum
         - eventbus
-      inputs_digest: 4ddce56ec2cacf516e720baafe07b9d80a0cbee74542ac0282a7cadd1f5ab25a
+      inputs_digest: 6be276fda220ecc35e1e8b717571ad9d727ffd158e83d71ce4544b42e8964227
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -31,36 +31,36 @@ services:
       contract_commit: 309adf35f3f6004efee475a34f458b6f08e27b59
       depends:
         - kernel
-      inputs_digest: 4ddce56ec2cacf516e720baafe07b9d80a0cbee74542ac0282a7cadd1f5ab25a
+      inputs_digest: 6be276fda220ecc35e1e8b717571ad9d727ffd158e83d71ce4544b42e8964227
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
       fleet_built: true
     - name: gateway
       id: 7
-      version: main-9200fa5a5453
+      version: main-0d47bb4ed16e
       repo: https://github.com/tacplus-dev/gateway.git
-      commit: 9200fa5a54538e3f9fd80c7d938048650a0dcfcf
+      commit: 0d47bb4ed16e485e6d210b8515a1ee4f4cd15bfd
       contract: https://github.com/tacplus-dev/gateway.git
-      contract_commit: 9200fa5a54538e3f9fd80c7d938048650a0dcfcf
+      contract_commit: 0d47bb4ed16e485e6d210b8515a1ee4f4cd15bfd
       depends:
         - kernel
         - eventbus
-      inputs_digest: 4ddce56ec2cacf516e720baafe07b9d80a0cbee74542ac0282a7cadd1f5ab25a
+      inputs_digest: 6be276fda220ecc35e1e8b717571ad9d727ffd158e83d71ce4544b42e8964227
       pinned: true
       image_from: fleet
       fleet_built_by: gateway
       fleet_built: true
     - name: eventbus
       id: 18
-      version: main-be754765af0b
+      version: main-da07e406a3a9
       repo: https://github.com/tacplus-dev/eventbus.git
-      commit: be754765af0b2656440fbd47235832f7e419c3bd
+      commit: da07e406a3a97f983fcd8b48effedbc268d4d87a
       contract: https://github.com/tacplus-dev/eventbus.git
-      contract_commit: be754765af0b2656440fbd47235832f7e419c3bd
+      contract_commit: da07e406a3a97f983fcd8b48effedbc268d4d87a
       depends:
         - kernel
-      inputs_digest: 4ddce56ec2cacf516e720baafe07b9d80a0cbee74542ac0282a7cadd1f5ab25a
+      inputs_digest: 6be276fda220ecc35e1e8b717571ad9d727ffd158e83d71ce4544b42e8964227
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -72,115 +72,157 @@ services:
       commit: 70b4b04e275b67db47d64ca8ece732d1aeaa770e
       contract: https://github.com/tacplus-dev/stratum.git
       contract_commit: 70b4b04e275b67db47d64ca8ece732d1aeaa770e
-      inputs_digest: 4ddce56ec2cacf516e720baafe07b9d80a0cbee74542ac0282a7cadd1f5ab25a
+      inputs_digest: 6be276fda220ecc35e1e8b717571ad9d727ffd158e83d71ce4544b42e8964227
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
       fleet_built: true
     - name: oauth
       id: 21
-      version: main-9331d8ddf77e
+      version: main-a9929eff76fb
       repo: https://github.com/tacplus-dev/oauth.git
-      commit: 9331d8ddf77e68b5c046ab653525dfaad80ef103
+      commit: a9929eff76fb5150d74329e7ab09bcd23794419a
       contract: https://github.com/tacplus-dev/oauth.git
-      contract_commit: 9331d8ddf77e68b5c046ab653525dfaad80ef103
+      contract_commit: a9929eff76fb5150d74329e7ab09bcd23794419a
       depends:
         - kernel
-      inputs_digest: 285837e6fc6c5d7ed6a0e1d65490dd42384e247384f9f662ea84ed2aaae405ee
+      inputs_digest: 9fb5ea76e7423a5f46a21e4fc084e0dcff4f21ce69c00e103afd10843a928090
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
     - name: llmproxy
       id: 75
-      version: main-c68dcb06df7b
+      version: main-713bf89eb290
       repo: https://github.com/tacplus-dev/llmproxy.git
-      commit: c68dcb06df7b6db828443cc22ac9d69ed83eee36
+      commit: 713bf89eb29069a4a1962663e2fccb0e50e71e62
       contract: https://github.com/tacplus-dev/llmproxy.git
-      contract_commit: c68dcb06df7b6db828443cc22ac9d69ed83eee36
-      inputs_digest: 4ad7536a8ce77bd613d975047aecebe63c512883c873f06402524d3f5f76abf2
+      contract_commit: 713bf89eb29069a4a1962663e2fccb0e50e71e62
+      inputs_digest: 1c9449b5643f3f9c67cd6b4e6b858046e2ae2ff29fef010199a0a6b77142425f
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
       fleet_built: true
     - name: doppelganger
       id: 101
-      version: main-639219d85fa3
+      version: main-2de03342f471
       repo: https://github.com/tacplus-dev/doppelganger.git
-      commit: 639219d85fa3badb559590316474b13286829ac9
+      commit: 2de03342f4717873485b079145f417b6761e5cc5
       contract: https://github.com/tacplus-dev/doppelganger.git
-      contract_commit: 639219d85fa3badb559590316474b13286829ac9
+      contract_commit: 2de03342f4717873485b079145f417b6761e5cc5
       depends:
         - llmproxy
         - eventbus
         - stratum
-      inputs_digest: e2138e3895d87f4f088209ae93502289b908cb43c9b1c8672001afe19282e9d2
+      inputs_digest: eb16b1183ff2ff6c23d648335c256fc790eef51229f5ab009c1e0586d2cd7a30
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
     - name: tenantecho
       id: 103
-      version: main-57dc5f46b72e
+      version: main-46c8b809993a
       repo: https://github.com/tacplus-dev/tenantecho.git
-      commit: 57dc5f46b72e5175511782d8daeed0d4ad619eef
+      commit: 46c8b809993a177881e6525ca42314a042f22a33
       contract: https://github.com/tacplus-dev/tenantecho.git
-      contract_commit: 57dc5f46b72e5175511782d8daeed0d4ad619eef
+      contract_commit: 46c8b809993a177881e6525ca42314a042f22a33
       depends:
         - coop
         - eventbus
         - stratum
-      inputs_digest: 2274837d095da2c1a7485d2b98a7bbb1d35c01f99e86803f7ddb4cfca4967c3c
+      inputs_digest: be2bb34ac6c0d696e1c95f756b8a45b3d454f16978ad72a9bbace0e231bf4780
       contribute:
         webapp:
             dir: web
             title: Echo
-            tree: 733389951934a05677ae7e5f1c317e630e21f686
+            tree: e44289793b794201aa534e29505e6665a82dd022
             path: /-/apps/tenantecho/
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
     - name: coop
       id: 106
-      version: main-4af1af66f67b
+      version: main-d94c26933bde
       repo: https://github.com/tacplus-dev/coop.git
-      commit: 4af1af66f67bd90a0aa9442ea558138d844db234
+      commit: d94c26933bdea427d1ce11baa613b46ee4fcba2b
       contract: https://github.com/tacplus-dev/coop.git
-      contract_commit: 4af1af66f67bd90a0aa9442ea558138d844db234
+      contract_commit: d94c26933bdea427d1ce11baa613b46ee4fcba2b
       depends:
         - kernel
         - eventbus
         - stratum
-      inputs_digest: c161b33b393ccdb23e1fa04d658570047df0684efb04be39313c7f20649cd37b
+      inputs_digest: 5262d753f18a4265d583077adbcaa659ac5baf59d14a66cab6d3c469f2a54ea6
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
     - name: pigeonhost
       id: 107
-      version: main-ebadea15c3f0
+      version: main-341a6f0a1461
       repo: https://github.com/tacplus-dev/pigeon.git
-      commit: ebadea15c3f03c591c03f8b31d38133fcfe93bde
+      commit: 341a6f0a14616294cd05e6309fa67c1de490b433
       contract: https://github.com/tacplus-dev/pigeon.git
-      contract_commit: ebadea15c3f03c591c03f8b31d38133fcfe93bde
+      contract_commit: 341a6f0a14616294cd05e6309fa67c1de490b433
       depends:
         - coop
         - eventbus
-      inputs_digest: 1f6188b385ab86a70f85f73755606f85dd91cc6d66e114d2da77ecc64aed5a93
+      inputs_digest: 0f6438096b7565b924475f37f1f72e77a30a50e82df17ba99e02bf72106283c1
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
     - name: redo
       id: 108
-      version: main-d77401c519d4
+      version: main-cd5b9aad17f0
       repo: https://github.com/tacplus-dev/redo.git
-      commit: d77401c519d442ce0ffa0f8c5075509a97c0894f
+      commit: cd5b9aad17f0f39c11512712fbc3b4230ebcffaf
       contract: https://github.com/tacplus-dev/redo.git
-      contract_commit: d77401c519d442ce0ffa0f8c5075509a97c0894f
+      contract_commit: cd5b9aad17f0f39c11512712fbc3b4230ebcffaf
       depends:
         - kernel
-      inputs_digest: e4768112cc8b343ef662c0d9532d5969512ecd8ff8d8caeaef9ffd79fc9ad400
+      inputs_digest: 9dc5b06b1805b2ec566c8b9bd1fba21fdfd551888759e414c8abe9b4dfcd63ef
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
+    - name: operator
+      id: 47
+      version: main-be8122b6d655
+      repo: https://github.com/tacplus-dev/operator.git
+      commit: be8122b6d6552dc671d1bc999adca9488a4c2ab2
+      contract: https://github.com/tacplus-dev/operator.git
+      contract_commit: be8122b6d6552dc671d1bc999adca9488a4c2ab2
+      depends:
+        - kernel
+        - oauth
+        - gateway
+        - eventbus
+        - opa
+        - stratum
+        - redo
+        - llmproxy
+        - coop
+      inputs_digest: 6be276fda220ecc35e1e8b717571ad9d727ffd158e83d71ce4544b42e8964227
+      pinned: true
+      image_from: fleet
+      fleet_built_by: images-source
+      fleet_built: true
 launcher:
     version: 0.1.1
     repo: https://github.com/tacplus-dev/launcher.git
     commit: 50b47a53ac6e3d1612d4a6f536fc83eca91a2dca
+gateway:
+    version: main-0d47bb4ed16e
+    commit: 0d47bb4ed16e485e6d210b8515a1ee4f4cd15bfd
+    platform: linux/arm64
+    build_image: ghcr.io/tacplus-dev/tacplus/build:2.8.1@sha256:1de1cfdf7d02d44509bcb6ae48668ec28cbb86b7568006b29aa3db265c39723d
+    base_images:
+        - debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+        - ghcr.io/grpc-ecosystem/grpc-health-probe:v0.4.63@sha256:1d6cc5716f1c80cbcf97d5bc7eef3cd5bd4c7a7b942c0dc4f533dea70dcb5173
+    outputs:
+        - name: binary
+          sha256: c26d42c9d3605a96f5c9f944a04bb854dce1632aa938afd48feb6287b6f33530
+        - name: launcher
+          sha256: eb62f061e859e2cf5fbfd4f3207df47ad2f158065f3ba8d793dca01dcb56deff
+        - name: webapp
+          sha256: a7ebdc417376b56fc5d2132b2e69838ea322d35baeda348816986a071b8a2ac4
+        - name: webapp/gateway
+          sha256: d190f6b39b4c4e1a2a4e8213e23948135e3752b3650695cb91554498845de564
+        - name: webapp/tenantecho
+          sha256: 8af34f9c0eb3ed88b73802ffeeea68d80516b4ee7ddaf6d109c9cd40f4dae067
+    image: sha256:1b37c532aeb2bc70074c519e43b4cd158e1e9cff3907275f3f94227a6c634eb5

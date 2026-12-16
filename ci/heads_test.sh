@@ -63,7 +63,7 @@ gateway_commit=$(printf '%040d' 3)
 opa_head=$(printf 'b%.0s' {1..40})
 gateway_head=$(printf 'c%.0s' {1..40})
 
-# The tree heads.sh runs in: this repository's pins and a lock of three services.
+# The tree heads.sh runs in: this repository's pins and a lock of three services and the operator.
 tree() { # DIR
   mkdir -p "$1/ci" "$1/images" "$1/build/proto" "$1/bin"
   cp "$here/ci/heads.sh" "$1/ci/"
@@ -89,6 +89,11 @@ services:
       version: 0.3.1
       repo: https://github.com/tacplus-dev/gateway.git
       commit: $gateway_commit
+    - name: operator
+      id: 47
+      version: 0.3.0
+      repo: https://github.com/tacplus-dev/operator.git
+      commit: $(printf '%040d' 8)
 EOF
   # ci/releases.sh heads: tacplus's main release (STUB_TACPLUS_HEAD, its main head: no record), kernel's,
   # opa's and the gateway's main heads (no record, image -); STUB_RECORDS_FAIL, a head it cannot read.
@@ -130,8 +135,8 @@ check "resolve: the rest of pins.yaml is the checkout's" \
   "$(grep -vE '^(tacplus_commit|tacplus_version|operator_commit):' "$here/images/pins.yaml")"
 check "resolve: releases.yaml names each service: a main release by its commit and image, a main head by its commit alone" \
   "$(grep -v '^#' "$HEADS_DIR/overlay/releases.yaml")" \
-  "$(printf 'releases:\n  - name: kernel\n    commit: %s\n    image: %s\n  - name: opa\n    commit: %s\n  - name: gateway\n    commit: %s' \
-    "$kernel_commit" "$kernel_image" "$opa_head" "$gateway_head")"
+  "$(printf 'releases:\n  - name: kernel\n    commit: %s\n    image: %s\n  - name: opa\n    commit: %s\n  - name: gateway\n    commit: %s\n  - name: operator\n    commit: %s' \
+    "$kernel_commit" "$kernel_image" "$opa_head" "$gateway_head" "$operator_head")"
 check "resolve: the overlay is put in the checkout" \
   "$(cmp -s "$pins" "$work/t1/images/pins.yaml" && cmp -s "$HEADS_DIR/overlay/releases.yaml" "$work/t1/releases.yaml" && echo same)" same
 has "resolve: says what it read" "$out" "kernel: its main release main-${kernel_commit:0:12}"

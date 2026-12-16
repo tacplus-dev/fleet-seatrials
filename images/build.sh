@@ -100,6 +100,14 @@ lock_field() { # service field -> value, from fleet.lock's flat per-service bloc
     cur == svc && $1 == field":" { print $2; exit }
   ' "$here/fleet.lock"
 }
+# The operator image must implement the contract kernel generated against.
+case "${1:-}" in
+  all|changed|fingerprint|operator|operator-ref)
+     [ -n "$operator_commit" ] && [ "$(lock_field operator commit)" = "$operator_commit" ] || {
+       echo "operator_commit differs from fleet.lock: relock the operator contract" >&2
+       exit 1
+     } ;;
+esac
 # Once locked, only the fleet image contains the contributed webapps.
 # A standalone gateway at the same service commit is not interchangeable.
 gateway_image=
@@ -131,8 +139,9 @@ load_gateway_lock() {
 case "${1:-}" in
   all|changed|digests|fingerprint) load_gateway_lock ;;
 esac
+# The locked operator contract supplies kernel imports. build_operator owns its image.
 services() {
-  awk -v locked="$gateway_image" '/^    - name: / && !(locked && $3 == "gateway") { printf "%s ", $3 }' "$here/fleet.lock"
+  awk -v locked="$gateway_image" '/^    - name: / && $3 != "operator" && !(locked && $3 == "gateway") { printf "%s ", $3 }' "$here/fleet.lock"
 }
 gateway_published() {
   [ -n "$gateway_image" ] || return 0
@@ -252,6 +261,8 @@ build_operator() {
   src=$(mktemp -d)
   git clone -q https://github.com/tacplus-dev/operator.git "$src" && git -C "$src" checkout -q "$operator_commit"
   mkdir -p "$src/.fleet" && cp -R "$here/build/proto" "$src/.fleet/proto"
+  # Keep the operator-only document local, as deploy/build-operator.sh does.
+  cp "$src/proto/services/uniconfig.proto" "$src/.fleet/proto/services/"
   submit operator "$src" go "$operator_commit" "$(operator_fingerprint)" "_MAIN=./cmd/cavalier-operator,_GO_GENERATE=./pkg/bootstrap"
 }
 

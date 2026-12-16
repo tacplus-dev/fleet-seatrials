@@ -283,6 +283,8 @@ heads() {
     echo "tacplus $line"
   else failed=1; fi
   while read -r s repo commit version; do
+    # heads.sh resolves the operator once for both the image and contract.
+    [ "$s" != operator ] || continue
     if line=$(head_of "$s" "$repo" "$(repo_name "$repo")" check_record); then
       echo "$s $line"
     else failed=1; fi

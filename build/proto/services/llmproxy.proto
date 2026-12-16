@@ -91,7 +91,7 @@ message Config {
   // ConfigHasKeyMaterial must be true for this service in operator's helm generator
   // (pkg/helm/generator.go), the same treatment kernel/kmaker/gateway already get, so
   // this renders as a Kubernetes Secret, never a ConfigMap.
-  string llm_credential = 1;
+  string llm_credential = 1 [(spec.sensitive) = {}];
 
   // default_provider_base_url lets the Anthropic API host move (a proxy, a private
   // endpoint) without a redeploy. Empty means the real api.anthropic.com.
@@ -130,7 +130,7 @@ message Config {
   string anthropic_service_account_id = 11 [(spec.assert_max_size) = 256];
   string anthropic_workspace_id = 12 [(spec.assert_max_size) = 256];
   // oauth_token_path is the token endpoint's path on default_provider_base_url.
-  string oauth_token_path = 13 [(spec.default_string) = "/v1/oauth/token", (spec.assert_max_size) = 256];
+  string oauth_token_path = 13 [(spec.not_sensitive) = true, (spec.default_string) = "/v1/oauth/token", (spec.assert_max_size) = 256];
 
   // --- Budgets (crew runtime §10, A11, A24, D18), integer micro-USD per day ---
   //
@@ -171,7 +171,7 @@ message Config {
   string openai_subject_audience = 23 [(spec.assert_max_size) = 256];
   // Empty means https://api.openai.com and https://auth.openai.com/oauth/token.
   string openai_base_url = 24 [(spec.assert_max_size) = 256];
-  string openai_token_url = 25 [(spec.assert_max_size) = 256];
+  string openai_token_url = 25 [(spec.not_sensitive) = true, (spec.assert_max_size) = 256];
 
   // --- Google (Gemini on Vertex AI): GKE Workload Identity, token from the metadata server. ---
   //

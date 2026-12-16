@@ -23,8 +23,9 @@ case "${1:-}" in platform) what=$1; shift ;; esac
 config=${1:-$here/deploy/bootstrap/operator.yaml}
 [ -f "$config" ] || { echo "usage: $0 [platform] [OPERATOR_YAML]: no file $config" >&2; exit 2; }
 
-namespaces=$(yq -o=json '.' "$config" | jq -r '
-  {people: "00000001", restore: "00000002"} as $reserved
+namespaces=$(yq -o=json '.' "$config" | jq -ers '
+  if length == 1 and (.[0] | type == "object") then .[0] else error("expected one operator document") end
+  | {people: "00000001", restore: "00000002"} as $reserved
   | (.deployment // "") as $d | (.namespace // "") as $ns
   | (.tenants // []) as $tenants | (.tenant_ids // {}) as $ids
   | if $d == "" then [if $ns == "" then "schematic" else $ns end]
@@ -34,7 +35,7 @@ namespaces=$(yq -o=json '.' "$config" | jq -r '
       error("tenant \"\(first($tenants[] | select($reserved[.] == null and $ids[.] == null)))\" has no tid: tenant_ids must give it one (its namespace is tac-\($d)-<tid>)")
     else ["tac-\($d)"] + ([($tenants[] | $ids[.] // empty), $reserved[]] | unique | map("tac-\($d)-\(.)"))
     end
-  | .[]') || { echo "$config: refused (schematic-operator generate refuses it too)" >&2; exit 1; }
+  | .[] | if test("\\s") then error("whitespace in namespace") else . end') || { echo "$config: refused (schematic-operator generate refuses it too)" >&2; exit 1; }
 
 case "$what" in
   all) echo "$namespaces" ;;

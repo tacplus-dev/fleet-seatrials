@@ -97,4 +97,12 @@ releases.yaml"
 "$here/ci/relock-mains.sh" bogus > /dev/null 2>&1
 check "an unknown command is a usage error" "$?" 2
 
+# The operator image and its kernel-side contract must always use the same source.
+mkdir "$fleet/images"
+echo "operator_commit: $alpha" > "$fleet/images/pins.yaml"
+sed -i 's/name: beta/name: operator/' "$fleet/fleet.yaml"
+"$here/ci/relock-mains.sh" write > "$work/out" 2>&1
+check "operator uses its pinned image source without consulting the repository" "$?" 0
+check "operator contract commit matches the pin" "$(yq '.releases[] | select(.name == "operator") | .commit' "$fleet/releases.yaml")" "$alpha"
+
 [ "$failures" = 0 ] && echo "relock-mains: all passed" || { echo "relock-mains: $failures failed"; exit 1; }
