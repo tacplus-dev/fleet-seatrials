@@ -25,8 +25,7 @@ deployed from a laptop or held on one (Jody, 2026-10-29; #17; tacplus-dev/roadma
 | images | `images` | Runs `WAIT=1 images/build.sh changed` on Cloud Build and waits for every build it submitted. The job fails if any build fails, and prints the last 80 lines of each failed build's log, each line prefixed `<service>| ` (#67), read from the build bucket. Each image is built for `images/pins.yaml`'s `platforms` (`[arm64]`). When it builds a new build image (`ci/tacplus-build`: tacplus's build image of the fleet's line, with the fleet's `tacplus` and the launcher built in it from `images/pins.yaml`'s commits; tacplus has published no tacplus image since 2.4, #65), it also builds the first service of each language (Go, Rust, Java) in it, changed or not, so a build image that can't build one fails this job (#56). The build image's steps run as its unprivileged user `build`, and each service build's first step gives it `/workspace` and `$HOME`. It builds the fleet's operator image too, `schematic/operator`, which `apply` runs ([below](#apply-goes-through-the-operator)). |
 | generate | `generate` | Runs `schematic-operator generate` with `deploy/bootstrap/crypto.yaml` and `ca.pem` taken from the Secret Manager secrets `fleet-crypto-seatrials` and `fleet-ca-seatrials`, and the certificate version `cert` passed on installed as the gateway's, then the routing check: `deploy/checks.sh opa` (`opa eval`) on the rendered `tenants/namespace.rego`. Each tenant's claim matcher must route to that tenant, and a different claim value to none. |
 | diff | `diff` | [`deploy/diff.sh`](../deploy/diff.sh): `kubectl diff` of the render (`schematic-operator apply --dry-run`) against seatrials, of the objects outside the tenant namespaces: those in `tac-seatrials-<tid>` are deploymentproxy's, where the deploy account cannot read, so it names them instead (#75). It shows object **names** only and passes two digests to `apply` ([below](#the-render-diff-showed-is-the-one-applied)). |
-| apply | `apply` | **Automatic** once `diff` succeeds, in the protected environment `seatrials` ([below](#apply-is-automatic-seatrials-isnt-production)). Refuses a set older than the one deployed (`ci/releases.sh guard`), repeats `diff` with the same certificate version and checks both digests before volume repair, then runs `deploy/secrets.sh`, `deploy/apply.sh`, `ci/releases.sh record` (this set becomes the deployed one) and `deploy/signin-secrets.sh`. |
-| apply | `signin-secrets` | Manual, environment `seatrials`. Re-installs the sign-in secrets from the variables and Secret Manager and nothing else, after a secret is rotated. |
+| apply | `apply` | **Automatic** once `diff` succeeds, in the protected environment `seatrials` ([below](#apply-is-automatic-seatrials-isnt-production)). Refuses a set older than the one deployed (`ci/releases.sh guard`), repeats `diff` with the same certificate version and checks both digests before volume repair, then runs `deploy/apply.sh` and records the deployed set with `ci/releases.sh record`. |
 | apply | `entra-federation` | Manual, environment `seatrials`. Once the pipeline app is registered, manages the federated credential for Microsoft sign-in. [Account setup and rollback](#the-microsoft-federated-credential-by-the-pipeline). |
 | generate | `init-secrets` | Manual, in the protected environment `init-secrets`. A deployment's first run: generates the fleet's crypto file and CA and adds a version to `fleet-crypto-seatrials` and `fleet-ca-seatrials` in Secret Manager, and the root credential into `fleet-root-cred-seatrials`, printing its public pair, as `seatrials-init-secrets` through WIF ([below](#generated-secrets-the-init-secrets-job)). |
 | apply | `test-idp` | Manual, in the protected environment `test-idp`: the test IdP's seeds (the first time), its certificate, and Keycloak with its realms on the `dev` cluster ([`test-idp/apply.sh`](../test-idp/apply.sh); [below](#the-test-idp)). |
@@ -98,9 +97,8 @@ and seatrials isn't production (Jody, 2026-11-02; tacplus-dev/roadmap
 `decisions/deterministic-deployments-2026-11-02.md`, addendum; #34). A production fleet keeps a manual apply
 that only Jody plays: [tacplus-dev/roadmap `PRODUCTION.md`](https://github.com/tacplus-dev/roadmap/blob/main/PRODUCTION.md).
 
-Five jobs run manually and independently of fleet approval.
+Four jobs run manually and independently of fleet approval.
 
-- `signin-secrets`: run after a sign-in secret is rotated in the variables or Secret Manager. `apply` installs them anyway.
 - `entra-federation` manages oauth's federated credential on the Microsoft sign-in app.
 - `test-idp`: the test IdP's one-time setup. It generates and stores its seeds, so it runs on purpose.
 - `init-secrets` generates the deployment's key material and root credential.
@@ -118,12 +116,13 @@ a trailing newline. In each fresh checkout, [`ci_uniconfig`](../ci/lib.sh) stage
 in `deploy/bootstrap/services/kernel.yaml` for `diff` and `apply`. Job cleanup restores the public file.
 The operator reads the typed field. No pod receives this variable.
 
-The `cert` job selects the certificate version and the latest enabled versions of the fleet crypto
-and CA secrets. The deploy identity needs permission to list their versions. The `cert.env` report
-carries version references (`FLEET_CRYPTO_REF` and `FLEET_CA_REF`) alongside the certificate metadata.
-`generate`, `diff`, `apply` and `test` read those exact versions. Missing pins or a changed project or
-secret name stop the job. Keep the protected Apple key file (`FLEET_APPLE_KEY_P8`) consistent across
-both renders. A key change alters the OAuth rollout checksum and the render digest.
+The `cert` job selects the certificate version and the latest enabled versions of the fleet crypto,
+CA, Google client and test IdP secrets. The deploy identity needs permission to list their versions.
+The `cert.env` report carries `FLEET_CRYPTO_REF`, `FLEET_CA_REF`, `FLEET_GOOGLE_REF` and
+`FLEET_TEST_IDP_REF` alongside the certificate metadata. Each consumer reads the pinned version.
+Missing pins or a changed project or secret name stop the job. Keep the protected Apple key file
+(`FLEET_APPLE_KEY_P8`) and Microsoft secret consistent across both renders. An Apple key change
+alters the OAuth rollout checksum and the render digest.
 
 [`deploy/uniconfig.sh`](../deploy/uniconfig.sh) assembles and validates the UniConfig in memory.
 The `diff` job passes two SHA-256 digests in the `render.env` dotenv artifact.
@@ -403,7 +402,7 @@ the deploy pipeline's `checks` and on every push to GitHub (`.github/workflows/s
 TLS keys are the cluster PKI in `fleet-crypto-seatrials`; `services/kernel.yaml` has no `tls` block (the one
 `schematic-operator init` writes is a placeholder the operator never renders). Masked variables are also *hidden*. The jobs place the fleet's crypto file
 and CA under `deploy/bootstrap/` (git-ignored) with mode 600 (`ci_crypto`). They remove them when the job ends, and no artifact
-includes them. The artifacts include `bin/`, both digests, the certificate, crypto and CA version references, the suite's report and the security report (gitleaks' findings redacted). Where each secret lives:
+includes them. The artifacts include `bin/`, both digests, the pinned version references, the suite's report and the security report (gitleaks' findings redacted). Where each secret lives:
 
 | Secret | Where | Written by | Read by |
 | --- | --- | --- | --- |
@@ -412,9 +411,9 @@ includes them. The artifacts include `bin/`, both digests, the certificate, cryp
 | `root.cred.json`: the fleet's root credential, its private key and public pair | Secret Manager `fleet-root-cred-seatrials` | `init-secrets`, once, as `seatrials-init-secrets` | `client-steps` and `test` (`ci_crypto root`), as `seatrials-deploy` |
 | The public certificate and its key | Secret Manager `tls-seatrials` | `cert` ([the certificate](#the-certificate)) | every job that renders (`ci_cert`) |
 | The ACME account | Secret Manager `acme-account-seatrials` | `cert` | `cert` |
-| The test IdP's seeds | Secret Manager `test-idp-seeds` | `test-idp` ([the test IdP](#the-test-idp)) | the test IdP's jobs; seatrials' own, optional |
-| Google's client secret | Secret Manager `google-signin-seatrials` | Jody, in the Console ([the Google sign-in client](#the-google-sign-in-client)) | `apply`, `signin-secrets` (`ci_google_signin`), as `seatrials-deploy` |
-| Microsoft's and Apple's sign-in secrets | the GitLab project's variables below | Jody, in the GitLab UI | `apply`, `signin-secrets` |
+| The test IdP's seeds | Secret Manager `test-idp-seeds` | `test-idp` ([the test IdP](#the-test-idp)) | the test IdP's jobs and fleet `diff`, `apply`, `test` |
+| Google's client secret | Secret Manager `google-signin-seatrials` | Jody, in the Console ([the Google sign-in client](#the-google-sign-in-client)) | `diff`, `apply` (`ci_google_signin`), as `seatrials-deploy` |
+| Microsoft's and Apple's sign-in secrets | the GitLab project's variables below | Jody, in the GitLab UI | `diff`, `apply` |
 
 No GitLab variable holds the CA or the crypto file (#44): `ci_crypto` and the `init-secrets` job refuse a job
 that still holds `FLEET_CRYPTO_YAML` (or a part such as `FLEET_CRYPTO_YAML_2`), `FLEET_CA_PEM` or
@@ -427,16 +426,26 @@ The project's variables:
 | `TACPLUS_READER_APP_ID` | plain | all | The `tacplus-reader` GitHub App's id. Not a secret ([below](#github-the-tacplus-reader-app-no-stored-token)). |
 | `TACPLUS_READER_INSTALLATION_ID` | plain | all | Its installation on tacplus-dev. Not a secret. |
 | `GCP_WIF_PROVIDER` | plain, protected | all | `projects/1038314073791/locations/global/workloadIdentityPools/gitlab-com/providers/tacplus-dev-fleet-seatrials`, tacplus-dev/cloud's provider for this project's protected `main` ([below](#gcp-workload-identity-federation-no-key-files)). |
-| `FLEET_MICROSOFT_CLIENT_SECRET` | masked | `seatrials*` | The Entra client secret **value** of `seatrials-web` (`deploy/signin-secrets.sh` refuses a Secret ID). |
+| `FLEET_MICROSOFT_CLIENT_SECRET` | masked | `seatrials*` | The Entra client secret **value** of `seatrials-web` (`deploy/provider-inputs.sh` refuses a Secret ID). |
 | `FLEET_APPLE_KEY_P8` | file | `seatrials*` | The Sign in with Apple key `AuthKey_79HZUJ4VGR.p8` (key "tacplus seatrials siwa 2", 2026-11-28). |
 | `FLEET_DEPLOY_COMMIT` | plain | optional | A full commit hash to deploy instead of main's head. |
 
 The `seatrials*` scope reaches the environment `seatrials`. The test IdP's seeds are not variables: they are
 the Secret Manager secret `test-idp-seeds` ([the test IdP](#the-test-idp)). Nor is Google's client secret: it is
 the Secret Manager secret `google-signin-seatrials` ([the Google sign-in client](#the-google-sign-in-client)).
-`FLEET_GOOGLE_CLIENT_SECRET` is no longer read (`signin-secrets.sh` says so while it exists): delete it.
-`deploy/signin-secrets.sh` keeps the cluster's current value of any sign-in secret whose variable is unset.
-Until all three are in GitLab, the secrets already on the cluster stay in place.
+The `cert` job pins the Google client and test IdP seed versions alongside the CA and crypto
+versions. Only version references travel in the dotenv artifact. Both `diff` and `apply` use
+`deploy/provider-inputs.sh` to prepare a private map keyed by the provider names in
+`deploy/bootstrap/services/oauth.yaml`. The operator receives this map through
+`--secret-from-env oauth_provider_client_secrets=UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON`
+during assembly. It renders the credentials into the kernel configuration Secret and
+installs the separate Apple key before OAuth starts. Disabled and federated providers
+receive no client secret. Missing required credentials stop deployment before cluster access.
+
+Run a fresh fleet pipeline after rotation. The public digest excludes private values.
+The repeated render check detects changed provider credentials before volume repair.
+The pipeline never reads an earlier provider list from the cluster. Tenant sign-in
+settings still use each tenant's API.
 
 ### Generated secrets: the init-secrets job
 
@@ -515,7 +524,7 @@ the secret is rotated by hand, as below.
 
 1. Create a new client secret on `seatrials-web` in Entra.
 2. Paste its value into `FLEET_MICROSOFT_CLIENT_SECRET` in the GitLab project.
-3. Run `signin-secrets`, then check that a Microsoft sign-in works.
+3. Run a fresh fleet pipeline, then check that a Microsoft sign-in works.
 4. Remove the old secret in Entra.
 
 Doing all of this inside the pipeline is the next step (PROPOSALS.md).
@@ -578,7 +587,7 @@ pipeline does the rest, and checks with Google itself what it can't write.
 | --- | --- | --- |
 | Consent screen (Google Auth Platform: branding, audience) | Jody, once | Console |
 | The client and its redirect URIs | Jody, once; the pipeline checks them | Console; `deploy/google-client.sh client`, the test stage's `signin/google-client` |
-| The secret | Jody adds it; the pipeline reads, checks and installs it | Secret Manager `google-signin-seatrials`; `ci_google_signin`, `deploy/signin-secrets.sh` |
+| The secret | Jody adds it; the pipeline reads, checks and installs it | Secret Manager `google-signin-seatrials`; `ci_google_signin`, `deploy/provider-inputs.sh` |
 | Rotation | Jody, when wanted (Google's secrets don't expire) | Console, then a new version, as below |
 
 **Jody's one step**, in the Console of `tacplus-dev`, once tacplus-dev/cloud has made the secret
@@ -593,8 +602,7 @@ pipeline does the rest, and checks with Google itself what it can't write.
    in the dialog that shows the secret.
 3. Secret Manager, `google-signin-seatrials`, *New version*, *Upload file*: that JSON. Delete the local file.
 
-Nothing is typed or pasted, and no agent sees the secret. Then the switch, by a commit: the next `apply` (or
-`signin-secrets`) refuses the JSON, naming its `client_id`, until that id is Google's `client_id` in `oauth.yaml`.
+Commit the matching Google `client_id` in `oauth.yaml`. The pipeline rejects a mismatched JSON file.
 Once that is committed and a Google sign-in works on the new client, the old client (in the project the
 thescottsweb.com org is closing) is deleted, and the GitLab variable `FLEET_GOOGLE_CLIENT_SECRET` with it.
 
@@ -603,21 +611,17 @@ Jody did this step on 2026-11-13: the client's id is in `oauth.yaml`, and its JS
 privacy policy URL), so only the test users listed under *Audience* can sign in with Google until it is
 (PROPOSALS.md).
 
-**What the pipeline does.** `apply` and `signin-secrets` read the latest version of `google-signin-seatrials`
-through WIF as `seatrials-deploy` (`ci_google_signin` in [`ci/lib.sh`](../ci/lib.sh)); with no version yet, or
-refused, they say so and oauth keeps the Google secret the cluster holds. A version is the client JSON the
-Console downloads, whose `client_id` must be `oauth.yaml`'s, or a bare secret. Before installing it,
-`deploy/signin-secrets.sh` asks Google whether it takes the secret (`deploy/google-client.sh secret`: the token
-endpoint answers a bogus code with `invalid_grant` for a good secret, `invalid_client` for a bad one), and refuses,
-installing nothing, a secret Google refuses, since it would take Google sign-in down. If Google does not answer,
-the secret is installed unchecked, saying so. After every deploy, `signin/google-client` asks Google's authorize
+**What the pipeline does** — Both jobs read the pinned version through WIF as `seatrials-deploy`.
+They accept the downloaded JSON or a bare client secret. The pipeline checks the secret with
+`deploy/google-client.sh secret`. If Google rejects it or cannot confirm it, deployment stops.
+After every deploy, `signin/google-client` asks Google's authorize
 endpoint whether it knows the client and each redirect URI (`deploy/google-client.sh client`: an unknown client
 or an unregistered URI is sent to `/signin/oauth/error`, `invalid_client` or `redirect_uri_mismatch`). Neither
 check needs a person or a user's account.
 
 **Rotating the Google secret** (no date forces it): on the client in the Console, *Add secret*; add the new secret
 as a new version of `google-signin-seatrials` (a bare secret, or a JSON `{"web": {"client_id": ..., "client_secret":
-...}}`); run `signin-secrets`, which checks it with Google and installs it; then *disable* the old secret on the
+...}}`); run a fresh fleet pipeline and verify Google sign-in; then *disable* the old secret on the
 client, and disable the old version. Google says it deletes OAuth clients that go unused for months, so a client
 seatrials stops using for long must be checked before it is relied on.
 
@@ -875,12 +879,11 @@ the job's environment, and the binding names this project and that environment t
   the admin Job and pod logs. No storage class: the database is in the pod. No NetworkPolicy: the admin API
   authenticates and is not exposed (Jody, 2026-11-07: bearer tokens isolate, not reachability).
 
-seatrials' own jobs need the seeds too: `apply` and `signin-secrets` derive the `Test *` providers' client
+seatrials' own jobs need the seeds too: `diff` and `apply` derive the `Test *` providers' client
 secrets from `TEST_IDP_CLIENT_SEED`, and the `test` job signs the test users in with `TEST_IDP_SEED`. They read
 the secret as `seatrials-deploy`, which holds `secretAccessor` and `viewer` on `test-idp-seeds` (read only;
 tacplus-dev/cloud#68, closed); `secretVersionAdder` stays with `test-idp-deploy` alone. They read it with
-`ci_test_idp_seeds optional` ([`ci/lib.sh`](../ci/lib.sh)): refused, they say so and go on without it, the
-`Test *` providers off and the suite's test-IdP sign-ins waiting.
+`ci_test_idp_seeds pinned` ([`ci/lib.sh`](../ci/lib.sh)). The fleet jobs require that exact version.
 
 Then, the hub, in order:
 
@@ -893,13 +896,13 @@ Then, the hub, in order:
 3. Done (2026-11-17): the NEG is named on tacplus-dev/cloud#42, which sets the listener `test-idp` `ready`. Until
    it applies, port 8443 of `gateway` accepts a connection and closes it (the TLS handshake gets EOF), and no
    realm's discovery answers. cloud#42 waits on #27 for that signal, so #27 does not wait on cloud#42.
-4. Run `signin-secrets`, so that oauth's `Test *` providers get their secrets, once the fleet is on `dev` (#4).
+4. Start a fresh fleet pipeline after the test realms answer discovery.
 
 **tacplus.dev's side:** oauth lists `Test Google`, `Test Microsoft` and `Test Apple`
 (`deploy/bootstrap/services/oauth.yaml`), with the issuers `https://idp.test.tacplus.dev:8443/realms/<realm>`.
-`deploy/signin-secrets.sh` enables each only once it has its secret and its realm answers, since oauth refuses its
-whole config over one provider it cannot use. A test IdP that is down therefore never takes the real providers
-with it. `deploy/checks.sh signin` reports a provider that is off as skipped, not failed.
+The pipeline requires discovery for every enabled test realm before diff and apply.
+If discovery fails, deployment stops without changing the configured list. The post-deploy
+sign-in check fails if an enabled provider is missing.
 
 ## The functional suite
 

@@ -4,8 +4,8 @@
 #
 # The namespaces seatrials runs in, read from deploy/bootstrap/operator.yaml by
 # the operator's own rule (operator pkg/deployment: PlatformNamespace,
-# TenantTids), so the scripts that reach the cluster (deploy/secrets.sh,
-# signin-secrets.sh, apply.sh, checks.sh) name the namespaces the render
+# TenantTids), so the scripts that reach the cluster (deploy/apply.sh,
+# checks.sh) name the namespaces the render
 # does (#4). With `deployment` set, the platform namespace is
 # tac-<deployment> and each tenant's, people's (00000001) and restore's
 # (00000002) is tac-<deployment>-<tid> (decisions/deployments-per-cluster-2026-10-26.md);

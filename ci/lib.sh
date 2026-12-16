@@ -80,14 +80,17 @@ ci_entra() {
   echo "entra: signed in to Graph as $client_id through GitLab OIDC"
 }
 
-# Resolve the two existing Secret Manager inputs once in the certificate job.
+# Resolve the Secret Manager inputs once in the certificate job.
 # Pass only version references. A changed project or secret must not silently
 # reuse a version number from a different resource.
 ci_pin_inputs() {
   local kind secret version project=${GCP_PROJECT:?}
-  for kind in CRYPTO CA; do
-    secret=FLEET_${kind}_SECRET
-    secret=${!secret:?}
+  for kind in CRYPTO CA GOOGLE TEST_IDP; do
+    case $kind in
+      GOOGLE) secret=google-signin-seatrials ;;
+      TEST_IDP) secret=test-idp-seeds ;;
+      *) secret=FLEET_${kind}_SECRET; secret=${!secret:?} ;;
+    esac
     version=$(gcloud secrets versions list "$secret" --project="$project" --filter=state=ENABLED \
       --sort-by=~createTime --limit=1 --format='value(name)' 2>/dev/null) ||
       { echo "refused: cannot list $kind versions" >&2; return 1; }
@@ -96,6 +99,13 @@ ci_pin_inputs() {
       { echo "refused: no usable $kind version" >&2; return 1; }
     printf 'FLEET_%s_REF=projects/%s/secrets/%s/versions/%s\n' "$kind" "$project" "$secret" "$version" || return 1
   done
+}
+
+ci_pinned_version() {
+  local secret=$1 ref=$2 version=${2##*/}
+  [[ $version =~ ^[1-9][0-9]*$ && $ref == "projects/${GCP_PROJECT:?}/secrets/$secret/versions/$version" ]] ||
+    { echo "refused: missing or invalid pinned $secret version" >&2; return 1; }
+  printf '%s' "$version"
 }
 
 # Stage the private installation ID only in this job's bootstrap. Preserve
@@ -112,12 +122,18 @@ ci_uniconfig() {
     yq '.cluster_id = load_str(strenv(FLEET_CLUSTER_ID_FILE))' "$kernel" > "$ci_tmp/kernel.yaml" 2>/dev/null
   ) || { echo "refused: cannot stage services.kernel.cluster_id" >&2; return 1; }
   mv "$kernel" "$ci_tmp/public-kernel.yaml" && mv "$ci_tmp/kernel.yaml" "$kernel" || return 1
-  SCHEMATIC_OPERATOR_DIR="$fleet/deploy/bootstrap" "$fleet/deploy/uniconfig.sh" inputs
+  SCHEMATIC_OPERATOR_DIR="$fleet/deploy/bootstrap" "$fleet/deploy/uniconfig.sh" inputs || return 1
+  source "$fleet/deploy/provider-inputs.sh" || return 1
+  unset provider_secrets
+  provider_secrets=$(
+    ci_test_idp_seeds pinned >/dev/null && ci_google_signin && provider_inputs
+  ) || { echo "refused: cannot assemble provider inputs" >&2; return 1; }
 }
 
 # The two writers each truncate their output. Publish only their public digests.
 ci_diff() {
-  RENDER_DIGEST_OUT="$ci_tmp/render.env" UNI_CONFIG_DIGEST_OUT="$ci_tmp/uni.env" "$fleet/deploy/diff.sh" || return 1
+  UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON="$provider_secrets" \
+    RENDER_DIGEST_OUT="$ci_tmp/render.env" UNI_CONFIG_DIGEST_OUT="$ci_tmp/uni.env" "$fleet/deploy/diff.sh" || return 1
   grep -Ex 'RENDER_DIGEST=sha256:[0-9a-f]{64}' "$ci_tmp/render.env" > "$CI_PROJECT_DIR/render.env" || return 1
   grep -Ex 'UNI_CONFIG_DIGEST=sha256:[0-9a-f]{64}' "$ci_tmp/uni.env" >> "$CI_PROJECT_DIR/render.env"
 }
@@ -139,22 +155,27 @@ ci_kube() {
   echo "kube: $context"
 }
 
-# ci_test_idp_seeds [optional]: the test IdP's seeds, TEST_IDP_SEED and
+# ci_test_idp_seeds [optional|pinned]: the test IdP's seeds, TEST_IDP_SEED and
 # TEST_IDP_CLIENT_SEED (test-idp/README.md), into the environment, after ci_gcp:
 # the latest version of the Secret Manager secret test-idp-seeds in tacplus-dev
 # (tacplus-dev/cloud#32), two lines NAME=value. Seeds already in the
-# environment are kept. No version yet (NOT_FOUND) is a test IdP not set up:
+# environment are kept only for unpinned jobs. No version yet (NOT_FOUND) is a test IdP not set up:
 # neither is set, and the test-idp job's apply.sh stores the first. A refusal or
-# a version without both seeds fails, saying why; with `optional` (seatrials'
-# own jobs, which derive the Test providers' secrets and sign the test users in
-# with them) it is said and the job goes on without them. No seed is printed.
+# a version without both seeds fails unless explicitly optional. Deployment
+# jobs require the pinned version even when environment seeds already exist.
 ci_test_idp_seeds() {
   local secret=test-idp-seeds file=$ci_tmp/test-idp-seeds seed client
-  [ -z "${TEST_IDP_SEED:-}" ] || [ -z "${TEST_IDP_CLIENT_SEED:-}" ] || return 0
+  local version=latest
+  if [ "${1:-}" = pinned ]; then
+    version=$(ci_pinned_version "$secret" "${FLEET_TEST_IDP_REF:-}") || return 1
+  else
+    [ -z "${TEST_IDP_SEED:-}" ] || [ -z "${TEST_IDP_CLIENT_SEED:-}" ] || return 0
+  fi
   if ! ( umask 077
-         gcloud secrets versions access latest --secret="$secret" --project="${GCP_PROJECT:-tacplus-dev}" \
+         gcloud secrets versions access "$version" --secret="$secret" --project="${GCP_PROJECT:-tacplus-dev}" \
            --out-file="$file" 2>"$ci_tmp/seeds-err" ); then
     rm -f "$file"
+    [ "${1:-}" != pinned ] || { echo "refused: cannot read pinned test IdP seeds" >&2; return 1; }
     if grep -q NOT_FOUND "$ci_tmp/seeds-err"; then
       echo "test idp: the secret $secret has no seeds yet (the test-idp job stores them)"
       return 0
@@ -172,28 +193,15 @@ ci_test_idp_seeds() {
   echo "test idp: the seeds from the secret $secret"
 }
 
-# ci_google_signin: Google's sign-in client secret for deploy/signin-secrets.sh,
-# after ci_gcp: the latest version of the Secret Manager secret
-# google-signin-seatrials in tacplus-dev, which Jody adds in the Console (Google
-# has no API that makes a client or its secret; docs/deploy-pipeline.md, The
-# Google sign-in client, #46), into a file of the job's, GOOGLE_SIGNIN_FILE. No
-# version yet, or a refusal, is said and the job goes on without it: oauth keeps
-# the Google secret the cluster holds. Nothing here prints it.
+# Read only the version selected by cert. Never fall back to cluster state.
 ci_google_signin() {
-  local secret=google-signin-seatrials file=$ci_tmp/google-signin
-  if ! ( umask 077
-         gcloud secrets versions access latest --secret="$secret" --project="${GCP_PROJECT:-tacplus-dev}" \
-           --out-file="$file" 2>"$ci_tmp/google-err" ); then
-    rm -f "$file"
-    if grep -q NOT_FOUND "$ci_tmp/google-err"; then
-      echo "google: the secret $secret has no version yet (docs/deploy-pipeline.md, The Google sign-in client); Google keeps the cluster's secret"
-    else
-      echo "google: cannot read the secret $secret as $(gcloud config get account 2>/dev/null): $(grep -m1 '^ERROR' "$ci_tmp/google-err" || head -c 300 "$ci_tmp/google-err"); Google keeps the cluster's secret" >&2
-    fi
-    return 0
-  fi
+  local secret=google-signin-seatrials file=$ci_tmp/google-signin version
+  version=$(ci_pinned_version "$secret" "${FLEET_GOOGLE_REF:-}") || return 1
+  ( umask 077
+    gcloud secrets versions access "$version" --secret="$secret" --project="$GCP_PROJECT" \
+      --out-file="$file" 2>"$ci_tmp/google-err" ) ||
+    { echo "refused: cannot read pinned Google sign-in input" >&2; return 1; }
   export GOOGLE_SIGNIN_FILE=$file
-  echo "google: the client secret from the secret $secret"
 }
 
 # ci_test_idp_set_up: whether the test IdP has its seeds (ci_test_idp_seeds),
@@ -252,9 +260,7 @@ ci_crypto() {
     file=${secret#*:} secret=${secret%%:*}
     if [ "${1:-}" = pinned ]; then
       if [ "$file" = crypto.yaml ]; then ref=${FLEET_CRYPTO_REF:-}; else ref=${FLEET_CA_REF:-}; fi
-      version=${ref##*/}
-      [[ $version =~ ^[1-9][0-9]*$ && $ref == "projects/${GCP_PROJECT:?}/secrets/$secret/versions/$version" ]] ||
-        { echo "refused: missing or invalid pinned $file version" >&2; return 1; }
+      version=$(ci_pinned_version "$secret" "$ref") || return 1
     fi
     if ! ( umask 077
            if [ "${1:-}" = admins ]; then rm -f "$dir/$file" || exit 1; fi

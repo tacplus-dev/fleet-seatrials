@@ -307,7 +307,7 @@ echo '{"providers":[{"name":"Google"},{"name":"Microsoft","providerIndex":1}]}' 
 run "signin: a provider not listed" fail "Apple is not listed" signin -- STUB_HTTP="$work/http4"
 mkdir -p "$work/http6"; cp -a "$h/." "$work/http6/"
 echo '{"providers":[{"name":"Google"},{"name":"Microsoft","providerIndex":1},{"name":"Apple","providerIndex":2}]}' > "$work/http6/oauth_Auth_ListProviders"
-run "signin: the test IdP's providers off are no failure" pass "Test Google is off" signin -- STUB_HTTP="$work/http6"
+run "signin: missing enabled test provider fails" fail "Test Google is not listed" signin -- STUB_HTTP="$work/http6"
 run "signin: the test IdP's providers to its realms" pass "Test Apple -> idp.test.tacplus.dev:8443" signin
 run "opa: the test IdP's domain claimed by beta" pass "email_domain=beta.test -> /tenants/beta" opa "$work/configs-text"
 mkdir -p "$work/http5"; cp -a "$h/." "$work/http5/"

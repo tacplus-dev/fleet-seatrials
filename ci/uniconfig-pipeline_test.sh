@@ -17,12 +17,16 @@ gcloud() {
   case "$3" in
     list)
       case "$4" in
+        google-signin-seatrials) echo 11 ;;
+        test-idp-seeds) echo 12 ;;
         test-crypto) echo "projects/fixture/secrets/test-crypto/versions/7" ;;
         test-ca) echo "${CA_VERSION-9}" ;;
         *) return 1 ;;
       esac ;;
     access)
       case "$4 $5" in
+        "11 --secret=google-signin-seatrials") echo synthetic > "${7#--out-file=}" ;;
+        "12 --secret=test-idp-seeds") printf 'TEST_IDP_SEED=a\nTEST_IDP_CLIENT_SEED=b\n' > "${7#--out-file=}" ;;
         "7 --secret=test-crypto") [ ! -f ../crypto ] || cp ../crypto "${7#--out-file=}" ;;
         "9 --secret=test-ca") echo synthetic > "${7#--out-file=}" ;;
         *) return 1 ;;
@@ -32,11 +36,14 @@ gcloud() {
 }
 ci_cert() { :; }
 ci_kube() { echo kube >> ../events; }
-ci_test_idp_seeds() { :; }
-ci_google_signin() { :; }
+STUB
+cat >src/deploy/provider-inputs.sh <<'STUB'
+provider_inputs() {
+  [ "$TEST_IDP_CLIENT_SEED" = b ] && [ "$(cat "$GOOGLE_SIGNIN_FILE")" = synthetic ] && echo '{"Google":"fixture-private"}'
+}
 STUB
 printf '#!/bin/bash\necho CERT_VERSION=3 > "$CERT_ENV_OUT"\n' >src/ci/cert.sh
-for cmd in ci/releases.sh deploy/{unattachable-volumes,secrets,signin-secrets}.sh; do
+for cmd in ci/releases.sh deploy/unattachable-volumes.sh; do
   printf '#!/bin/bash\necho "$0" >> ../events\n' > "src/$cmd"
 done
 printf '#!/bin/bash\nexit 0\n' > src/images/build.sh
@@ -53,6 +60,7 @@ cat >src/deploy/uniconfig.sh <<'STUB'
 #!/usr/bin/env bash
 set -eu
 [ "$1" != inputs ] || exec deploy/inputs.sh inputs
+[[ $UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON == *fixture-private* ]]
 [ "$1" = render ]
 yq -e '.cluster_id == "fixture-private"' deploy/bootstrap/services/kernel.yaml >/dev/null
 if [ "${UNI_CONFIG_DIGEST:-$expected_uni}" != "$expected_uni" ]; then
@@ -65,6 +73,7 @@ STUB
 cat >src/deploy/apply.sh <<'STUB'
 #!/usr/bin/env bash
 set -eu
+[[ $UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON == *fixture-private* ]]
 [[ $RENDER_DIGEST == "$render" && $UNI_CONFIG_DIGEST == "$expected_uni" ]]
 echo applied >> ../events
 STUB
@@ -99,12 +108,14 @@ refuse "no usable CA version" cert CA_VERSION=
 refuse "no usable CA version" cert CA_VERSION=latest
 job cert
 mapfile -t pins <cert.env
-[ "${#pins[@]}" = 3 ] || { echo "FAIL: cert did not pin both material versions"; exit 1; }
+[ "${#pins[@]}" = 5 ] || { echo "FAIL: cert did not pin all material versions"; exit 1; }
 refuse "missing or invalid services.kernel.cluster_id" diff
 refuse "missing or invalid services.kernel.cluster_id" apply "${both[@]}"
 printf ' fixture-private' >id
 refuse "missing or invalid services.kernel.cluster_id" diff
 printf fixture-private >id
+refuse "missing or invalid pinned" apply "${both[@]}" FLEET_TEST_IDP_REF=
+refuse "missing or invalid pinned" diff FLEET_GOOGLE_REF=latest
 refuse "missing or invalid pinned" diff FLEET_CA_REF=
 refuse "missing or invalid pinned" apply "${both[@]}" FLEET_CRYPTO_REF=latest
 refuse "missing or invalid pinned" diff FLEET_CA_SECRET=other

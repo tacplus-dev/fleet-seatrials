@@ -20,7 +20,7 @@ script=$here/deploy/uniconfig-parity.sh
 run() {
   local edit=$1 want=$2 log=$3 status=0
   PARITY_EXTRA_SERVICE_EDIT=$edit "$script" > "$log" 2>&1 || status=$?
-  if grep -Eq 'PRIVATE KEY|BEGIN' "$log"; then fail 'private key marker in output'; fi
+  if grep -Eq 'PRIVATE KEY|BEGIN|synthetic-' "$log"; then fail 'private input marker in output'; fi
   [[ $status = "$want" ]] || fail "parity with PARITY_EXTRA_SERVICE_EDIT=$edit returned $status (expected $want)"
 }
 run 0 0 "$tmp/log"
@@ -39,12 +39,14 @@ SAME  version metadata leaves the workload render unchanged  operator
 DIFFERS  Secret/tac-seatrials/kernel-0-config namespace.rego loses four tenant rules  kernel
 DIFFERS  StatefulSet/tac-seatrials/kernel pod template checksum/config-0 follows config.yaml  operator
 DIFFERS  only UniConfig supplies the OAuth rollout checksum  operator
+OK  provider inputs reach only the kernel config  operator
 SAME  all other manifest fields  fleet
-OK  Apple key unrendered and both oauth pods reference oauth-pipeline-secrets  operator + fleet (signin-secrets.sh)
+OK  Apple key unrendered and both oauth pods reference oauth-pipeline-secrets  operator + fleet
 DIFFERS  Apple key rotation changes only the OAuth pod checksum  operator
 DIFFERS  tenant-routing lists four rules today and zero from uni-config  kernel
 DIFFERS  four routed sign-ins lose their tenant and negative probes have no tenant  kernel
 SAME  Entra re-auth with origin_tid still has no tenant  kernel
+DIFFERS  Microsoft rotation changes the private render but keeps the public digest  operator
 SAME  seatrials staging preserves all four routes and OPA policy paths and bytes  fleet
 SAME  a different Apple key leaves the public digest unchanged  operator
 OK  both renders carry only permitted runtime env names and no envFrom  operator (operator#17)
