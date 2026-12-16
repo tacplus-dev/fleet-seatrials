@@ -94,17 +94,14 @@ A secret is base64url(HMAC-SHA256(seed, `fleet-seatrials/test-idp/<purpose>`)), 
 
 - **Where they come from:** the `test-idp` job's first run generates both and adds them as the secret's first
   version, as `test-idp-deploy` through WIF. No GitLab token writes them, and no person ever sees them.
-- **Who reads them:** every job reads the latest version into its environment (`ci_test_idp_seeds`,
-  [`ci/lib.sh`](../ci/lib.sh)): the test IdP's jobs, and, in the `seatrials` environment, the functional suite's
-  sign-in items (`deploy/e2e.yaml`, the `test` job) and `deploy/signin-secrets.sh` (the `apply` and
-  `signin-secrets` jobs), which derive what they need. seatrials' jobs read it as `seatrials-deploy`, which needs
-  `secretAccessor` on the secret (tacplus-dev/cloud#68; docs/deploy-pipeline.md, the test IdP); without it they
-  go on without the seeds, saying so. Those jobs can derive the Keycloak admin's password too; they run for Maintainers only.
+- **Who reads them** — The test IdP jobs read the latest seeds. The fleet pipeline pins one version
+  in `cert`. Both `diff` and `apply` use that version to derive the test providers' client secrets
+  for UniConfig, and `test` reads it for sign-in. These jobs require read access and run for Maintainers only.
 - **The hub's manual checks:** the hub reads the secret's latest version into its environment, as an account
   that may read it. Then `test-idp/testidp.py secret user/<realm>/<username> FILE` writes that user's password into
   FILE, a new file of mode 0600, and prints only its name: no command prints a secret (#55).
 - **Rotating:** not automated yet: the `test-idp` job generates seeds only while the secret has no version
-  (PROPOSALS.md, the test IdP's follow-ups). A new version, then `test-idp` and `signin-secrets`, rotates every
+  (PROPOSALS.md, the test IdP's follow-ups). A new version, then `test-idp` and a fresh fleet pipeline, rotates every
   password and client secret; the realms, and the admin's password, change with the pod `test-idp` rolls out.
 
 ## Checks

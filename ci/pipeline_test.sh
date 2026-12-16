@@ -9,7 +9,7 @@
 # `diff` succeeds: it is not manual, and a failure fails the pipeline. It takes
 # the render digest `diff` recorded (a dotenv artifact, RENDER_DIGEST), so the
 # render `diff` showed is the one applied. The jobs that stay manual are the
-# ones that are not approval of the fleet: `test-idp`, `signin-secrets`,
+# ones that are not approval of the fleet: `test-idp`,
 # `entra-federation` (cloud#169, with ID tokens for Graph sign-in and the GitHub reader),
 # `init-secrets` (#17: a deployment's generated key material, in its own
 # environment, written to Secret Manager as seatrials-init-secrets through WIF,
@@ -107,7 +107,7 @@ check "generate waits for releases, so a record in doubt deploys nothing new" \
 apply_lines=$(job apply '.script | join("\n")' | jq -r . | sed 's/^ *//')
 guard_at=$(grep -nx 'ci/releases.sh guard' <<<"$apply_lines" | cut -d: -f1)
 record_at=$(grep -nx 'ci/releases.sh record' <<<"$apply_lines" | cut -d: -f1)
-apply_at=$(grep -nx 'deploy/apply.sh' <<<"$apply_lines" | cut -d: -f1)
+apply_at=$(grep -n ' deploy/apply.sh$' <<<"$apply_lines" | cut -d: -f1)
 [ -n "$guard_at" ] && [ -n "$apply_at" ] && [ "$guard_at" -lt "$apply_at" ] &&
   ok "apply refuses a set older than the deployed one before it applies (ci/releases.sh guard)" ||
   fail "apply does not run ci/releases.sh guard before deploy/apply.sh"
@@ -115,11 +115,11 @@ apply_at=$(grep -nx 'deploy/apply.sh' <<<"$apply_lines" | cut -d: -f1)
   ok "apply records the set it applied once applied (ci/releases.sh record)" ||
   fail "apply does not run ci/releases.sh record after deploy/apply.sh"
 
-for j in test-idp signin-secrets entra-federation init-secrets client-steps; do
+for j in test-idp entra-federation init-secrets client-steps; do
   check "$j stays manual" ".[\"$j\"].when == \"manual\""
 done
 check "no other job is manual" \
-  '[to_entries[] | select(.value.when == "manual") | .key] | sort == ["client-steps", "entra-federation", "init-secrets", "signin-secrets", "test-idp"]'
+  '[to_entries[] | select(.value.when == "manual") | .key] | sort == ["client-steps", "entra-federation", "init-secrets", "test-idp"]'
 check "entra-federation requests an ID token for Entra" \
   '."entra-federation".id_tokens.ENTRA_ID_TOKEN.aud == "api://AzureADTokenExchange"'
 check "entra-federation keeps the GCP reader token" \

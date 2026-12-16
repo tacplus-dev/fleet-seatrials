@@ -43,7 +43,7 @@
 # heads-report, after test whatever happened, writes the day's line and an issue a failing case, on
 # its owner, for the looper to file (tacplus-dev/looper#342). Integration red holds no merge.
 #
-# Manual, because none of them is approval of the fleet: signin-secrets (a rotated secret),
+# Manual, because none of them is approval of the fleet:
 # entra-federation (oauth's Microsoft federated credential),
 # test-idp (the test IdP's one-time setup), init-secrets (a deployment's first run: its key
 # material and root credential generated into Secret Manager), client-steps (after apply:
@@ -381,30 +381,11 @@ apply:
     - |
       cd src && source ci/lib.sh && ci_heads && ci_github && ci_gcp && ci_crypto pinned && ci_cert && ci_uniconfig apply && ci_kube || exit
       ci/releases.sh guard
-      deploy/diff.sh
+      UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON="$provider_secrets" deploy/diff.sh
       deploy/unattachable-volumes.sh
-      deploy/secrets.sh
-      deploy/apply.sh
+      UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON="$provider_secrets" deploy/apply.sh
       ci/releases.sh record
       deploy/unattachable-volumes.sh
-      ci_test_idp_seeds optional
-      ci_google_signin
-      deploy/signin-secrets.sh
-
-# Re-installs the sign-in secrets from the project variables (the Test
-# providers' from the test IdP's seeds, when it may read them; Google's from the
-# secret google-signin-seatrials, #46), nothing else: a rotated secret (the
-# Microsoft one every 6 months, #6) is a variable updated in the project, or a
-# version added in Secret Manager, and this job run.
-signin-secrets:
-  stage: apply
-  needs: [tools]
-  environment: { name: seatrials, action: start }
-  resource_group: seatrials
-  when: manual
-  allow_failure: true
-  script:
-    - cd src && source ci/lib.sh && ci_gcp && ci_test_idp_seeds optional && ci_google_signin && ci_kube && deploy/signin-secrets.sh
 
 # GitLab OIDC signs the pipeline in to Graph without a stored secret. Once the
 # owner registers the pipeline app, this reconciles seatrials-oauth so Entra
@@ -487,7 +468,7 @@ test:
   resource_group: seatrials
   script:
     - |
-      cd src && source ci/lib.sh && ci_heads && ci_gcp && ci_crypto pinned && ci_cert && ci_crypto root && ci_kube && ci_test_idp_seeds optional || exit
+      cd src && source ci/lib.sh && ci_heads && ci_gcp && ci_crypto pinned && ci_cert && ci_crypto root && ci_kube && ci_test_idp_seeds pinned || exit
       export SCHEMATIC_OPERATOR_DIR=$PWD/deploy/bootstrap
       export SCHEMATIC_LOCAL_IMAGES=$REGISTRY
       bin/schematic-operator generate >/dev/null

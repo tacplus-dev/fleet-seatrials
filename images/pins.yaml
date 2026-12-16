@@ -59,7 +59,7 @@ tacplus_version: v2.8.0-seatrials-main
 # operator a428953 (2026-12-12): re-pinned to tacplus b02000fe, declares fleet-built (registry#29, tacplus#1169).
 # operator 2100fb6 (2026-12-13): re-pinned to tacplus 987bf3cd (tacplus#1038).
 # operator 7c391b4 (2026-12-14): re-pinned to tacplus 8a65bbc1 (tacplus#1169).
-operator_commit: be8122b6d6552dc671d1bc999adca9488a4c2ab2
+operator_commit: b882faa88b63693b1b9e4eaf4d445231a8bc02bd
 # launcher 50b47a5 (2026-12-11, release v0.1.1): go1.27.5 and x/net v0.64.0 (GO-2026-7037..7052, tacplus#1169).
 # Before it c575e14 (grpc v1.81.1, x/net v0.51.0: launcher#4; its PROPOSALS asked this bump).
 launcher_commit: 50b47a53ac6e3d1612d4a6f536fc83eca91a2dca

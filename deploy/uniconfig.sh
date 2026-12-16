@@ -3,13 +3,13 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The fleet's uni-config, assembled in memory (#28; operator#17 step 5): the
-# operator assembles the config directory with the crypto file and the Apple
-# key, validates the document and gives its digest. The document holds secrets,
+# operator assembles the config directory with crypto, provider credentials
+# and the Apple key, validates the document and gives its digest. The document holds secrets,
 # so it is only ever a shell variable and a pipe here: no file, no argument, no
 # job artifact. The digest recorded after validation identifies the redacted
 # public record. Apply reassembles and validates the document and checks that
 # digest. The pipeline must preserve the exact private inputs used by diff
-# for apply, including the crypto file and the Apple key.
+# for apply, including crypto, provider credentials and the Apple key.
 #
 # Seatrials still owns four routing rules
 # under deploy/bootstrap/tenants. Stage the official init-opa bundle, never
@@ -26,6 +26,7 @@
 #                                   # record matches the digest diff recorded
 #   SCHEMATIC_OPERATOR_DIR          the config directory (deploy/bootstrap by default)
 #   FLEET_APPLE_KEY_P8              file variable: the Sign in with Apple .p8 key
+#   UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON   provider names mapped to private client secrets
 #   UNI_CONFIG_CRYPTO               the crypto file (the config directory's crypto.yaml)
 #   SCHEMATIC_LOCAL_IMAGES          the registry the pipeline renders against (deploy/diff.sh sets it from
 #                                   REGISTRY): when not empty it is the settings' local_images, so the
@@ -131,7 +132,8 @@ assemble() {
   apple=$(cat -- "$FLEET_APPLE_KEY_P8" 2>/dev/null) && [ -n "$apple" ] || return 1
   [ -z "$staged" ] || stage 2>/dev/null || return 1
   UNI_CRYPTO_YAML=$crypto UNI_APPLE_KEY_P8=$apple "$operator" --dir "$config" uni-config assemble \
-    --crypto-from-env UNI_CRYPTO_YAML --secret-from-env oauth_apple_signin_key_p8=UNI_APPLE_KEY_P8 2>/dev/null
+    --crypto-from-env UNI_CRYPTO_YAML --secret-from-env oauth_apple_signin_key_p8=UNI_APPLE_KEY_P8 \
+    --secret-from-env oauth_provider_client_secrets=UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON 2>/dev/null
 }
 doc=$(assemble) || { echo "the uni-config does not assemble (input and operator details are withheld)" >&2; exit 1; }
 private=$(mktemp -d /dev/shm/uniconfig.XXXXXXXX)

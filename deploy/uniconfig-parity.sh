@@ -27,7 +27,7 @@ stage="prepare private fixtures" owner=fleet
 routing='kernel (verified domain-to-tenant mapping, operator#17 Q1/Q2) + oauth (sign-in start lookup)'
 trace='operator (KernelSourceConfig)'
 versions="operator (Jody's Q4 puts secret versioning outside the platform contract)"
-signin='operator + fleet (signin-secrets.sh)'
+signin='operator + fleet'
 rows=()
 check() { stage=$1; owner=${2:-fleet}; }
 result() { rows+=("$1  $stage  $owner"); }
@@ -86,10 +86,18 @@ cp "$today/crypto.yaml" crypto.first
 cmp -s crypto.first "$today/crypto.yaml"
 result SAME
 
+# Distinct synthetic values make a swapped provider detectable. The test
+# Apple provider uses a regular client secret, unlike Apple's private key.
+openssl rand -hex 32 >provider-nonce
+UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON=$(yq -o=json '.providers' "$today/services/oauth.yaml" |
+  jq -c --rawfile key provider-nonce 'map(select(.enable and (.apple | not) and (.client_auth | IN("CLIENT_AUTH_FEDERATED", 2) | not))
+    | {key:.name, value:("synthetic-" + ($key | rtrimstr("\n")) + (.name | @base64))}) | from_entries')
+export UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON
 assemble() {
   PARITY_CRYPTO_YAML="$(cat "$today/crypto.yaml")" PARITY_APPLE_KEY_P8="$(cat apple.p8)" \
     SCHEMATIC_OPERATOR_DIR="$1" "$operator" uni-config assemble --crypto-from-env PARITY_CRYPTO_YAML \
-    --secret-from-env oauth_apple_signin_key_p8=PARITY_APPLE_KEY_P8
+    --secret-from-env oauth_apple_signin_key_p8=PARITY_APPLE_KEY_P8 \
+    --secret-from-env oauth_provider_client_secrets=UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON
 }
 refusal() {
   local reason=$1
@@ -105,6 +113,7 @@ refusal "tenants/alpha: tenant configuration belongs in the tenant's own uni-con
 check 'validate services.kernel.trace_roles' "$trace"
 cat > "$uni/secret-versions.yaml" <<'YAML'
 crypto: projects/tacplus-dev/secrets/fleet-crypto-seatrials/versions/1
+oauth_provider_client_secrets: projects/fixture/secrets/providers/versions/1
 oauth_apple_signin_key_p8: projects/tacplus-dev/secrets/apple-signin-seatrials/versions/1
 YAML
 assemble "$uni" > uc.yaml
@@ -145,7 +154,7 @@ result OK
 check 'assembled document validates' operator
 mv versions.yaml "$uni/secret-versions.yaml"
 assemble "$uni" > uc.yaml
-yq -e '(.secret_versions // .secretVersions // {}) | length == 2' uc.yaml >/dev/null
+yq -e '(.secret_versions // .secretVersions // {}) | length == 3' uc.yaml >/dev/null
 "$operator" validate - < uc.yaml >/dev/null
 result OK
 render_uni() {
@@ -255,6 +264,19 @@ jq --arg id "$oauth" 'del(.[$id].spec.template.metadata.annotations["checksum/se
 mv checked.rest uni.rest
 result DIFFERS
 
+check 'provider inputs reach only the kernel config' operator
+jq -e '.configs.oauth_config.providers |
+  map(select(.client_secret != null) | {key:.name,value:.client_secret}) | from_entries ==
+  (env.UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON | fromjson)' uni.config.json >/dev/null
+# No copy elsewhere in the embedded configuration or the other objects.
+jq -e 'del(.configs.oauth_config.providers[].client_secret) | tostring | contains("synthetic-") | not' uni.config.json >/dev/null
+jq -e --arg s "$secret" 'del(.[$s].stringData["config.yaml"]) | tostring | contains("synthetic-") | not' uni.json >/dev/null
+# Only omit verified client_secret lines, leaving the rest of the YAML literal.
+jq --arg s "$secret" '.[$s].stringData["config.yaml"] |=
+  (split("\n") | map(select(test("^ +client_secret: .*synthetic-") | not)) | join("\n"))' uni.rest > checked.rest
+mv checked.rest uni.rest
+if grep -Fq 'synthetic-' uni.rest; then exit 1; fi
+result OK
 check 'all other manifest fields'
 field_diffs today.rest uni.rest > unexpected
 if [ -s unexpected ]; then
@@ -279,8 +301,7 @@ has_no_apple_key() {
 }
 yq -o=json '.secrets.oauth_apple_signin_key_p8' uc.yaml |
   jq -e --rawfile pem apple.p8 '. == ($pem | rtrimstr("\n"))' >/dev/null
-# The manual sign-in job uses the applied document and the template's
-# checksum to distinguish a ready old generation from a reconciled key.
+# The operator rolls the OAuth pod when the private key changes.
 yq -o=json '.operator |= from_yaml' uc.yaml | jq -e '.operator.topology.oauth_nodes == 1' >/dev/null
 expected=$(yq -o=json '.secrets.oauth_apple_signin_key_p8' uc.yaml | jq -cj '{apple_signin_key_p8:@base64}' | hash)
 [[ "$expected" = "$(jq -r --arg ns "$ns" '.["Deployment/"+$ns+"/oauth0"].spec.template.metadata.annotations["checksum/secrets"]' uni.json)" ]]
@@ -347,6 +368,14 @@ doc_digest=$(digest uc.yaml)
 echo "Uni-config digest $doc_digest"
 result SAME
 
+check 'Microsoft rotation changes the private render but keeps the public digest' operator
+yq -o=json '.' unversioned.yaml | jq '.secrets.oauth_provider_client_secrets.Microsoft.client_secret += "rotated"' > changed-ms.yaml
+[[ "$(digest changed-ms.yaml)" = "$(digest unversioned.yaml)" ]]
+mkdir changed-ms
+render_uni "$tmp/changed-ms" changed-ms.yaml > changed-ms.render
+[[ "$(hash < changed-ms.render)" != "$(hash < unversioned-render.yaml)" ]]
+result DIFFERS
+
 # The script deploy/diff.sh and the apply step run (#28), on this operator: crypto.yaml is outside the uni directory here.
 check 'deploy/uniconfig.sh gives that digest and hands over that document'
 uniconfig() {
@@ -393,7 +422,7 @@ check 'secret-free record validates and matches the document digest' operator
 "$operator" uni-config record - < uc.yaml > record.yaml
 "$operator" validate --record - < record.yaml >/dev/null
 [[ "$(digest record.yaml)" = "$doc_digest" ]]
-if grep -Fq 'PRIVATE KEY' record.yaml; then exit 1; fi
+if grep -Eq 'PRIVATE KEY|synthetic-' record.yaml; then exit 1; fi
 has_no_apple_key record.yaml
 yq -e '(.secrets // {}) | length == 0' record.yaml >/dev/null
 result OK

@@ -54,7 +54,7 @@ case "$*" in
   *) echo "unexpected kubectl $*" >&2; exit 3 ;;
 esac
 EOF
-# The stub: assemble is the settings and the images with the two secrets it is named in the environment, validate
+# The stub: assemble is the settings and the images with the three private inputs it is given in the environment, validate
 # refuses a document with `valid: false`, quoting it as a parser would, and the digest covers only the public record.
 # Assembly deliberately accepts empty secrets so callers must reject them before invoking the stub.
 cat > "$work/bin/schematic-operator" <<'EOF'
@@ -84,11 +84,15 @@ case "$*" in
     mkdir -p "$dir/services/opa/tenants"
     echo 'synthetic' >"$dir/services/opa/tenants/namespace.rego" ;;
   "uni-config assemble --crypto-from-env "*" --secret-from-env oauth_apple_signin_key_p8="*)
-    [ "$#" -eq 6 ] && [ -n "$dir" ] || { echo "assemble requires --dir" >&2; exit 3; }
+    [ "$#" -eq 8 ] && [ -n "$dir" ] && [ "$7" = --secret-from-env ] &&
+      [ "$8" = oauth_provider_client_secrets=UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON ] &&
+      [ "$UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON" = '{"Google":"SEKRIT-GOOGLE"}' ] ||
+      { echo "assemble requires --dir and all secret inputs" >&2; exit 3; }
     crypto=$4 apple=${6#*=}
     echo "settings:"; sed 's/^/  /' "$dir/operator.yaml"
     echo "images:"; sed 's/^/  /' "$dir/images.yaml"
-    echo "secrets:"; echo "  crypto: ${!crypto}"; echo "  oauth_apple_signin_key_p8: ${!apple}" ;;
+    echo "secrets:"; echo "  crypto: ${!crypto}"; echo "  oauth_apple_signin_key_p8: ${!apple}"
+    echo "  oauth_provider_client_secrets: $UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON" ;;
   "validate -")
     doc=$(cat)
     if grep -q '^  valid: false$' <<<"$doc"; then echo "invalid uni-config: $doc" >&2; exit 1; fi ;;
@@ -123,7 +127,7 @@ mkdir "$copies"
 stubbed() {
   env -u UNI_CONFIG_DIGEST -u UNI_CONFIG_DIGEST_OUT -u UNI_CONFIG_CRYPTO -u RENDER_DIGEST -u RENDER_DIGEST_OUT \
     PATH="$work/bin:$PATH" OPERATOR="$work/bin/schematic-operator" FLEET_APPLE_KEY_P8="$work/apple.p8" \
-    STUB_LOG="$work/log" STUB_CONFIG_DIR="$conf" TMPDIR="$copies" \
+    UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON='{"Google":"SEKRIT-GOOGLE"}' STUB_LOG="$work/log" STUB_CONFIG_DIR="$conf" TMPDIR="$copies" \
     REGISTRY="$registry" SCHEMATIC_LOCAL_IMAGES="$registry" "$@"
 }
 # diffsh [ENV=VALUE...]: the tree's deploy/diff.sh; its output, stderr too, in $out, and $status.
@@ -217,7 +221,7 @@ check "the same inputs assemble to the same digest" "$(recorded "$work/again.env
 document UNI_CONFIG_DIGEST="$first"
 check "document passes with the digest diff recorded" "$status" 0
 printf '%s\n' "$out" | fake_apply
-check "the apply step gets the recorded public settings and both current secrets" "$(cat "$work/applied")" "$first 2"
+check "the apply step gets the recorded public settings and all current secrets" "$(cat "$work/applied")" "$first 3"
 
 
 # The registry (operator#17's local_images): the pipeline's is in the validated document, so in its digest.
@@ -250,7 +254,7 @@ printf '%s' "$out" | fake_apply
   fail "another registry: status $status, applied [$(cat "$work/applied")], err=[$(cat "$work/err")]"
 document UNI_CONFIG_DIGEST="$pinned"
 printf '%s\n' "$out" | fake_apply
-[ "$status" -eq 0 ] && [ "$(cat "$work/applied")" = "$pinned 2" ] &&
+[ "$status" -eq 0 ] && [ "$(cat "$work/applied")" = "$pinned 3" ] &&
   ok "the same registry passes with the pinned digest, and the apply step is handed that document" ||
   fail "the same registry: status $status, applied [$(cat "$work/applied")], want [$pinned 2]"
 check "diff.sh recorded that digest for the pipeline's registry" "$first" "$pinned"

@@ -77,7 +77,7 @@ The cutover's order and the grants still to come are in
   pinned commit, stamped as `ci/tools.sh` stamps `bin/tacplus` (#65).
 - `deploy/` — `build-operator.sh` (this fleet's operator from the library against build/proto), `init.sh`
   (CA and cluster PKI, once, by hand), `init-secrets.sh` (the pipeline's: the CA and cluster PKI, and the root
-  credential, generated once into Secret Manager), `client-steps.sh` (the tenants, as that root credential), `secrets.sh`, `signin-secrets.sh` (the sign-in secrets, from the pipeline's
+  credential, generated once into Secret Manager), `client-steps.sh` (the tenants, as that root credential), `provider-inputs.sh` (provider credentials from the pipeline's
   variables and Secret Manager), `google-client.sh` (Google's client, checked with Google), `diff.sh` (what an apply would change, by name), `apply.sh`
   (render and apply), `checks.sh` (the post-deploy checks), `e2e.sh` and `e2e.yaml` (the functional suite), `e2e-rpc.sh` (its RPC items, through the client, #88), `stratum-cutover.md` (the deploy plan for each tenant's Stratum and the `/system` redo, #3), `bootstrap/` (operator.yaml and services/*.yaml are
   committed; crypto.yaml, ca.pem and configs/ are not).
@@ -114,11 +114,10 @@ diff, then apply, then the post-deploy checks.
 **Apply is automatic on main.** seatrials isn't production, so `apply` starts by itself once `diff` succeeds,
 and it applies the render `diff` showed, by its digest (Jody, 2026-11-02; tacplus-dev/roadmap
 `decisions/deterministic-deployments-2026-11-02.md`, addendum; #34). A production fleet keeps a manual apply
-that only Jody plays ([`PRODUCTION.md`](https://github.com/tacplus-dev/roadmap/blob/main/PRODUCTION.md)). Three
+that only Jody plays ([`PRODUCTION.md`](https://github.com/tacplus-dev/roadmap/blob/main/PRODUCTION.md)). Four
 jobs stay manual, because none approves the fleet:
 
-- `signin-secrets`: re-installs the sign-in secrets after one is rotated in the GitLab variables or Secret
-  Manager. `apply` installs them anyway.
+- `entra-federation` manages the Microsoft federated credential.
 - `test-idp`: the test IdP's one-time setup, which generates and stores its seeds.
 - `init-secrets`: a deployment's first run, which generates the fleet's CA and crypto file, and its root
   credential, into Secret Manager.
@@ -134,8 +133,8 @@ jobs stay manual, because none approves the fleet:
 | The fleet's root credential (`root.cred.json`: its private key and public pair) | Secret Manager `fleet-root-cred-seatrials` (tacplus-dev) | `init-secrets`, the same | `client-steps` and `test`, as `seatrials-deploy` |
 | The public certificate and the ACME account | Secret Manager `tls-seatrials`, `acme-account-seatrials` | `cert` | every job that renders |
 | The test IdP's seeds | Secret Manager `test-idp-seeds` | `test-idp` | the test IdP's jobs, seatrials' (optional) |
-| Google's client secret | Secret Manager `google-signin-seatrials` | Jody, in the Console | `apply`, `signin-secrets`, as `seatrials-deploy` |
-| Microsoft's and Apple's sign-in secrets | the GitLab project's protected variables | Jody, in the GitLab UI | `apply`, `signin-secrets` |
+| Google's client secret | Secret Manager `google-signin-seatrials` | Jody, in the Console | `diff`, `apply`, as `seatrials-deploy` |
+| Microsoft's and Apple's sign-in secrets | the GitLab project's protected variables | Jody, in the GitLab UI | `diff`, `apply` |
 
 No GitLab variable holds the CA or the crypto file (#44), and no GitLab or GitHub token is stored.
 

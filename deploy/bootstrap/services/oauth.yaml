@@ -8,12 +8,9 @@ scopes:
   - email
 # Anyone with a Google, Microsoft or Apple account may sign in, and the test
 # IdP's test users (below); whether they are entitled to anything is tenant
-# membership, not the provider, so no provider lists domains. Client secrets are NOT here: Google's (from the
-# Secret Manager secret google-signin-seatrials, #46) and Microsoft's ride the
-# kernel-config-override ConfigMap (ConfigOverride path
-# configs.oauth_config.providers, which replaces this whole list, so every
-# provider must be in it — deploy/signin-secrets.sh keeps the two in step), and
-# Apple's .p8 key rides the oauth-pipeline-secrets Secret. Git holds neither.
+# membership, not the provider, so no provider lists domains.
+# The pipeline supplies provider credentials and Apple's private key in the
+# private fleet UniConfig. Only the operator installs them.
 providers:
   - enable: true
     name: Google
@@ -71,8 +68,7 @@ providers:
   # whose realms emulate the claim shapes of Google, Microsoft and Apple, with
   # test users only, so sign-in is tested with no person. Plain OIDC, each
   # with the client tacplus-dev; the client secrets are derived from the test
-  # IdP's seed by deploy/signin-secrets.sh, which turns a provider off while
-  # its realm does not answer.
+  # IdP's pinned seed by deploy/provider-inputs.sh before diff and apply.
   - enable: true
     name: Test Google
     issuer: https://idp.test.tacplus.dev:8443/realms/google
