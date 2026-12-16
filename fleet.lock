@@ -206,3 +206,23 @@ launcher:
     version: 0.1.1
     repo: https://github.com/tacplus-dev/launcher.git
     commit: 50b47a53ac6e3d1612d4a6f536fc83eca91a2dca
+gateway:
+    version: main-0d47bb4ed16e
+    commit: 0d47bb4ed16e485e6d210b8515a1ee4f4cd15bfd
+    platform: linux/arm64
+    build_image: ghcr.io/tacplus-dev/tacplus/build:2.8.1@sha256:1de1cfdf7d02d44509bcb6ae48668ec28cbb86b7568006b29aa3db265c39723d
+    base_images:
+        - debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+        - ghcr.io/grpc-ecosystem/grpc-health-probe:v0.4.63@sha256:1d6cc5716f1c80cbcf97d5bc7eef3cd5bd4c7a7b942c0dc4f533dea70dcb5173
+    outputs:
+        - name: binary
+          sha256: c26d42c9d3605a96f5c9f944a04bb854dce1632aa938afd48feb6287b6f33530
+        - name: launcher
+          sha256: eb62f061e859e2cf5fbfd4f3207df47ad2f158065f3ba8d793dca01dcb56deff
+        - name: webapp
+          sha256: a7ebdc417376b56fc5d2132b2e69838ea322d35baeda348816986a071b8a2ac4
+        - name: webapp/gateway
+          sha256: d190f6b39b4c4e1a2a4e8213e23948135e3752b3650695cb91554498845de564
+        - name: webapp/tenantecho
+          sha256: 8af34f9c0eb3ed88b73802ffeeea68d80516b4ee7ddaf6d109c9cd40f4dae067
+    image: sha256:1b37c532aeb2bc70074c519e43b4cd158e1e9cff3907275f3f94227a6c634eb5
