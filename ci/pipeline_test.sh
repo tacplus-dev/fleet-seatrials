@@ -159,7 +159,7 @@ check "client-steps runs in the environment seatrials, one at a time with apply"
 # The functional suite's RPC items (#88) call the fleet as that root credential too, read the same way,
 # one at a time with apply: they verify tenant IDs, install the suite's pairs and delete kernel's pods.
 check "test reads the root credential as seatrials-deploy (ci_crypto root), after the key material" \
-  '(.test.script | join("\n") | test("ci_crypto && ci_cert && ci_crypto root &&")) and
+  '(.test.script | join("\n") | test("ci_crypto pinned && ci_cert && ci_crypto root &&")) and
    ((.test.variables.GCP_DEPLOY_SA // "seatrials-deploy@tacplus-dev.iam.gserviceaccount.com") == "seatrials-deploy@tacplus-dev.iam.gserviceaccount.com")'
 check "test runs one at a time with apply" '.test.resource_group == "seatrials"'
 check "no job but client-steps and test reads the root credential" \
@@ -190,7 +190,7 @@ for j in generate diff apply test; do
   check "$j waits for cert and takes its version" \
     "[.$j.needs[] | if type == \"object\" then select(.artifacts != false) | .job else . end] | index(\"cert\") != null"
   check "$j installs the version cert passed on (ci_cert), after the fleet's key material from Secret Manager (ci_crypto, after ci_gcp)" \
-    ".$j.script | join(\"\\n\") | test(\"ci_gcp && ci_crypto && ci_cert\")"
+    ".$j.script | join(\"\\n\") | test(\"ci_gcp && ci_crypto pinned && ci_cert\")"
 done
 check "diff waits for cert (the certificate is in the render it shows)" \
   '[.diff.needs[] | if type == "object" then .job else . end] | index("cert") != null'

@@ -13,12 +13,29 @@ cp "$here/deploy/diff.sh" src/deploy/
 cp "$here/deploy/uniconfig.sh" src/deploy/inputs.sh
 cat >>src/ci/lib.sh <<'STUB'
 ci_gcp() { :; }
-ci_crypto() { [ ! -f ../crypto ] || cp ../crypto deploy/bootstrap/crypto.yaml; }
+gcloud() {
+  case "$3" in
+    list)
+      case "$4" in
+        test-crypto) echo "projects/fixture/secrets/test-crypto/versions/7" ;;
+        test-ca) echo "${CA_VERSION-9}" ;;
+        *) return 1 ;;
+      esac ;;
+    access)
+      case "$4 $5" in
+        "7 --secret=test-crypto") [ ! -f ../crypto ] || cp ../crypto "${7#--out-file=}" ;;
+        "9 --secret=test-ca") echo synthetic > "${7#--out-file=}" ;;
+        *) return 1 ;;
+      esac ;;
+    *) return 1 ;;
+  esac
+}
 ci_cert() { :; }
 ci_kube() { echo kube >> ../events; }
 ci_test_idp_seeds() { :; }
 ci_google_signin() { :; }
 STUB
+printf '#!/bin/bash\necho CERT_VERSION=3 > "$CERT_ENV_OUT"\n' >src/ci/cert.sh
 for cmd in ci/releases.sh deploy/{unattachable-volumes,secrets,signin-secrets}.sh; do
   printf '#!/bin/bash\necho "$0" >> ../events\n' > "src/$cmd"
 done
@@ -37,6 +54,7 @@ cat >src/deploy/uniconfig.sh <<'STUB'
 set -eu
 [ "$1" != inputs ] || exec deploy/inputs.sh inputs
 [ "$1" = render ]
+yq -e '.cluster_id == "fixture-private"' deploy/bootstrap/services/kernel.yaml >/dev/null
 if [ "${UNI_CONFIG_DIGEST:-$expected_uni}" != "$expected_uni" ]; then
   echo 'refused: this uni-config' >&2
   exit 1
@@ -53,11 +71,13 @@ STUB
 chmod +x src/{deploy,ci,images}/*.sh src/bin/kubectl
 render=sha256:$(echo 'kind: ConfigMap' | sha256sum | cut -d' ' -f1)
 expected_uni=sha256:$(printf '%064d' 2)
+pins=()
 job() {
   local script
   script=$(yq -r ".$1.script[0]" "$here/ci/deploy.gitlab-ci.yml")
   shift
   env -i PATH="$PATH" CI_PROJECT_DIR="$work" FLEET_APPLE_KEY_P8="$work/apple" \
+    FLEET_CLUSTER_ID_FILE="$work/id" FLEET_CRYPTO_SECRET=test-crypto FLEET_CA_SECRET=test-ca "${pins[@]}" \
     GCP_PROJECT=fixture ZONE=region CLUSTER=test render="$render" expected_uni="$expected_uni" "$@" bash -euo pipefail -c "$script"
 }
 refuse() {
@@ -74,9 +94,20 @@ kernel=src/deploy/bootstrap/services/kernel.yaml
 echo synthetic > apple
 echo synthetic > crypto
 echo '{}' > "$kernel"
+refuse "cannot list CRYPTO versions" cert FLEET_CRYPTO_SECRET=other
+refuse "no usable CA version" cert CA_VERSION=
+refuse "no usable CA version" cert CA_VERSION=latest
+job cert
+mapfile -t pins <cert.env
+[ "${#pins[@]}" = 3 ] || { echo "FAIL: cert did not pin both material versions"; exit 1; }
 refuse "missing or invalid services.kernel.cluster_id" diff
 refuse "missing or invalid services.kernel.cluster_id" apply "${both[@]}"
-echo 'cluster_id: fixture' > "$kernel"
+printf ' fixture-private' >id
+refuse "missing or invalid services.kernel.cluster_id" diff
+printf fixture-private >id
+refuse "missing or invalid pinned" diff FLEET_CA_REF=
+refuse "missing or invalid pinned" apply "${both[@]}" FLEET_CRYPTO_REF=latest
+refuse "missing or invalid pinned" diff FLEET_CA_SECRET=other
 refuse "missing Apple key or fleet crypto file" diff FLEET_APPLE_KEY_P8="$work/absent"
 rm crypto
 # ci_cleanup must have removed the last job's staged copy.
@@ -100,6 +131,8 @@ job diff
 printf '%s\n' "${both[@]}" | diff - render.env
 mapfile -t recorded < render.env
 job apply "${recorded[@]}"
+grep -qx '{}' "$kernel"
+if grep -Fq fixture-private render.env cert.env; then echo "FAIL: private ID in dotenv"; exit 1; fi
 grep -E 'unattachable-volumes|^diff$|^applied$' events | sed 's|.*/||' | diff - <(
   printf '%s\n' diff diff unattachable-volumes.sh applied unattachable-volumes.sh
 )

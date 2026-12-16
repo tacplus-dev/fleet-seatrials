@@ -80,13 +80,38 @@ ci_entra() {
   echo "entra: signed in to Graph as $client_id through GitLab OIDC"
 }
 
-# The private job stages the same installation ID in services/kernel.yaml
-# for both jobs. Never fall back to the legacy render if diff's report is absent.
+# Resolve the two existing Secret Manager inputs once in the certificate job.
+# Pass only version references. A changed project or secret must not silently
+# reuse a version number from a different resource.
+ci_pin_inputs() {
+  local kind secret version project=${GCP_PROJECT:?}
+  for kind in CRYPTO CA; do
+    secret=FLEET_${kind}_SECRET
+    secret=${!secret:?}
+    version=$(gcloud secrets versions list "$secret" --project="$project" --filter=state=ENABLED \
+      --sort-by=~createTime --limit=1 --format='value(name)' 2>/dev/null) ||
+      { echo "refused: cannot list $kind versions" >&2; return 1; }
+    version=${version##*/}
+    [[ $version =~ ^[1-9][0-9]*$ && $project =~ ^[a-zA-Z0-9-]+$ && $secret =~ ^[a-zA-Z0-9_-]+$ ]] ||
+      { echo "refused: no usable $kind version" >&2; return 1; }
+    printf 'FLEET_%s_REF=projects/%s/secrets/%s/versions/%s\n' "$kind" "$project" "$secret" "$version" || return 1
+  done
+}
+
+# Stage the private installation ID only in this job's bootstrap. Preserve
+# the public source for cleanup even if validation fails.
 ci_uniconfig() {
+  local kernel=$fleet/deploy/bootstrap/services/kernel.yaml
   if [ "$1" = apply ]; then
     [[ ${RENDER_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ && ${UNI_CONFIG_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]] ||
       { echo "refused: apply requires RENDER_DIGEST and UNI_CONFIG_DIGEST from diff" >&2; return 1; }
   fi
+  [ -f "${FLEET_CLUSTER_ID_FILE:-}" ] && [ -s "$FLEET_CLUSTER_ID_FILE" ] ||
+    { echo "refused: missing or invalid services.kernel.cluster_id" >&2; return 1; }
+  ( umask 077
+    yq '.cluster_id = load_str(strenv(FLEET_CLUSTER_ID_FILE))' "$kernel" > "$ci_tmp/kernel.yaml" 2>/dev/null
+  ) || { echo "refused: cannot stage services.kernel.cluster_id" >&2; return 1; }
+  mv "$kernel" "$ci_tmp/public-kernel.yaml" && mv "$ci_tmp/kernel.yaml" "$kernel" || return 1
   SCHEMATIC_OPERATOR_DIR="$fleet/deploy/bootstrap" "$fleet/deploy/uniconfig.sh" inputs
 }
 
@@ -196,7 +221,7 @@ ci_no_gitlab_key_material() {
 }
 
 # ci_crypto: the fleet's key material into deploy/bootstrap, where
-# schematic-operator reads it, after ci_gcp: the latest versions of the Secret
+# schematic-operator reads it, after ci_gcp. The pipeline passes pinned for the Secret
 # Manager secrets FLEET_CRYPTO_SECRET (crypto.yaml) and FLEET_CA_SECRET (ca.pem)
 # in GCP_PROJECT, which the init-secrets job adds (#44, deploy/init-secrets.sh).
 # Both paths are in .gitignore and in no job's artifacts. With `root` (the
@@ -208,7 +233,7 @@ ci_no_gitlab_key_material() {
 # Manager's error.
 # ci_crypto admins: after root, place each tenant admin in the same home.
 ci_crypto() {
-  local secret file dir=$fleet/deploy/bootstrap secrets tenants t
+  local secret file dir=$fleet/deploy/bootstrap secrets tenants t ref version=latest
   ci_no_gitlab_key_material || return 1
   secrets=("${FLEET_CRYPTO_SECRET:-fleet-crypto-seatrials}:crypto.yaml" "${FLEET_CA_SECRET:-fleet-ca-seatrials}:ca.pem")
   if [ "${1:-}" = root ]; then
@@ -225,9 +250,15 @@ ci_crypto() {
   fi
   for secret in "${secrets[@]}"; do
     file=${secret#*:} secret=${secret%%:*}
+    if [ "${1:-}" = pinned ]; then
+      if [ "$file" = crypto.yaml ]; then ref=${FLEET_CRYPTO_REF:-}; else ref=${FLEET_CA_REF:-}; fi
+      version=${ref##*/}
+      [[ $version =~ ^[1-9][0-9]*$ && $ref == "projects/${GCP_PROJECT:?}/secrets/$secret/versions/$version" ]] ||
+        { echo "refused: missing or invalid pinned $file version" >&2; return 1; }
+    fi
     if ! ( umask 077
            if [ "${1:-}" = admins ]; then rm -f "$dir/$file" || exit 1; fi
-           gcloud secrets versions access latest --secret="$secret" --project="${GCP_PROJECT:-tacplus-dev}" \
+           gcloud secrets versions access "$version" --secret="$secret" --project="${GCP_PROJECT:-tacplus-dev}" \
              --out-file="$dir/$file" 2>"$ci_tmp/crypto-err" ); then
       rm -f "$dir/$file"
       if grep -q NOT_FOUND "$ci_tmp/crypto-err"; then
@@ -274,6 +305,9 @@ ci_heads() {
 
 # ci_cleanup: removes what the job put in place (after_script; the VM goes too).
 ci_cleanup() {
+  if [ -f "$ci_tmp/public-kernel.yaml" ]; then
+    mv "$ci_tmp/public-kernel.yaml" "$fleet/deploy/bootstrap/services/kernel.yaml"
+  fi
   rm -rf "$ci_tmp" "$fleet/deploy/bootstrap/crypto.yaml" "$fleet/deploy/bootstrap/ca.pem" \
     "$fleet/deploy/bootstrap/configs" "$fleet/charts"
 }

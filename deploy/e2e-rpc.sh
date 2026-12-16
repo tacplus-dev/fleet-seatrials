@@ -39,6 +39,8 @@
 # The event trace (tacplus-dev/tacplus#265, #132), through the client's trace
 # commands (trace start, trace watch, --trace-token-file):
 #
+#   deploy/e2e-rpc.sh trace-disabled       the 3.0 policy refuses issuance and gateway propagation
+#   deploy/e2e-rpc.sh trace-denied         watch-only check on a fleet that permits issuance
 #   deploy/e2e-rpc.sh trace-ready          the pairs; the first tenant's pair gets a trace token and may watch it
 #   deploy/e2e-rpc.sh trace-two-terminal   two tenants' watches: a traced ping's hops in order, another tenant's
 #                                          trace as markers only, ?trace_id= refused when malformed or mismatched,
@@ -63,7 +65,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 op=$here/deploy/bootstrap/operator.yaml
 die() { echo "e2e-rpc: $*" >&2; exit 1; }
 say() { echo "e2e-rpc: $*"; }
-items="pairs|tenants-list|routing|cross-tenant|through-gateway|s2s|kernel-restart|records-get|records-insert-if-absent|records-replace-if-unchanged|records-apply|records-watch-resume|members-two-tenants|stream-token-expiry|redo-ready|redo|cross-tenant-service|personal-context|trace-denied|trace-ready|trace-two-terminal|trace-expiry-ready|trace-expiry"
+items="pairs|tenants-list|routing|cross-tenant|through-gateway|s2s|kernel-restart|records-get|records-insert-if-absent|records-replace-if-unchanged|records-apply|records-watch-resume|members-two-tenants|stream-token-expiry|redo-ready|redo|cross-tenant-service|personal-context|trace-disabled|trace-denied|trace-ready|trace-two-terminal|trace-expiry-ready|trace-expiry"
 [[ "${1:-}" =~ ^($items)$ ]] || { echo "usage: $0 $items" >&2; exit 2; }
 
 if [ "$1" = tenants-list ] && yq -o=json '.tenants' "$op" | jq -e '. == []' >/dev/null; then
@@ -876,6 +878,32 @@ personal_pod() {
     [.items[] | select(.spec.serviceAccountName == $account and .metadata.deletionTimestamp == null
       and any(.status.conditions[]?; .type == "Ready" and .status == "True"))]
     | select(length == 1) | .[0].metadata | .name + " " + .uid'
+}
+
+# Check issuance independently of watch authorization. A missing method or
+# a transport failure does not establish that the fleet disabled issuance.
+trace_disabled() {
+  pairs >/dev/null
+  local t=${tenants[0]} f=$home/e2e-trace-disabled.token
+  if call trace start --as "e2e-$t" --token-file "$f"; then
+    rm -f "$f"
+    die "trace token issued"
+  fi
+  rm -f "$f"
+  jq -e '.error == "rpc error: code = PermissionDenied desc = tracing is disabled for this fleet"' <<<"$out" >/dev/null ||
+    die "expected PermissionDenied for disabled tracing"
+
+  # An ordinary request still works. A valid synthetic field 200 must fail
+  # for the fleet policy, even though it needs no kernel-issued token.
+  dir=$(mktemp -d "$home/trace-disabled.XXXXXX") || die "no fixture directory"
+  trap 'rm -r "$dir"' EXIT
+  printf '{}' > "$dir/rest.req"
+  rest_body /oauth/Auth/ListProviders "$dir/rest.req" && [ "$code" = 200 ] ||
+    die "untraced ListProviders failed"
+  printf '{"traceId":"paJayzqos0_8ZJp_FJp3rg"}' > "$dir/rest.req"
+  rest_body /oauth/Auth/ListProviders "$dir/rest.req" && [ "$code" = 403 ] &&
+    jq -e '.code == 7 and .error == "tracing is disabled for this fleet"' "$dir/rest.body" >/dev/null ||
+    die "expected disabled gateway to refuse a valid trace ID"
 }
 
 trace_denied() { trace_ready denied; }

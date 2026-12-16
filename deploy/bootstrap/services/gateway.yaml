@@ -1,3 +1,4 @@
 # Gateway service configuration.
 # Edit these, then run: schematic-operator generate
-{}
+# 3.0 also disables issuance and watch access in kernel.yaml.
+disable_trace_propagation: true

@@ -212,10 +212,10 @@ tests:
     ready: deploy/e2e-rpc.sh redo-ready
     run: deploy/e2e-rpc.sh redo
 
-  - name: release/trace-denied
-    what: a requester cannot watch its own trace in the 3.0 fleet
+  - name: release/trace-disabled
+    what: the disabled fleet refuses trace issuance and gateway forwarding, while an untraced call succeeds
     owner: tacplus-dev/kernel
-    run: deploy/e2e-rpc.sh trace-denied
+    run: deploy/e2e-rpc.sh trace-disabled
   - name: doppelganger/personal-context
     what: two synthetic users in one tenant have isolated context and sessions and recall survives a service restart
     owner: tacplus-dev/doppelganger

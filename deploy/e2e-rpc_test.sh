@@ -115,6 +115,9 @@ if [ "$1" = trace ]; then
   mkdir -p "$STUB_KERNEL/trace/tokens"
   case $cmd in
     start)
+      [ -z "${STUB_TRACE_MINT_DOWN:-}" ] || err "rpc error: code = Unavailable desc = kernel unavailable"
+      [ -z "${STUB_TRACE_OTHER_DENIAL:-}" ] || err "rpc error: code = PermissionDenied desc = unexpected scope"
+      [ -z "${STUB_TRACE_DISABLED:-}" ] || err "rpc error: code = PermissionDenied desc = tracing is disabled for this fleet"
       [ -z "${STUB_TRACE_NO_MINT:-}" ] || err "rpc error: code = Unimplemented desc = unknown method MintTraceToken for service kernel.UserMint"
       ids=(paJayzqos0_8ZJp_FJp3rg Jp7xiQADgGIzqqKs6SJV9g nO0bQFINYxpW6itbcBpIaw Zk3-_q9TmW0xR7vB2nL8cY q9Zx_3LmP0Zq_x9mL3P0qZ ABCDEFGHIJKq9Zx_3mP0wT)
       n=$(( $(cat "$STUB_KERNEL/trace/.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB_KERNEL/trace/.n"
@@ -465,6 +468,10 @@ while [ $# -gt 0 ]; do case $1 in -o) out=$2; shift ;; --data) data=$(cat "${2#@
 param=${url#*trace_id=}
 refuse() { printf '{"code":3,"message":"%s%s"}' "$1" "${STUB_GATEWAY_ECHOES:+ ($param)}" > "$out"; printf 400; exit 0; }
 if [ "$param" = "$url" ]; then
+  if [ -n "${STUB_TRACE_DISABLED:-}" ] && [ -z "${STUB_TRACE_FORWARDS:-}" ] &&
+      jq -e '.traceId | length == 22' <<<"$data" >/dev/null; then
+    echo '{"error":"tracing is disabled for this fleet","code":7}' > "$out"; printf 403; exit 0
+  fi
   reason=$(jq -r '.traceId // "" |
     if . == "" then empty
     elif test("[^A-Za-z0-9_-]") then "invalid character"
@@ -1072,10 +1079,20 @@ fails "shared context fails" personal-context "wrong personal answer" -- STUB_SH
 rm -f "$work/kernel/faults.created"
 fails "lost context fails" personal-context "wrong personal answer after restart" -- STUB_FORGET=1
 fresh
-passes "release denies trace watches" trace-denied -- STUB_TRACE_NO_ROLE=1
-fails "an allowed watch blocks release" trace-denied "trace watch allowed"
+passes "release refuses trace issuance and propagation" trace-disabled -- STUB_TRACE_DISABLED=1
+fails "gateway forwarding still blocks release" trace-disabled "expected disabled gateway" -- STUB_TRACE_DISABLED=1 STUB_TRACE_FORWARDS=1
+fails "release cannot mint even when watch is denied" trace-disabled "trace token issued" -- STUB_TRACE_NO_ROLE=1
+[ ! -e "$work/home/e2e-trace-disabled.token" ] && ok "disabled check leaves no token" || fail "disabled check left its token"
+fails "unimplemented is not disabled" trace-disabled "expected PermissionDenied" -- STUB_TRACE_NO_MINT=1
+fresh
+fails "an outage is not disabled" trace-disabled "expected PermissionDenied" -- STUB_TRACE_MINT_DOWN=1
+fails "scope denial is not disabled" trace-disabled "expected PermissionDenied" -- STUB_TRACE_OTHER_DENIAL=1
+passes "enabled issuance can still deny watches" trace-denied -- STUB_TRACE_NO_ROLE=1
+fails "an allowed watch fails the watch-only check" trace-denied "trace watch allowed"
 fails "an outage is not a denial" trace-denied "expected PermissionDenied" -- STUB_TRACE_UNAVAILABLE=1
 passes "trace-ready: the first tenant's pair gets a trace token and watches it" trace-ready
+fails "trace-ready: disabled issuance leaves 3.1 waiting" trace-ready "tracing is disabled for this fleet" -- STUB_TRACE_DISABLED=1
+fails "trace-expiry-ready: disabled issuance leaves 3.1 waiting" trace-expiry-ready "tracing is disabled for this fleet" -- STUB_TRACE_DISABLED=1
 fails "trace-ready: no MintTraceToken waits, saying so" trace-ready \
   "kernel mints e2e-alpha no trace token (kernel.UserMint/MintTraceToken, kernel#113): rpc error: code = Unimplemented" -- STUB_TRACE_NO_MINT=1
 [ "$(head -n1 "$work/out")" = "e2e-rpc: kernel mints e2e-alpha no trace token (kernel.UserMint/MintTraceToken, kernel#113): rpc error: code = Unimplemented desc = unknown method MintTraceToken for service kernel.UserMint" ] &&

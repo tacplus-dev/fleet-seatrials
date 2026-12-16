@@ -24,8 +24,8 @@ deployed from a laptop or held on one (Jody, 2026-10-29; #17; tacplus-dev/roadma
 | cert | `cert` | [`ci/cert.sh`](../ci/cert.sh): the pipeline owns the certificate ([below](#the-certificate)). It checks the current version of the secret `tls-seatrials` and has `lego` obtain or renew it by ACME DNS-01 when it is missing, expired or due, as a new version. It hands the secret and version to every job that renders. |
 | images | `images` | Runs `WAIT=1 images/build.sh changed` on Cloud Build and waits for every build it submitted. The job fails if any build fails, and prints the last 80 lines of each failed build's log, each line prefixed `<service>| ` (#67), read from the build bucket. Each image is built for `images/pins.yaml`'s `platforms` (`[arm64]`). When it builds a new build image (`ci/tacplus-build`: tacplus's build image of the fleet's line, with the fleet's `tacplus` and the launcher built in it from `images/pins.yaml`'s commits; tacplus has published no tacplus image since 2.4, #65), it also builds the first service of each language (Go, Rust, Java) in it, changed or not, so a build image that can't build one fails this job (#56). The build image's steps run as its unprivileged user `build`, and each service build's first step gives it `/workspace` and `$HOME`. It builds the fleet's operator image too, `schematic/operator`, which `apply` runs ([below](#apply-goes-through-the-operator)). |
 | generate | `generate` | Runs `schematic-operator generate` with `deploy/bootstrap/crypto.yaml` and `ca.pem` taken from the Secret Manager secrets `fleet-crypto-seatrials` and `fleet-ca-seatrials`, and the certificate version `cert` passed on installed as the gateway's, then the routing check: `deploy/checks.sh opa` (`opa eval`) on the rendered `tenants/namespace.rego`. Each tenant's claim matcher must route to that tenant, and a different claim value to none. |
-| diff | `diff` | [`deploy/diff.sh`](../deploy/diff.sh): `kubectl diff` of the render (`schematic-operator apply --dry-run`) against seatrials, of the objects outside the tenant namespaces: those in `tac-seatrials-<tid>` are deploymentproxy's, where the deploy account cannot read, so it names them instead (#75). It prints object **names** only, and the digest of the whole render, which it hands to `apply` ([below](#the-render-diff-showed-is-the-one-applied)). |
-| apply | `apply` | **Automatic** once `diff` succeeds, in the protected environment `seatrials` ([below](#apply-is-automatic-seatrials-isnt-production)). Refuses a set older than the one deployed (`ci/releases.sh guard`), checks the render's digest, with the same certificate version, then `deploy/secrets.sh`, `deploy/apply.sh`, `ci/releases.sh record` (this set becomes the deployed one) and `deploy/signin-secrets.sh`. |
+| diff | `diff` | [`deploy/diff.sh`](../deploy/diff.sh): `kubectl diff` of the render (`schematic-operator apply --dry-run`) against seatrials, of the objects outside the tenant namespaces: those in `tac-seatrials-<tid>` are deploymentproxy's, where the deploy account cannot read, so it names them instead (#75). It shows object **names** only and passes two digests to `apply` ([below](#the-render-diff-showed-is-the-one-applied)). |
+| apply | `apply` | **Automatic** once `diff` succeeds, in the protected environment `seatrials` ([below](#apply-is-automatic-seatrials-isnt-production)). Refuses a set older than the one deployed (`ci/releases.sh guard`), repeats `diff` with the same certificate version and checks both digests before volume repair, then runs `deploy/secrets.sh`, `deploy/apply.sh`, `ci/releases.sh record` (this set becomes the deployed one) and `deploy/signin-secrets.sh`. |
 | apply | `signin-secrets` | Manual, environment `seatrials`. Re-installs the sign-in secrets from the variables and Secret Manager and nothing else, after a secret is rotated. |
 | apply | `entra-federation` | Manual, environment `seatrials`. Once the pipeline app is registered, manages the federated credential for Microsoft sign-in. [Account setup and rollback](#the-microsoft-federated-credential-by-the-pipeline). |
 | generate | `init-secrets` | Manual, in the protected environment `init-secrets`. A deployment's first run: generates the fleet's crypto file and CA and adds a version to `fleet-crypto-seatrials` and `fleet-ca-seatrials` in Secret Manager, and the root credential into `fleet-root-cred-seatrials`, printing its public pair, as `seatrials-init-secrets` through WIF ([below](#generated-secrets-the-init-secrets-job)). |
@@ -112,14 +112,28 @@ pipeline when it fails, and that these five are the only manual jobs.
 
 ### The render diff showed is the one applied
 
-`diff` prints the SHA-256 digest of the render it compared, `render sha256:…`. It hands the digest to `apply` as
-`RENDER_DIGEST`, through a dotenv artifact. A digest of the manifest says nothing of its content. `apply`
-renders again twice, in `deploy/diff.sh`, and in `deploy/apply.sh` just before the apply. It
-refuses, applying nothing, if either render's digest isn't the one `diff` showed: the commit, the variables
-or the images changed in between. Run the pipeline again. Every job renders the certificate version `cert`
-passed on, never the secret's latest, so the digest covers the certificate, and a renewal by another pipeline
-in between can't split `diff` from `apply`. Once the uni-config lands (#28), the digest becomes the uni-config
-record's.
+**Before enabling deployment**, supply `FLEET_CLUSTER_ID_FILE` as a protected GitLab file variable
+scoped to the deployment environment. Give it the permanent installation ID as plain text without
+a trailing newline. In each fresh checkout, [`ci_uniconfig`](../ci/lib.sh) stages it as `cluster_id`
+in `deploy/bootstrap/services/kernel.yaml` for `diff` and `apply`. Job cleanup restores the public file.
+The operator reads the typed field. No pod receives this variable.
+
+The `cert` job selects the certificate version and the latest enabled versions of the fleet crypto
+and CA secrets. The deploy identity needs permission to list their versions. The `cert.env` report
+carries version references (`FLEET_CRYPTO_REF` and `FLEET_CA_REF`) alongside the certificate metadata.
+`generate`, `diff`, `apply` and `test` read those exact versions. Missing pins or a changed project or
+secret name stop the job. Keep the protected Apple key file (`FLEET_APPLE_KEY_P8`) consistent across
+both renders. A key change alters the OAuth rollout checksum and the render digest.
+
+[`deploy/uniconfig.sh`](../deploy/uniconfig.sh) assembles and validates the UniConfig in memory.
+The `diff` job passes two SHA-256 digests in the `render.env` dotenv artifact.
+
+- `RENDER_DIGEST` covers the full rendered manifest, including objects outside the deploy account's scope.
+- `UNI_CONFIG_DIGEST` covers the redacted public record. It cannot prove that private values stayed the same.
+
+Keep the assembled document out of logs and artifacts. The `apply` job requires both digests and
+repeats the comparison before volume repair. [`deploy/apply.sh`](../deploy/apply.sh) checks both
+again before submitting the document. If either comparison fails, rerun the pipeline with consistent inputs.
 
 ### Dev rolls to each green main release, never back
 
@@ -211,14 +225,12 @@ and the tenant namespaces `tac-seatrials-<tid>` are deploymentproxy's: only the 
 itself: the CLI's `schematic-operator apply` would install the whole release, tenant namespaces' objects included,
 as that account, and it never makes the `TenantNamespace`s (#76). [`deploy/apply.sh`](../deploy/apply.sh) instead:
 
-1. Renders again and refuses any render but the one `diff` showed ([above](#the-render-diff-showed-is-the-one-applied)).
-2. Installs or upgrades the operator's own chart (`helm/` of tacplus-dev/operator at `images/pins.yaml`'s
-   `operator_commit`), the release `schematic-operator` in `tac-seatrials`, as the deploy account, with `helm` (`bin/helm`, which `ci/tools.sh` builds):
-   in-cluster mode for the deployment `seatrials`, the fleet's own operator image by digest
-   (`images/build.sh operator-ref`), the registry the render names (`localImages`), and the generated config
-   directory, `deploy/bootstrap`: `operator.yaml`, `crypto.yaml`, `images.yaml`, and the rest (`services/`,
-   `tenants/`) as the chart's bundle. These are the inputs `diff`'s render was made from, so the operator renders
-   the same. `images.yaml` (`images/build.sh digests`, which `diff` and `apply` both write before they render) pins
+1. Checks the chart's Secret projection, validates the UniConfig and verifies both digests
+   ([above](#the-render-diff-showed-is-the-one-applied)). It applies the document as the `uni-config` Secret.
+2. Installs or upgrades the `schematic-operator` release using the chart at `operator_commit` and the
+   operator image by digest. The chart mounts the Secret read-only. If Helm fails, the Secret may
+   already have changed. The registry and image digests come from the document. `images.yaml`
+   (`images/build.sh digests`, which `diff` and `apply` both write before they render) pins
    each service's image by the digest of its `fp-<fingerprint>` tag, the image built from the lock, so the render
    names `schematic/<service>@sha256:…`: a new image changes the pod template and the pods roll. By `:local`
    alone the template never changed, and a new image never reached a running pod (deploy AE ran gateway 0.2.0 on a
@@ -232,7 +244,7 @@ as that account, and it never makes the `TenantNamespace`s (#76). [`deploy/apply
    them Ready, and installs or upgrades the release `schematic`, tenant namespaces' objects included.
 4. `apply` passes once the release `schematic`'s deployed revision is the render `diff` showed: the SHA-256 of its
    manifest, read from helm's release Secret in `tac-seatrials`, is `RENDER_DIGEST`. It waits up to
-   `OPERATOR_APPLY_TIMEOUT` (900 s), then fails, saying which render the release is and showing the operator's log.
+   `OPERATOR_APPLY_TIMEOUT` (900 s), then fails and reports the release status. It withholds operator logs because they may contain secrets.
 
 The operator image is this fleet's: the operator library at `operator_commit`, generated against `build/proto` as
 `bin/schematic-operator` is (tacplus-dev/operator has no published image, tacplus-dev/operator#6, and none would know
@@ -391,8 +403,7 @@ the deploy pipeline's `checks` and on every push to GitHub (`.github/workflows/s
 TLS keys are the cluster PKI in `fleet-crypto-seatrials`; `services/kernel.yaml` has no `tls` block (the one
 `schematic-operator init` writes is a placeholder the operator never renders). Masked variables are also *hidden*. The jobs place the fleet's crypto file
 and CA under `deploy/bootstrap/` (git-ignored) with mode 600 (`ci_crypto`). They remove them when the job ends, and no artifact
-includes them: the artifacts are `bin/`, the render's digest, the certificate's secret name and version
-number, the suite's report and the security report (gitleaks' findings redacted). Where each secret lives:
+includes them. The artifacts include `bin/`, both digests, the certificate, crypto and CA version references, the suite's report and the security report (gitleaks' findings redacted). Where each secret lives:
 
 | Secret | Where | Written by | Read by |
 | --- | --- | --- | --- |
@@ -444,8 +455,10 @@ adds one version to each of the secrets tacplus-dev/cloud made for them in `tacp
 The job runs as `seatrials-init-secrets@tacplus-dev.iam.gserviceaccount.com` (its `GCP_DEPLOY_SA`): through
 WIF, only this project's jobs in the protected environment `init-secrets` on protected `main` can become it,
 and it may only add versions to these two secrets and list them (`secretVersionAdder`, `viewer`): it can't read
-one. `seatrials-deploy` reads them (`secretAccessor`): `ci_crypto` places the latest version of each, after
-`ci_gcp`. No job prints them. The job:
+one. `seatrials-deploy` reads the secrets with `secretAccessor`. It also needs permission to list
+crypto and CA versions for `cert`. After `ci_gcp`, `ci_crypto pinned` reads the versions selected by
+`cert`. The separate root credential lookup still uses the latest version. Jobs withhold secret values.
+The initialization job follows these rules.
 
 - skips both if both have an enabled version, and generates nothing;
 - refuses if only one has, because a CA and its crypto.yaml are a pair. Restore the other, or disable the
@@ -1042,9 +1055,21 @@ Kernel must be built on stratum `31349dc` or later, and the gateway's stratum co
 The test job runs the full suite and checks its JSON report with
 `deploy/release.sh`. Every test must pass, except that the two 3.1 trace
 scenarios may wait. Any failure still fails the job. The previous two-terminal
-failure remains open in #132. The fleet grants no watch roles and a requester
-must receive PermissionDenied. This check covers watch access only. Token
-issuance and propagation still require separate verification before release.
+failure remains open in #132. The explicit empty `trace_roles` policy disables
+issuance and watch access. Omitting the policy restores the default roles.
+`release/trace-disabled` requires the fleet's disabled response to `trace start`.
+That probe alone cannot distinguish a gateway refusal from a kernel refusal.
+A transport failure, an unrelated denial or a watch-only report fails.
+
+Watch denial requires a token issued before the policy was disabled. Kernel's
+`TraceTokenTest` checks that the same token works before the change and fails
+after it. The policy does not revoke signed tokens. The 3.0 fleet also sets
+`disable_trace_propagation: true` in the gateway configuration. The release
+probe requires an untraced `ListProviders` call to succeed and the same call
+with a valid synthetic trace ID to receive the gateway's specific disabled
+response. Gateway tests cover unexpired query tokens, streaming and publication.
+Regenerate both the operator and gateway from the updated gateway contract
+before deploying this setting.
 
 Google and Microsoft test-provider sign-ins run separately. For the personal
 context test, two synthetic principals sign in to one tenant without admin

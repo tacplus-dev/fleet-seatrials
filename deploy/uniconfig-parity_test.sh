@@ -32,6 +32,8 @@ OK  fleet supplies explicit runtime memory budgets  fleet
 REFUSED  assemble with tenants/alpha  kernel
 OK  validate services.kernel.trace_roles  operator (KernelSourceConfig)
 OK  today carries trace_roles into kernel-0-config  operator (KernelSourceConfig)
+OK  today and UniConfig preserve the explicitly disabled trace policy  operator (KernelSourceConfig)
+OK  both renders disable gateway trace propagation  gateway
 OK  validate without secret_versions.crypto  operator (Jody's Q4
 SAME  version metadata leaves the workload render unchanged  operator
 DIFFERS  Secret/tac-seatrials/kernel-0-config namespace.rego loses four tenant rules  kernel
