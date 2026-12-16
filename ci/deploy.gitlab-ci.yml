@@ -307,7 +307,7 @@ cert:
   environment: { name: seatrials, action: prepare }
   resource_group: seatrials-cert
   script:
-    - cd src && source ci/lib.sh && ci_gcp && CERT_ENV_OUT=$CI_PROJECT_DIR/cert.env ci/cert.sh
+    - cd src && source ci/lib.sh && ci_gcp && CERT_ENV_OUT=$CI_PROJECT_DIR/cert.env ci/cert.sh && ci_pin_inputs >> "$CI_PROJECT_DIR/cert.env"
   artifacts:
     reports:
       dotenv: cert.env
@@ -338,7 +338,7 @@ generate:
   environment: { name: seatrials, action: prepare }
   script:
     - |
-      cd src && source ci/lib.sh && ci_heads && ci_gcp && ci_crypto && ci_cert || exit
+      cd src && source ci/lib.sh && ci_heads && ci_gcp && ci_crypto pinned && ci_cert || exit
       export SCHEMATIC_OPERATOR_DIR=$PWD/deploy/bootstrap
       export SCHEMATIC_LOCAL_IMAGES=$REGISTRY
       bin/schematic-operator generate
@@ -350,7 +350,7 @@ diff:
   environment: { name: seatrials, action: prepare }
   script:
     - |
-      cd src && source ci/lib.sh && ci_heads && ci_gcp && ci_crypto && ci_cert && ci_uniconfig diff && ci_kube || exit
+      cd src && source ci/lib.sh && ci_heads && ci_gcp && ci_crypto pinned && ci_cert && ci_uniconfig diff && ci_kube || exit
       # No volume repair in diff. If a pending claim rejects a dry-run resize,
       # the diff fails and the claim needs attention before retrying.
       ci_diff
@@ -379,7 +379,7 @@ apply:
   resource_group: seatrials
   script:
     - |
-      cd src && source ci/lib.sh && ci_heads && ci_github && ci_gcp && ci_crypto && ci_cert && ci_uniconfig apply && ci_kube || exit
+      cd src && source ci/lib.sh && ci_heads && ci_github && ci_gcp && ci_crypto pinned && ci_cert && ci_uniconfig apply && ci_kube || exit
       ci/releases.sh guard
       deploy/diff.sh
       deploy/unattachable-volumes.sh
@@ -487,7 +487,7 @@ test:
   resource_group: seatrials
   script:
     - |
-      cd src && source ci/lib.sh && ci_heads && ci_gcp && ci_crypto && ci_cert && ci_crypto root && ci_kube && ci_test_idp_seeds optional || exit
+      cd src && source ci/lib.sh && ci_heads && ci_gcp && ci_crypto pinned && ci_cert && ci_crypto root && ci_kube && ci_test_idp_seeds optional || exit
       export SCHEMATIC_OPERATOR_DIR=$PWD/deploy/bootstrap
       export SCHEMATIC_LOCAL_IMAGES=$REGISTRY
       bin/schematic-operator generate >/dev/null

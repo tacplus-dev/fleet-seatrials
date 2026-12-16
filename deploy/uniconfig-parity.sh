@@ -198,6 +198,18 @@ for side in today uni; do
   jq -er "[$policy | .content] | select(length == 1) | .[0]" "$side.config.json" > "$side.content"
   base64 -d "$side.content" > "$side.rego"
 done
+# An omitted policy restores default watch roles. The rendered empty message
+# may omit its default-valued fields, but the message itself must survive.
+check 'today and UniConfig preserve the explicitly disabled trace policy' "$trace"
+for side in today uni; do
+  jq -ef "$here/deploy/trace-roles.jq" "$side.config.json" >/dev/null
+done
+result OK
+check 'both renders disable gateway trace propagation' gateway
+for side in today uni; do
+  jq -e '.configs.gateway_config.disable_trace_propagation == true' "$side.config.json" >/dev/null
+done
+result OK
 check "$secret namespace.rego loses four tenant rules" "$routing"
 diff_status=0
 diff -U0 --label today/namespace.rego --label uni-config/namespace.rego today.rego uni.rego > policy.diff || diff_status=$?
