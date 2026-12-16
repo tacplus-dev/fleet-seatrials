@@ -32,6 +32,14 @@ tenants:
 tenant_ids:
     alpha: 741kqltx
     beta: ewqybj38
+# Runtime limits in MiB, below the container limits. Each JVM starts at 128 MiB.
+runtime_memory:
+    java_initial_mib: 128
+    kernel_heap_mib: 512
+    eventbus_heap_mib: 1024
+    stratum_heap_mib: 1024
+    redo_limit_mib: 400
+    blobstore_limit_mib: 400
 topology:
     kernel_nodes: 1
     eventbus_nodes: 1

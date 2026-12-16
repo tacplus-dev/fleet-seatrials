@@ -30,24 +30,44 @@ cat > "$work/bin/kubectl" <<'EOF'
 echo "$*" >> "$STUB_LOG"
 case "$*" in
   "config current-context") echo gke_tacplus-dev_us-central1-a_dev ;;
+  *"get deployment schematic-operator oauth0 -o json"*)
+    case "${STUB_OPERATOR:-legacy}" in
+      forbidden) echo "forbidden" >&2; exit 1 ;;
+      uni|pending) volume='{"name":"uni-config","secret":{"secretName":"uni-config"}}' ;;
+      legacy|stale) volume='{"name":"config-bundle"}' ;;
+      *) volume='{"name":"unknown"}' ;;
+    esac
+    annotations='{}'
+    case "${STUB_OPERATOR:-legacy}" in uni|stale) annotations='{"checksum/secrets":"synthetic"}' ;; esac
+    jq -n --argjson volume "$volume" --argjson annotations "$annotations" '{items:[
+      {metadata:{name:"schematic-operator"},spec:{template:{spec:{volumes:[$volume]}}}},
+      {metadata:{name:"oauth0"},spec:{template:{metadata:{annotations:$annotations}}}}
+    ]}' ;;
   *"get configmap kernel-config-override"*)
     case "${STUB_OVERRIDE_GET:-}" in
       missing) echo 'Error from server (NotFound): configmaps "kernel-config-override" not found' >&2; exit 1 ;;
       forbidden) echo 'Error from server (Forbidden): configmaps "kernel-config-override" is forbidden' >&2; exit 1 ;;
     esac
     echo '{"configs":{"oauth_config":{"providers":[{"name":"Google","client_secret":"kept-google"},{"name":"Microsoft","client_secret":"kept-microsoft"}]}}}' ;;
-  *"get secret"*) printf '%s' "${STUB_APPLE_B64:-}" ;;
+  *"get secret uni-config "*)
+    [ "${STUB_DOCUMENT:-ok}" != forbidden ] || exit 1
+    jq -cn --arg key "${STUB_DESIRED_B64-${STUB_APPLE_B64:-}}" --argjson n "${STUB_NODES:-1}"       '{operator:({topology:{oauth_nodes:$n}} | tojson),secrets:{oauth_apple_signin_key_p8:($key | @base64d)}}' | base64 ;;
+  *"get deployment oauth"*)
+    printf '{"apple_signin_key_p8":"%s"}' "${STUB_TEMPLATE_B64-${STUB_APPLE_B64:-}}" | sha256sum | cut -d' ' -f1 ;;
+  *"get secret"*) [ "${STUB_SECRET_GET:-ok}" != forbidden ] || exit 1; printf '%s' "${STUB_APPLE_B64:-}" ;;
   *"create configmap"*"--dry-run=client"*)
     for a in "$@"; do case "$a" in --from-file=override.json=*) cp "${a#*override.json=}" "$STUB_OVERRIDE" ;; esac; done
     echo "kind: rendered" ;;
   *"--dry-run=client"*) echo "kind: rendered" ;;
   *"apply -f -"*) cat > /dev/null; echo "WRITE" >> "$STUB_LOG" ;;
+  *"rollout status deployment/oauth0"*) [ "${STUB_OAUTH_ROLLOUT:-ready}" = ready ] || exit 1 ;;
+  *"rollout status deployment/oauth1"*) [ "${STUB_SECOND:-ready}" = ready ] || exit 1 ;;
   *"rollout restart"*) echo "RESTART" >> "$STUB_LOG" ;;
 esac
 EOF
 cat > "$work/bin/yq" <<EOF
 #!/usr/bin/env bash
-case "\$*" in *operator.yaml*) exec "$real_yq" "\$@" ;; esac
+case "\$*" in *operator.yaml*|"-o=json .operator |= from_yaml -") exec "$real_yq" "\$@" ;; esac
 echo '[{"name":"Google","issuer":"https://accounts.google.com","client_id":"g","allowed_redirect_uri_prefixes":["https://seatrials.tacplus.dev/"],"enable":true},{"name":"Microsoft","client_id":"m","enable":true},{"name":"Apple","client_id":"a","enable":true,"apple":{"key_id":"k"}},{"name":"Test Google","issuer":"https://idp.test.tacplus.dev:8443/realms/google","client_id":"tacplus-dev","enable":true}]'
 EOF
 # Google's token endpoint (deploy/google-client.sh): takes the secret unless
@@ -197,6 +217,33 @@ run "with its realm down, Test Google is off" write TEST_IDP_CLIENT_SEED=$seed S
 run "a seed too short is refused" refuse TEST_IDP_CLIENT_SEED=tooshort1
 
 printf -- '-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n' > "$work/AuthKey.p8"
+run "manual sign-in job leaves the UniConfig key and rollout to the operator" write \
+  STUB_OPERATOR=uni FLEET_APPLE_KEY_P8="$work/AuthKey.p8" STUB_APPLE_B64="$(printf old | base64)" &&
+  check "only the provider override was written" "$(grep -c WRITE "$work/log")" 1 &&
+  check "no manual OAuth restart" "$(grep -c RESTART "$work/log")" 0 &&
+  check "Apple on with the mounted credential" "$(provider Apple enable)" true
+run "manual job waits for the UniConfig rollout even without a file variable" refuse \
+  STUB_OPERATOR=uni STUB_APPLE_B64="$(printf prior | base64)" STUB_OAUTH_ROLLOUT=rolling
+run "a stalled rollout blocks the override with a new key" refuse STUB_OPERATOR=uni \
+  STUB_APPLE_B64="$(printf rotated | base64)" STUB_OAUTH_ROLLOUT=failed FLEET_APPLE_KEY_P8="$work/AuthKey.p8"
+run "empty UniConfig key disables only Apple" write STUB_OPERATOR=uni &&
+  check "Apple stays off without its key" "$(provider Apple enable)" false &&
+  check "Google stays on" "$(provider Google enable)" true &&
+  check "only the provider override was written" "$(grep -c WRITE "$work/log")" 1 &&
+  check "no manual OAuth restart" "$(grep -c RESTART "$work/log")" 0
+run "new Apple key not yet reconciled" refuse STUB_OPERATOR=uni STUB_DESIRED_B64=bmV3 STUB_APPLE_B64=b2xk
+run "withdrawn Apple key not yet reconciled" refuse STUB_OPERATOR=uni STUB_DESIRED_B64= STUB_APPLE_B64=b2xk
+run "OAuth template still references prior generation" refuse STUB_OPERATOR=uni STUB_APPLE_B64=bmV3 STUB_TEMPLATE_B64=b2xk
+run "unreadable deployment document" refuse STUB_OPERATOR=uni STUB_DOCUMENT=forbidden
+run "second OAuth deployment still rolling" refuse STUB_OPERATOR=uni STUB_NODES=2 STUB_SECOND=rolling
+run "all OAuth deployments ready" write STUB_OPERATOR=uni STUB_NODES=2 &&
+  check "second deployment checked" "$(grep -c 'rollout status deployment/oauth1' "$work/log")" 1
+run "unreadable UniConfig key blocks the override" refuse STUB_OPERATOR=uni STUB_SECRET_GET=forbidden
+run "digest cannot bypass ownership when file variable is absent" refuse UNI_CONFIG_DIGEST=synthetic
+for state in pending stale forbidden unknown; do
+  run "uncertain Apple ownership ($state) writes nothing" refuse STUB_OPERATOR="$state" FLEET_APPLE_KEY_P8="$work/AuthKey.p8"
+done
+run "UniConfig apply cannot use an old operator" refuse UNI_CONFIG_DIGEST=synthetic FLEET_APPLE_KEY_P8="$work/AuthKey.p8"
 run "a new Apple key is written and oauth restarted" write FLEET_APPLE_KEY_P8="$work/AuthKey.p8" \
   STUB_APPLE_B64="$(printf old | base64)" &&
   check "oauth restarted" "$(grep -c RESTART "$work/log")" 1
