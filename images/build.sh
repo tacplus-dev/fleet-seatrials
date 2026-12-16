@@ -100,7 +100,47 @@ lock_field() { # service field -> value, from fleet.lock's flat per-service bloc
     cur == svc && $1 == field":" { print $2; exit }
   ' "$here/fleet.lock"
 }
-services() { awk '/^    - name: / { printf "%s ", $3 }' "$here/fleet.lock"; }
+# Once locked, only the fleet image contains the contributed webapps.
+# A standalone gateway at the same service commit is not interchangeable.
+gateway_image=
+load_gateway_lock() {
+  local proof=$here/images/gateway.sha256 current
+  [ -f "$proof" ] || grep -q '^gateway:' "$here/fleet.lock" || return 0
+  case "$platforms" in
+    amd64|arm64) ;;
+    *) echo "a fleet gateway requires one platform in images/pins.yaml" >&2; exit 1 ;;
+  esac
+  gateway_field() {
+    awk -v field="$1:" '
+      /^gateway:/ { gateway = 1; next }
+      /^[^[:space:]#]/ { gateway = 0 }
+      gateway && /^    [^ ]/ && $1 == field { print $2 }
+    ' "$here/fleet.lock"
+  }
+  gateway_image=$(gateway_field image)
+  [[ "$gateway_image" =~ ^sha256:[0-9a-f]{64}$ ]] &&
+    [ "$(gateway_field platform)" = "linux/$platforms" ] &&
+    [ "$(gateway_field build_image)" = "$(sed -n 's/^build_image: *//p' "$here/build.lock")" ] &&
+    [ "$(gateway_field commit)" = "$(lock_field gateway commit)" ] ||
+    { echo "fleet.lock: invalid or stale gateway lock for linux/$platforms: run images/gateway.sh build" >&2; exit 1; }
+  current=$(FLEET_DIR="$here" "$here/images/gateway.sh" inputs)
+  [ -s "$proof" ] && [ "$current" = "$(<"$proof")" ] ||
+    { echo "missing or stale gateway verification: run images/gateway.sh check" >&2; exit 1; }
+}
+# Recovery commands (in particular build-image-ref) must work with a stale lock.
+case "${1:-}" in
+  all|changed|digests|fingerprint) load_gateway_lock ;;
+esac
+services() {
+  awk -v locked="$gateway_image" '/^    - name: / && !(locked && $3 == "gateway") { printf "%s ", $3 }' "$here/fleet.lock"
+}
+gateway_published() {
+  [ -n "$gateway_image" ] || return 0
+  local ref="$registry/schematic/gateway@$gateway_image" digest
+  digest=$(gcloud artifacts docker images describe "$ref" --format 'value(image_summary.digest)') &&
+    [ "$digest" = "$gateway_image" ] ||
+    { echo "could not verify $ref: check registry access and publication of the locked gateway" >&2; return 1; }
+}
 
 # fingerprint SERVICE -> sha256 (12 hex) over the compiler MAJOR.MINOR, the
 # service's own commit, its inputs_digest and the platforms, one per line.
@@ -234,7 +274,9 @@ operator_ref() { image_ref operator "$registry/schematic/operator" "$(operator_f
 # which names whatever any build pushed last. Fails, naming each service the registry has no such image of.
 digests() {
   local s fp digest missing=0
+  gateway_published
   echo "image_digests:"
+  if [ -n "$gateway_image" ]; then echo "  gateway: $gateway_image"; fi
   for s in $(services); do
     fp=$(fingerprint "$s")
     digest=$(gcloud artifacts docker images describe "$registry/schematic/$s:fp-$fp" --format 'value(image_summary.digest)' 2>&1) &&
@@ -287,13 +329,16 @@ trap 'rm -f "$submitted" "$languages"' EXIT
 case "${1:-}" in
   build-image) build_build_image ;;
   tacplus) echo "images/build.sh: there is no tacplus image since tacplus 2.4 (#65): images/build.sh build-image builds the build image, with the fleet's tacplus" >&2; exit 2 ;;
-  all) ensure_build_image; for s in $(services); do build_service "$s"; done; build_operator ;;
+  all) gateway_published; ensure_build_image; for s in $(services); do build_service "$s"; done; build_operator ;;
   operator) ensure_build_image; build_operator ;;
   operator-ref) operator_ref ;;
   # The build image by digest: what the heads run records as the tacplus it built with (#112).
   build-image-ref) image_ref build "$build_image" "$build_fp" "images/build.sh build-image" ;;
   digests) digests ;;
   fingerprint)
+    if [ -n "$gateway_image" ]; then
+      if gateway_published; then echo "gateway $gateway_image built"; else echo "gateway $gateway_image NEEDS PUBLISH"; fi
+    fi
     if built "$build_image" "$build_fp"; then echo "tacplus-build $build_fp built"; else echo "tacplus-build $build_fp NEEDS BUILD"; fi
     for s in $(services); do
       fp=$(fingerprint "$s")
@@ -302,6 +347,7 @@ case "${1:-}" in
     fp=$(operator_fingerprint)
     if built "$registry/schematic/operator" "$fp"; then echo "operator $fp built"; else echo "operator $fp NEEDS BUILD"; fi ;;
   changed)
+    gateway_published
     ensure_build_image
     unchanged=()
     for s in $(services); do
@@ -322,6 +368,12 @@ case "${1:-}" in
       done
     fi ;;
   "") echo "usage: images/build.sh build-image | all | changed | fingerprint | operator | operator-ref | build-image-ref | digests | <service>..." >&2; exit 2 ;;
-  *) ensure_build_image; for s in "$@"; do build_service "$s"; done ;;
+  *)
+    for s in "$@"; do
+      if [ "$s" = gateway ] && { [ -f "$here/images/gateway.sha256" ] || grep -q '^gateway:' "$here/fleet.lock"; }; then
+        echo "gateway is locked: use images/gateway.sh build" >&2; exit 1
+      fi
+    done
+    ensure_build_image; for s in "$@"; do build_service "$s"; done ;;
 esac
 wait_builds

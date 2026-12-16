@@ -42,6 +42,9 @@ case "$*" in
     svc=${s#*_SERVICE=}; svc=${svc%%,*}
     [ ! -f "$3/.gcloudignore" ] || echo "gcloudignore $svc $(tr '\n' ' ' < "$3/.gcloudignore")" >> "$STUB_LOG"
     echo "build-$svc" ;;
+  "artifacts docker images describe "*/schematic/gateway@sha256:*)
+    [ -n "${STUB_GATEWAY:-}" ] || exit 1
+    echo "$STUB_GATEWAY" ;;
   # The digest of an image tag STUB_SERVICE_TAGS lists; NOT_FOUND for any other.
   "artifacts docker images describe "*)
     tag=${5##*:}
@@ -58,11 +61,16 @@ esac
 STUB
 chmod +x "$work/bin/"*
 
+# Exercise legacy standalone builds even when the checkout has a fleet gateway.
+mkdir -p "$work/legacy/images" "$work/legacy/build"
+cp "$here/"{build.sh,pins.yaml,*.cloudbuild.yaml,tacplus-build.Dockerfile} "$work/legacy/images/"
+ln -s "$here/../build/proto" "$work/legacy/build/proto"
+awk '/^[^[:space:]#]/ { skip = /^gateway:/ } !skip' "$here/../fleet.lock" > "$work/legacy/fleet.lock"
 failures=0
 run() { # NAME WANT(pass|fail) [VAR=VALUE...]
   local name=$1 want=$2 out status; shift 2
   : > "$work/log"
-  out=$(env PATH="$work/bin:$PATH" STUB_LOG="$work/log" WAIT_INTERVAL=0 "$@" "$here/build.sh" changed 2>&1)
+  out=$(env PATH="$work/bin:$PATH" STUB_LOG="$work/log" WAIT_INTERVAL=0 "$@" "$work/legacy/images/build.sh" changed 2>&1)
   status=$?
   case "$want" in
     pass) [ "$status" -eq 0 ] || { echo "FAIL $name: status $status; out=[$out]"; failures=$((failures + 1)); return 1; } ;;
@@ -80,14 +88,14 @@ run "WAIT=1: every build succeeds" pass WAIT=1 &&
   check "every build waited for, the operator's too" "$(grep '^builds describe' "$work/log" | sort -u | wc -l | tr -d ' ')" "$builds"
 run "WAIT=1: one build fails" fail WAIT=1 STUB_FAIL=gateway
 : > "$work/log"
-out=$(env PATH="$work/bin:$PATH" STUB_LOG="$work/log" WAIT_INTERVAL=0 WAIT=1 STUB_FAIL=gateway "$here/build.sh" changed 2>&1)
+out=$(env PATH="$work/bin:$PATH" STUB_LOG="$work/log" WAIT_INTERVAL=0 WAIT=1 STUB_FAIL=gateway "$work/legacy/images/build.sh" changed 2>&1)
 [[ "$out" == *gateway*FAILURE* ]] && echo "ok   the failed build is named" ||
   { echo "FAIL the failed build is not named: [$out]"; failures=$((failures + 1)); }
 
 # IMAGES_FAILED_DIR: each failed build's log in <service>.log there, for the heads run's report (#112).
 rm -rf "$work/failed"
 env PATH="$work/bin:$PATH" STUB_LOG=/dev/null WAIT_INTERVAL=0 WAIT=1 STUB_FAIL=gateway IMAGES_FAILED_DIR="$work/failed" \
-  "$here/build.sh" changed > /dev/null 2>&1
+  "$work/legacy/images/build.sh" changed > /dev/null 2>&1
 check "IMAGES_FAILED_DIR: the failed build's log, it alone" \
   "$(ls "$work/failed" 2>&1 | xargs) $(wc -l < "$work/failed/gateway.log" | tr -d ' ') $(tail -n1 "$work/failed/gateway.log")" \
   "gateway.log 80 build-gateway log line 100"
@@ -99,7 +107,7 @@ check "the failed build's log is read, it alone" "$(grep '^builds log' "$work/lo
 check "its last 80 lines, under the service's name" \
   "$(grep -c '^gateway| build-gateway log line ' <<<"$out") $(grep '^gateway| ' <<<"$out" | sed -n '1p;$p' | xargs)" \
   "80 gateway| build-gateway log line 21 gateway| build-gateway log line 100"
-out=$(env PATH="$work/bin:$PATH" STUB_LOG="$work/log" WAIT_INTERVAL=0 WAIT=1 STUB_FAIL=gateway STUB_LOG_DENIED=1 "$here/build.sh" changed 2>&1)
+out=$(env PATH="$work/bin:$PATH" STUB_LOG="$work/log" WAIT_INTERVAL=0 WAIT=1 STUB_FAIL=gateway STUB_LOG_DENIED=1 "$work/legacy/images/build.sh" changed 2>&1)
 status=$?
 [ "$status" -ne 0 ] && [[ "$out" == *"gateway| "*"403 storage.objects.get denied"* ]] &&
   [[ "$out" == *"image builds failed"* ]] && echo "ok   an unreadable log says why, and the run still fails" ||
@@ -112,12 +120,24 @@ status=$?
 platforms_run() { # PLATFORMS_LINE ARGS... -> build.sh's output; the gcloud calls in $work/log
   local tree=$work/tree; rm -rf "$tree"
   mkdir -p "$tree/images" "$tree/build/proto"
-  cp "$here/build.sh" "$here/service.cloudbuild.yaml" \
+  cp "$here/build.sh" "$here/gateway.sh" "$here/service.cloudbuild.yaml" \
     "$here/tacplus-build.cloudbuild.yaml" "$here/tacplus-build.Dockerfile" "$tree/images/"
-  cp "$here/../fleet.lock" "$tree/"
+  cp "$work/legacy/fleet.lock" "$here/../build.lock" "$tree/"
+  [ -z "${GATEWAY_LOCK:-}" ] || echo "$GATEWAY_LOCK" >> "$tree/fleet.lock"
   grep -v '^platforms:' "$here/pins.yaml" > "$tree/images/pins.yaml"
   [ -z "$1" ] || echo "$1" >> "$tree/images/pins.yaml"
   shift
+  if [ -n "${GATEWAY_LOCK:-}" ]; then
+    cp "$here/../dependencies.yaml" "$tree/"
+    FLEET_DIR="$tree" "$tree/images/gateway.sh" inputs > "$tree/images/gateway.sha256" 2>/dev/null
+    case "${STUB_CHANGE:-}" in
+      service) sed -i.bak '/^    - name: tenantecho$/,/^      commit:/s/^      commit: .*/      commit: 0000000/' "$tree/fleet.lock" ;;
+      relock) cp "$work/legacy/fleet.lock" "$tree/fleet.lock" ;;
+      dependencies) echo '# changed' >> "$tree/dependencies.yaml" ;;
+      proto) echo 'package changed;' > "$tree/build/proto/test.proto" ;;
+      missing) rm "$tree/images/gateway.sha256" ;;
+    esac
+  fi
   : > "$work/log"
   env PATH="$work/bin:$PATH" STUB_LOG="$work/log" "$tree/images/build.sh" "$@" 2>&1
 }
@@ -433,6 +453,51 @@ out=$(STUB_SERVICE_TAGS="${service_fps#* }" platforms_run "platforms: [arm64]" d
   { [[ "$out" == *"no $(awk '/^    - name: / { print $3; exit }' "$here/../fleet.lock") image fp-"* ]] &&
       echo "ok   digests fails, naming the service, when an image is not built" ||
     { echo "FAIL digests with an image unbuilt: [$out]"; failures=$((failures + 1)); }; }
+
+# A fleet gateway is a separately built OCI image, never the standalone service.
+locked=sha256:$(printf '%064d' 8)
+GATEWAY_LOCK="gateway:
+    commit: $(awk '/^    - name: gateway$/ { g = 1 } g && $1 == "commit:" { print $2; exit }' "$here/../fleet.lock")
+    platform: linux/arm64
+    build_image: $(sed -n 's/^build_image: *//p' "$here/../build.lock")
+    image: $locked"
+out=$(STUB_SERVICE_TAGS="$service_fps" STUB_GATEWAY="$locked" platforms_run "platforms: [arm64]" digests)
+check "locked gateway: exact digest, no standalone lookup" \
+  "$(grep '^  gateway:' <<<"$out" | xargs) $(grep -c '/gateway:fp-' "$work/log")" "gateway: $locked 0"
+for bad in '' "sha256:$(printf '%064d' 9)"; do
+  STUB_SERVICE_TAGS="$service_fps" STUB_GATEWAY="$bad" platforms_run "platforms: [arm64]" digests >/dev/null
+  check "locked gateway: missing or different digest fails" "$?" 1
+done
+out=$(STUB_SERVICE_TAGS="$service_fps" STUB_GATEWAY="$locked" platforms_run "platforms: [amd64]" digests)
+check "locked gateway: wrong platform fails" "$? $(grep -c 'invalid or stale gateway lock' <<<"$out")" "1 1"
+GATEWAY_LOCK="${GATEWAY_LOCK/commit: /commit: bad}" platforms_run "platforms: [arm64]" all >/dev/null
+check "locked gateway: service changed, no submits" "$? $(grep -c '^builds submit ' "$work/log")" "1 0"
+stale=${GATEWAY_LOCK/commit: /commit: bad}
+out=$(GATEWAY_LOCK="$stale" STUB_SERVICE_TAGS="fp-$fp_build" platforms_run "platforms: [arm64]" build-image-ref)
+check "locked gateway: stale lock permits resolving its build image" "$?" 0
+for action in build-image operator kernel; do
+  GATEWAY_LOCK="$stale" platforms_run "platforms: [arm64]" "$action" >/dev/null
+  check "locked gateway: stale lock permits $action" "$?" 0
+done
+GATEWAY_LOCK="${GATEWAY_LOCK/build_image: /build_image: bad}" STUB_SERVICE_TAGS="$service_fps" STUB_GATEWAY="$locked" platforms_run "platforms: [arm64]" digests >/dev/null
+check "locked gateway: stale build image refused" "$?" 1
+out=$(STUB_GATEWAY="$locked" platforms_run "platforms: [arm64]" fingerprint)
+check "locked gateway: fingerprint reports the fleet image" "$(grep '^gateway ' <<<"$out")" "gateway $locked built"
+platforms_run "platforms: [arm64]" changed >/dev/null
+check "locked gateway: missing image stops before submits" "$? $(grep -c '^builds submit ' "$work/log")" "1 0"
+for action in changed all; do
+  STUB_GATEWAY="$locked" platforms_run "platforms: [arm64]" "$action" >/dev/null
+  check "locked gateway: $action skips standalone build" "$? $(grep -c '_SERVICE=gateway,' "$work/log")" "0 0"
+done
+platforms_run "platforms: [arm64]" gateway >/dev/null
+check "locked gateway: explicit standalone build refused before submits" "$? $(grep -c '^builds submit ' "$work/log")" "1 0"
+for change in service relock dependencies proto missing; do
+  STUB_CHANGE=$change STUB_GATEWAY=$locked platforms_run "platforms: [arm64]" changed >/dev/null
+  check "locked gateway: $change invalidates verified build before submits" "$? $(grep -c '^builds submit ' "$work/log")" "1 0"
+  STUB_CHANGE=$change STUB_GATEWAY=$locked STUB_SERVICE_TAGS="$service_fps" platforms_run "platforms: [arm64]" digests >/dev/null
+  check "locked gateway: $change prevents stale deployment" "$?" 1
+done
+unset GATEWAY_LOCK
 
 # A registry's transient 5xx or 429 on a push is retried with backoff (#74):
 # one 502 on eventbus's :local manifest PUT failed a whole deploy. The image
