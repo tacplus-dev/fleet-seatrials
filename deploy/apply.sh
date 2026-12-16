@@ -27,7 +27,7 @@
 #   RENDER_DIGEST=sha256:<hex> deploy/apply.sh
 #   OPERATOR_APPLY_TIMEOUT=900   # seconds to wait for the operator's release to be that render
 #
-# With UNI_CONFIG_DIGEST set (#28; operator#17 step 5; no job sets it yet) the
+# With UNI_CONFIG_DIGEST set (#28; operator#17 step 5) the
 # operator is handed the uni-config instead: the document deploy/uniconfig.sh
 # assembles, validates and checks against that digest, held in a shell variable
 # and piped to kubectl as the Secret uni-config (key uni-config) in the platform

@@ -350,12 +350,12 @@ diff:
   environment: { name: seatrials, action: prepare }
   script:
     - |
-      cd src && source ci/lib.sh && ci_heads && ci_gcp && ci_crypto && ci_cert && ci_kube || exit
+      cd src && source ci/lib.sh && ci_heads && ci_gcp && ci_crypto && ci_cert && ci_uniconfig diff && ci_kube || exit
       # A claim that never bound cannot be diffed against a render that asks another size of it ("spec is
       # immutable after creation ... for bound claims", pipeline 3122317467): it is made again first.
       deploy/unattachable-volumes.sh
-      RENDER_DIGEST_OUT=$CI_PROJECT_DIR/render.env deploy/diff.sh
-  # RENDER_DIGEST, the digest of the render diff showed, for apply.
+      ci_diff
+  # The render and the validated UniConfig's public digest for apply.
   artifacts:
     reports:
       dotenv: render.env
@@ -382,7 +382,7 @@ apply:
   resource_group: seatrials
   script:
     - |
-      cd src && source ci/lib.sh && ci_heads && ci_github && ci_gcp && ci_crypto && ci_cert && ci_kube || exit
+      cd src && source ci/lib.sh && ci_heads && ci_github && ci_gcp && ci_crypto && ci_cert && ci_uniconfig apply && ci_kube || exit
       ci/releases.sh guard
       deploy/unattachable-volumes.sh
       deploy/diff.sh

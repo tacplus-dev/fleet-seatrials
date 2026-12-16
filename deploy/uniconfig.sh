@@ -11,12 +11,13 @@
 # digest. The pipeline must preserve the exact private inputs used by diff
 # for apply, including the crypto file and the Apple key.
 #
-# No job selects this path yet. Seatrials still owns four routing rules
+# Seatrials still owns four routing rules
 # under deploy/bootstrap/tenants. Stage the official init-opa bundle, never
 # tenant files, in the fleet document. This does not transfer ownership to
 # a tenant registry. With UNI_CONFIG_DIGEST_OUT set, diff renders the document.
 # With UNI_CONFIG_DIGEST set, apply renders the checked document again.
 #
+#   deploy/uniconfig.sh inputs      # check private inputs before contacting the cluster
 #   deploy/uniconfig.sh render      # deploy/diff.sh: validated render on stdout, digest on stderr
 #   deploy/uniconfig.sh digest      # assemble, validate, print "uni-config sha256:<hex>"
 #                                   # and write UNI_CONFIG_DIGEST=... to UNI_CONFIG_DIGEST_OUT
@@ -43,9 +44,9 @@ operator=${OPERATOR:-$here/bin/schematic-operator}
 dir=${SCHEMATIC_OPERATOR_DIR:-$here/deploy/bootstrap}
 mode=${1:-}
 case "$mode" in
-  digest | render) ;;
+  inputs | digest | render) ;;
   document) : "${UNI_CONFIG_DIGEST:?no UNI_CONFIG_DIGEST: apply only the uni-config deploy/uniconfig.sh digest recorded}" ;;
-  *) echo "usage: $0 digest | render | document" >&2; exit 2 ;;
+  *) echo "usage: $0 inputs | digest | render | document" >&2; exit 2 ;;
 esac
 : "${FLEET_APPLE_KEY_P8:?no FLEET_APPLE_KEY_P8: the file variable holding the Sign in with Apple .p8 key}"
 
@@ -56,6 +57,14 @@ yq -o=json '.cluster_id' "$dir/services/kernel.yaml" 2>/dev/null |
   jq -es 'length == 1 and (.[0] | type == "string" and length > 0 and
     utf8bytelength <= 128 and (test("^[\\s\\x1c-\\x1f]|[\\s\\x1c-\\x1f]$") | not))' >/dev/null 2>&1 ||
   { echo "refused: missing or invalid services.kernel.cluster_id" >&2; exit 1; }
+
+if [ "$mode" = inputs ]; then
+  for input in "$FLEET_APPLE_KEY_P8" "${UNI_CONFIG_CRYPTO:-$dir/crypto.yaml}"; do
+    [ -f "$input" ] && [ -r "$input" ] && [ -s "$input" ] ||
+      { echo "refused: missing Apple key or fleet crypto file" >&2; exit 1; }
+  done
+  exit 0
+fi
 
 # The operator expands the document in a private temporary directory during
 # validation and dry runs. Require a memory-backed directory in the build container.

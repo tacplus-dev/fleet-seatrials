@@ -26,7 +26,7 @@
 # With UNI_CONFIG_DIGEST_OUT set (or UNI_CONFIG_DIGEST in the apply job's
 # repeat diff) it first assembles the uni-config in memory,
 # validates it and records its digest there (deploy/uniconfig.sh, #28), and
-# fails before any render when it does not validate. No job sets it yet.
+# fails before any render when it does not validate.
 # The selected render reads the validated document on stdin, including
 # the operator-generated sign-in policy from the current fleet inputs.
 #
