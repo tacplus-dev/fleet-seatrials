@@ -31,8 +31,8 @@
 # service's inputs_digest into fleet.lock, a hash over the descriptors of the
 # service's scope (its contract, its `depends` and what they reach, the sys
 # protos; the whole tree for grpc-servers/grpc-clients/states: all). Its
-# FINGERPRINT is the hash of the compiler's MAJOR.MINOR, its own commit, that
-# digest and the platforms it is built for (Jody, 2026-10-25: "Tacplus should
+# FINGERPRINT covers the compiler line, commit and stamp, the service commit,
+# that digest and the platforms it is built for (Jody, 2026-10-25: "Tacplus should
 # tell us so we can skip rebuilds when they are not necessary"). A dependency's commit that changes
 # no descriptor in the scope leaves it alone. The image carries it as the tag
 # fp-<hash>; `changed` builds a service only when the registry has no image
@@ -151,14 +151,16 @@ gateway_published() {
     { echo "could not verify $ref: check registry access and publication of the locked gateway" >&2; return 1; }
 }
 
-# fingerprint SERVICE -> sha256 (12 hex) over the compiler MAJOR.MINOR, the
-# service's own commit, its inputs_digest and the platforms, one per line.
+# fingerprint SERVICE -> sha256 (12 hex) over the compiler line, commit and stamp,
+# service commit, inputs_digest and platforms. A compiler fix can change generated
+# code even when the service contract stays the same.
 fingerprint() {
   local minor digest
   minor=$(sed -n 's/^tacplus: *"\{0,1\}\([0-9.]*\)"\{0,1\}$/\1/p' "$here/fleet.lock")
   digest=$(lock_field "$1" inputs_digest)
   [ -n "$digest" ] || { echo "fleet.lock has no inputs_digest for $1: rerun tacplus fleet build" >&2; exit 1; }
-  printf 'tacplus %s\nself %s\ninputs %s\nplatforms %s\n' "$minor" "$(lock_field "$1" commit)" "$digest" "$platforms" | shasum -a 256 | cut -c1-12
+  printf 'tacplus %s %s %s\nself %s\ninputs %s\nplatforms %s\n' "$minor" "$tacplus_commit" "$tacplus_version" \
+    "$(lock_field "$1" commit)" "$digest" "$platforms" | shasum -a 256 | cut -c1-12
 }
 
 # build_fingerprint -> sha256 (12 hex) over the build image's inputs: the

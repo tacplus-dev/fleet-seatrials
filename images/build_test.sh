@@ -202,11 +202,11 @@ staging_checked "all services"
 build_fp() { # ARGS... -> the build image's fingerprint, from `fingerprint`
   platforms_run "platforms: [arm64]" fingerprint | awk '$1 == "tacplus-build" { print $2 }'
 }
-edit_tree() { # FILE SED-EXPR -> build.sh's fingerprint after editing a copy of the tree's FILE
+edit_tree() { # FILE SED-EXPR [IMAGE] -> build.sh's fingerprint after editing a copy of the tree's FILE
   local tree=$work/tree2; rm -rf "$tree"; cp -R "$work/tree" "$tree"
   sed -i.bak "$2" "$tree/images/$1" && rm -f "$tree/images/$1.bak"
   env PATH="$work/bin:$PATH" STUB_LOG=/dev/null "$tree/images/build.sh" fingerprint 2>&1 |
-    awk '$1 == "tacplus-build" { print $2 }'
+    awk -v image="${3:-tacplus-build}" '$1 == image { print $2 }'
 }
 fp_build=$(build_fp)
 [[ "$fp_build" =~ ^[0-9a-f]{12}$ ]] && echo "ok   fingerprint prints the build image's" ||
@@ -221,6 +221,15 @@ for change in "tacplus-build.Dockerfile|\$a # changed" "tacplus-build.cloudbuild
     { echo "FAIL ${change%%|*} (${change#*|}) leaves the build image fingerprint [$fp]"; failures=$((failures + 1)); }
 done
 fp_kernel=$(platforms_run "platforms: [arm64]" fingerprint | awk '$1 == "kernel" { print $2 }')
+# A compiler fix can change generated code without changing the service contract.
+for change in "tacplus_commit: 0000000000000000000000000000000000000000" "tacplus_version: v9.9.9-seatrials-heads"; do
+  fp=$(edit_tree pins.yaml "s/^${change%%:*}: .*/$change/" kernel)
+  if [[ "$fp" =~ ^[0-9a-f]{12}$ && "$fp" != "$fp_kernel" ]]; then
+    echo "ok   ${change%%:*} changes the service fingerprint"
+  else
+    echo "FAIL ${change%%:*} leaves the service fingerprint [$fp]"; failures=$((failures + 1))
+  fi
+done
 check "a platforms change leaves the build image fingerprint" \
   "$(platforms_run "platforms: [arm64, amd64]" fingerprint | awk '$1 == "tacplus-build" { print $2 }')" "$fp_build"
 
