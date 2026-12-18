@@ -10,7 +10,7 @@ releases:
   - name: opa
     commit: 309adf35f3f6004efee475a34f458b6f08e27b59
   - name: gateway
-    commit: 0d47bb4ed16e485e6d210b8515a1ee4f4cd15bfd
+    commit: a5a212246d7153d384ef501372c73d6830a0d099
   - name: eventbus
     commit: da07e406a3a97f983fcd8b48effedbc268d4d87a
   - name: stratum
@@ -30,4 +30,4 @@ releases:
   - name: redo
     commit: cd5b9aad17f0f39c11512712fbc3b4230ebcffaf
   - name: operator
-    commit: b882faa88b63693b1b9e4eaf4d445231a8bc02bd
+    commit: 9c00dcbf9398a4dc9b6f3d85711340950b057ab6
