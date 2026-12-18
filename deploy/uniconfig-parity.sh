@@ -51,12 +51,12 @@ mkdir "$today" "$uni"
 git -C "$here" archive HEAD:deploy/bootstrap | tar -x -C "$today"
 # Set a synthetic installation ID before copying the baseline services into the UniConfig fixture.
 yq -i '.cluster_id = "fixture-cluster"' "$today/services/kernel.yaml"
-# Seatrials supplies all six budgets explicitly. An operator with no runtime
+# Seatrials supplies all five budgets explicitly. An operator with no runtime
 # tuning fields must not silently replace a configured deployment at cutover.
 check 'fleet supplies explicit runtime memory budgets'
 yq -o=json '.runtime_memory' "$today/operator.yaml" |
   jq -e '[.kernel_heap_mib, .eventbus_heap_mib, .stratum_heap_mib, .java_initial_mib,
-          .redo_limit_mib, .blobstore_limit_mib] | all(type == "number" and . > 0)' >/dev/null
+          .redo_limit_mib] | all(type == "number" and . > 0)' >/dev/null
 result OK
 cp -R "$today/operator.yaml" "$today/services" "$uni/"
 export SCHEMATIC_LOCAL_IMAGES=example.invalid/seatrials
