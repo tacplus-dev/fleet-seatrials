@@ -394,6 +394,11 @@ run "env: refuse a memory limit from another source" fail \
 jq '.items[0].spec.initContainers = [{name:"redo",env:[{name:"GOMEMLIMIT"}]}]' "$work/pods-memory.json" > "$work/pods-memory-init.json"
 run "env: an init container cannot use a runtime setting" fail \
   "kernel-0/redo: GOMEMLIMIT" env -- STUB_PODS="$work/pods-memory-init.json"
+# blobstore does not ship in 3.0 (tacplus-dev/operator#105): no container of that name has a runtime setting.
+envpod blobstore-0 '{"name":"blobstore0","env":[{"name":"GOMEMLIMIT","value":"400MiB"}]}' |
+  jq -s '{items:.}' > "$work/pods-memory-blobstore.json"
+run "env: blobstore has no runtime setting" fail \
+  "blobstore-0/blobstore0: GOMEMLIMIT" env -- STUB_PODS="$work/pods-memory-blobstore.json"
 # What the operator at 7c391b4 renders beside SECRETS_PATH (deploy/uniconfig-parity.sh): refused, each by name,
 # even the two runtime settings, because this container consumes neither.
 envpod kernel0-a "{\"env\": [$secrets_path, {\"name\": \"BOOTSTRAP_CONFIG\"}, {\"name\": \"GOMEMLIMIT\"},

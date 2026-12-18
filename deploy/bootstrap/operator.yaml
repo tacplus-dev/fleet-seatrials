@@ -39,7 +39,6 @@ runtime_memory:
     eventbus_heap_mib: 1024
     stratum_heap_mib: 1024
     redo_limit_mib: 400
-    blobstore_limit_mib: 400
 topology:
     kernel_nodes: 1
     eventbus_nodes: 1
