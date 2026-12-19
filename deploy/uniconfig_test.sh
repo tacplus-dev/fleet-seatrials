@@ -293,6 +293,7 @@ echo 'health_poll_interval_seconds: 30' > "$full/services/gateway.yaml"
 echo 'issuer: synthetic' > "$full/tenants/alpha/oauth.yaml"
 echo 'crypto: synthetic/versions/1' > "$full/secret-versions.yaml"
 echo 'oauth: [oauth_apple_signin_key_p8]' > "$full/service-secrets.yaml"
+echo '# synthetic roots' > "$full/public-roots.pem"
 echo 'pki: SEKRIT-CRYPTO' > "$full/crypto.yaml"
 echo 'synthetic marker' > "$full/extra/fake-input"
 echo 'synthetic marker' > "$full/stray.txt"
@@ -313,6 +314,7 @@ document SCHEMATIC_OPERATOR_DIR="$full" UNI_CONFIG_CRYPTO="$full/custom/crypto.y
 check "only operator.yaml is a file in the staging directory: every input is a link to the original, and nothing else is staged" \
   "$(cat "$work/staged" 2>/dev/null)" "file operator.yaml
 link images.yaml -> $full/images.yaml
+link public-roots.pem -> $full/public-roots.pem
 link secret-versions.yaml -> $full/secret-versions.yaml
 link service-secrets.yaml -> $full/service-secrets.yaml
 link services -> $full/services
