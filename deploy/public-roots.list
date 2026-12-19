@@ -1,0 +1,8 @@
+# The public root CAs seatrials' services trust for outbound HTTPS (tacplus-dev/tacplus#1300): the allowlist
+# deploy/public-roots.sh writes deploy/bootstrap/public-roots.pem from, in this order, and its --check holds the
+# file to. One root per line, three tab-separated fields: its SHA-256 fingerprint (as openssl prints it), its
+# subject CN, and the hosts that need it. Add a root only with the host that needs it, read from that host's chain.
+D9:47:43:2A:BD:E7:B7:FA:90:FC:2E:6B:59:10:1B:12:80:E0:E1:C7:E4:E4:0F:A3:C6:88:7F:FF:57:A7:F4:CF	GTS Root R1	accounts.google.com, oauth2.googleapis.com, www.googleapis.com, openidconnect.googleapis.com (oauth: Google sign-in)
+34:9D:FA:40:58:C5:E2:63:12:3B:39:8A:E7:95:57:3C:4E:13:13:C8:3F:E6:8F:93:55:6C:D5:E8:03:1B:3C:7D	GTS Root R4	api.anthropic.com (llmproxy)
+CB:3C:CB:B7:60:31:E5:E0:13:8F:8D:D3:9A:23:F9:DE:47:FF:C3:5E:43:C1:14:4C:EA:27:D4:6A:5A:B1:CB:5F	DigiCert Global Root G2	login.microsoftonline.com, appleid.apple.com (oauth: Microsoft and Apple sign-in)
+69:72:9B:8E:15:A8:6E:FC:17:7A:57:AF:B7:17:1D:FC:64:AD:D2:8C:2F:CA:8C:F1:50:7E:34:45:3C:CB:14:70	ISRG Root X2	idp.test.tacplus.dev:8443 (oauth: the test IdP, Let's Encrypt EC256 by ci/cert.sh)

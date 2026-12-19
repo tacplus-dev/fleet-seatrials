@@ -98,7 +98,7 @@ stage_routes() {
 stage() {
   local src input
   src=$(cd "$dir" && pwd) || return 1
-  for input in images.yaml secret-versions.yaml service-secrets.yaml; do
+  for input in images.yaml secret-versions.yaml service-secrets.yaml public-roots.pem; do
     [ ! -e "$src/$input" ] || ln -s "$src/$input" "$config/$input" || return 1
   done
   if [ -n "${SCHEMATIC_LOCAL_IMAGES:-}" ]; then
