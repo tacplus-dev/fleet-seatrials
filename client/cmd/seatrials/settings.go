@@ -30,15 +30,17 @@ import (
 const (
 	kernelSliceField = 1 // kernel's registered tenant_slice_field
 	createSliceGrant = "STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD"
+	getSliceGrant    = "STRATUM_SLICE_WRITER_GET_TENANT_SLICE_RECORD"
 	updateSliceGrant = "STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD"
 )
 
 // sliceWriterGrants is the explicit per-tenant settings-write grant (#139).
 // Each operation needs its exact grant. A separate pair holds just these
-// two for least privilege (no DELETE: nothing here deletes a slice record), and the
+// three for least privilege (no DELETE: nothing here deletes a slice record), and the
 // tenant admin pair keeps its own grants.
 var sliceWriterGrants = []string{
 	createSliceGrant,
+	getSliceGrant,
 	updateSliceGrant,
 }
 
@@ -160,6 +162,7 @@ func keygenID(name, id string) bool {
 
 type sliceWriter interface {
 	CreateTenantSliceRecord(context.Context, *configpush_pb.CreateTenantSliceRecordRequest, ...grpc.CallOption) (*configpush_pb.CreateTenantSliceRecordResponse, error)
+	GetTenantSliceRecord(context.Context, *configpush_pb.GetTenantSliceRecordRequest, ...grpc.CallOption) (*configpush_pb.GetTenantSliceRecordResponse, error)
 	UpdateTenantSliceRecord(context.Context, *configpush_pb.UpdateTenantSliceRecordRequest, ...grpc.CallOption) (*configpush_pb.UpdateTenantSliceRecordResponse, error)
 }
 
@@ -207,7 +210,8 @@ func applySettingsFile(file string, write func(*configpush_pb.TenantSliceRecord)
 	return write(&configpush_pb.TenantSliceRecord{SliceField: kernelSliceField, Value: value})
 }
 
-// Create installs the first settings; only AlreadyExists calls for Update.
+// Create installs the first settings; only AlreadyExists calls for a revision-checked Update.
+// Surface ABORTED to the caller rather than overwriting a concurrent edit.
 func writeTenantSettings(ctx context.Context, client sliceWriter, as, tenant string, item *configpush_pb.TenantSliceRecord) error {
 	const local = spec_pb.Durability_DURABILITY_LOCAL
 	created, err := client.CreateTenantSliceRecord(ctx, &configpush_pb.CreateTenantSliceRecordRequest{
@@ -218,8 +222,17 @@ func writeTenantSettings(ctx context.Context, client sliceWriter, as, tenant str
 	case codes.OK:
 		out["written"], out["revision"], out["durability"] = "created", created.GetRevision(), created.GetDurability().String()
 	case codes.AlreadyExists:
+		got, err := client.GetTenantSliceRecord(ctx, &configpush_pb.GetTenantSliceRecordRequest{
+			SliceField: item.GetSliceField(), TargetTenant: tenant,
+		})
+		if err != nil {
+			return sliceWriteError("GetTenantSliceRecord", err, as, getSliceGrant)
+		}
+		if got.GetRevision() <= 0 {
+			return errors.New("GetTenantSliceRecord: missing or invalid revision")
+		}
 		updated, err := client.UpdateTenantSliceRecord(ctx, &configpush_pb.UpdateTenantSliceRecordRequest{
-			Item: item, Durability: local, TargetTenant: tenant,
+			Item: item, Durability: local, TargetTenant: tenant, ExpectedRevision: got.GetRevision(),
 		})
 		if err != nil {
 			return sliceWriteError("UpdateTenantSliceRecord", err, as, updateSliceGrant)

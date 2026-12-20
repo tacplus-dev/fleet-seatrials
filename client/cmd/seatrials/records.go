@@ -25,7 +25,7 @@ import (
 
 // The record plane and PingPeer, through tenantecho's test surface
 // (tacplus-dev/tenantecho#19): the functional suite's record, member, stream,
-// redo and cross-tenant-service items (deploy/e2e-rpc.sh). Each record call is
+// Stratum restart and cross-tenant-service items (deploy/e2e-rpc.sh). Each record call is
 // one call of stratum's record plane on the routed tenant's store, at a level
 // that picks tenantecho's record type (memory or local; remote went with REMOTE
 // durability, tacplus#1320), and a refusal is the plane's own code and message.

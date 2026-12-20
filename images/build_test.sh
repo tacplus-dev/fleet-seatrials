@@ -562,19 +562,19 @@ pushes() { grep -c "^docker $1" "$work/log"; }
 push_run; check "image step, no failure: one push, one index, no sleep" \
   "$(pushes push) $(pushes 'buildx imagetools create') $(grep -c '^sleep' "$work/log")" "1 1 0"
 # The service Dockerfiles copy their binary from beside themselves: the older shape from bin/<service> (go) or
-# target/release/<service> (rust), the release shape (looper#287: opa#34, oauth, redo, gateway#75, llmproxy#85) by
+# target/release/<service> (rust), the release shape (looper#287: opa#34, oauth, gateway#75, llmproxy#85) by
 # TARGETARCH from bin/<service>-linux-<arch>. The image step places each platform's binary at both.
 check "the image step places a go binary at bin/<svc> and bin/<svc>-linux-<arch>" \
   "$(cd "$work/push/src" && ls bin/eventbus bin/eventbus-linux-arm64 2>/dev/null | xargs)" "bin/eventbus bin/eventbus-linux-arm64"
 step_rust=$(awk '/^      - \|$/ { s = 1; next } /^[^ ]/ { s = 0 } s' <<<"$image_step" | sed 's/^        //' |
-  sed -e 's/\${_REGISTRY}/registry.test/g' -e 's/\${_SERVICE}/redo/g' -e 's/\${_LANG}/rust/g' \
+  sed -e 's/\${_REGISTRY}/registry.test/g' -e 's/\${_SERVICE}/oauth/g' -e 's/\${_LANG}/rust/g' \
       -e 's/\${_PLATFORMS}/arm64/g' -e 's/\${_FINGERPRINT}/85ceb8d1fb7a/g' -e 's/\${_FLEET_COMMIT}/e0dded1980b0/g' \
       -e 's/\${_COMMIT}/0123456789ab/g' -e 's/\${_BINFMT}/binfmt.test/g' -e 's/\${_BUILDKIT}/buildkit.test/g' \
       -e 's/\$\$/$/g')
-: > "$work/push/src/.fleet/out/arm64/redo"
+: > "$work/push/src/.fleet/out/arm64/oauth"
 (cd "$work/push/src" && env PATH="$work/push/bin:$PATH" STUB_LOG="$work/log" bash -ceu "$step_rust" > "$work/push/out" 2>&1) &&
   check "the image step places a rust binary at target/release/<svc> and bin/<svc>-linux-<arch>" \
-    "$(cd "$work/push/src" && ls target/release/redo bin/redo-linux-arm64 2>/dev/null | xargs)" "bin/redo-linux-arm64 target/release/redo" ||
+    "$(cd "$work/push/src" && ls target/release/oauth bin/oauth-linux-arm64 2>/dev/null | xargs)" "bin/oauth-linux-arm64 target/release/oauth" ||
   { echo "FAIL the image step for a rust service: [$(cat "$work/push/out")]"; failures=$((failures + 1)); }
 push_run STUB_PUSH_FAIL=index &&
   check "the :local index PUT fails once with 502, then succeeds" \

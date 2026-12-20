@@ -35,7 +35,7 @@ echo '{"tenant":"/","key":{"d":"ROOT-PRIVATE-KEY"}}' > "$home/root.cred.json"
 
 # The client, flags first as Go's flag package takes them. The install replaces the named writer, leaving
 # the other pairs alone. A slice write first asks to create even when there is a record already; only then
-# can it ask to update. Either RPC can be refused independently, as can the admin's install.
+# can it read the revision and ask to update. Each RPC can be refused independently, as can the admin's install.
 cat > "$src/bin/seatrials" <<'EOF'
 #!/usr/bin/env bash
 set -eu
@@ -72,7 +72,7 @@ case "$cmd" in
       [ ! -f "$state/bootstrap-$t" ] || err "UpdateTenantGrants: rpc error: code = PermissionDenied desc = refused; the tenant's first admin pair was already bootstrapped"
       echo "$id" > "$state/bootstrap-$t"
       echo "bootstrap $t" >> "$STUB_CALLS"
-      echo '["KERNEL_TENANT_ADMIN_GET_TENANT_CONFIG","KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS","STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD","STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD"]' > "$state/pairs/$t/$id"
+      echo '["KERNEL_TENANT_ADMIN_GET_TENANT_CONFIG","KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS","STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD","STRATUM_SLICE_WRITER_GET_TENANT_SLICE_RECORD","STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD"]' > "$state/pairs/$t/$id"
       echo '{"bootstrapped":true}'
     fi ;;
   "tenant settings-writer")
@@ -89,7 +89,7 @@ case "$cmd" in
     for pair in "$d/$name"-*; do
       [[ ${pair##*-} =~ ^[[:xdigit:]]+$ ]] && rm "$pair"
     done
-    grants='["STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD","STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD"]'
+    grants='["STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD","STRATUM_SLICE_WRITER_GET_TENANT_SLICE_RECORD","STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD"]'
     echo "$grants" > "$d/$id"
     printf '{"key":{"d":"WRITER-PRIVATE-KEY"},"tenant":"%s","pair_id":"%s"}\n' "$ns" "$id" > "$home/$name.cred.json"
     pairs=("$d"/*)
@@ -104,6 +104,8 @@ case "$cmd" in
     [ "${STUB_DENY:-}" != create ] || err "CreateTenantSliceRecord: rpc error: code = PermissionDenied desc = refused"
     written=created revision=1
     if [ -f "$record" ]; then
+      [ "${STUB_DENY:-}" != get ] || err "GetTenantSliceRecord: rpc error: code = PermissionDenied desc = refused"
+      [ -z "${STUB_STALE:-}" ] || err "UpdateTenantSliceRecord: rpc error: code = Aborted desc = stale revision"
       [ "${STUB_DENY:-}" != update ] || err "UpdateTenantSliceRecord: rpc error: code = PermissionDenied desc = refused"
       written=updated revision=$(jq '.revision + 1' "$record")
     fi
@@ -131,10 +133,10 @@ record() { # TID PROVIDER REVISION
     registration_grace_seconds:"2592000", max_proof_age_seconds:"86400", dns_lapse_grace_seconds:"604800"}}' \
     "$state/records/$1" >/dev/null
 }
-pairs() { # TENANT: its one writer holds the two grants, the earlier callers still hold their own.
+pairs() { # TENANT: its one writer holds the three grants, the earlier callers still hold their own.
   local t=$1 writers=("$state/pairs/$1/settings-$1"-*)
   [ "${#writers[@]}" = 1 ] && [ -f "${writers[0]}" ] &&
-    jq -e 'sort == (["CREATE","UPDATE"] | map("STRATUM_SLICE_WRITER_" + . + "_TENANT_SLICE_RECORD") | sort)' "${writers[0]}" >/dev/null &&
+    jq -e 'sort == (["CREATE","GET","UPDATE"] | map("STRATUM_SLICE_WRITER_" + . + "_TENANT_SLICE_RECORD") | sort)' "${writers[0]}" >/dev/null &&
     [ "$(cat "$state/pairs/$t/admin-1")" = '["KERNEL_ANY"]' ] &&
     [ "$(cat "$state/pairs/$t/ci-$t-1")" = '[]' ] && [ "$(cat "$state/pairs/$t/e2e-$t-1")" = '[]' ]
 }
@@ -154,7 +156,7 @@ if run; then
     [ -f "$home/tenant-settings.ok" ] && run ran && run written &&
     ok "first run: each tid has its provider and sign-in settings at revision 1, ran and written pass" ||
     fail "first run: settings, output, root login or markers"
-  pairs alpha && pairs beta && ok "each writer holds the two slice grants and each tenant keeps its other pairs" ||
+  pairs alpha && pairs beta && ok "each writer holds the three slice grants and each tenant keeps its other pairs" ||
     fail "first run: tenant pairs"
 else
   fail "first run failed"
@@ -201,6 +203,12 @@ denied() {
   [ "$?" = 1 ] && cmp -s "$home/tenant-settings.failed" "$work/out" && run ran &&
     ok "PermissionDenied on $1: ran passes, written reports the refusal and $grant" || fail "PermissionDenied on $1: marker checks"
 }
+STUB_STALE=1 run
+[ "$?" = 1 ] && grep -Fq 'Aborted' "$home/tenant-settings.failed" &&
+  ! grep -Fq 'needs the grant' "$work/out" && ! grep -Fq 'this call needs' "$work/out" &&
+  [ "$(grep -c '^seatrials tenant settings --as' "$work/calls")" = 1 ] &&
+  ok "a stale revision is surfaced once without a grant hint" || fail "stale revision handling"
+denied get
 denied update
 rm -f "$state/records/741kqltx"
 denied create
@@ -209,6 +217,7 @@ if STUB_FAIL="tenant settings-writer" run; then fail "refused install passed"; e
     grep -Fq 'kernel TenantAdmin.UpdateTenantGrants needs KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS' "$work/out" &&
     grep -Fq "admin's token must cover the old and new entitlements" "$work/out" &&
     grep -Fq 'STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD' "$work/out" &&
+    grep -Fq 'STRATUM_SLICE_WRITER_GET_TENANT_SLICE_RECORD' "$work/out" &&
     grep -Fq 'STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD' "$work/out" &&
     ok "a refused install names the call, the client's error and the grants the installing token needs" ||
     fail "refused install: reason"

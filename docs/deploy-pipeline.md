@@ -763,7 +763,7 @@ certificate and no account key is carried over.
   (`deploy/pigeons-namespaces_test.sh` checks the render and the refusal, #83).
 - **RBAC.** Above: `seatrials-deploy` has its Role in `tac-seatrials` only. So `deploy/checks.sh pods` reads
   the platform namespace's pods, not every namespace's. `deploy/checks.sh tenant-pods` (the e2e item
-  `tenants/pods-ready`, #85) reads each tenant namespace's, people's and restore's, names each namespace's pods
+  `tenants/pods-ready`, #85) reads each declared tenant namespace's and restore's, names each namespace's pods
   and, for one not Ready, says why as `pods` does (its containers' states, its last warning events, its log's
   end). A pod that has finished is not counted in either: Succeeded, or Failed, which its controller has replaced
   and the cluster keeps until pod GC; each Failed one is named on a line of its own, `terminated, not counted`
@@ -925,7 +925,7 @@ items, and `deploy/e2e_test.sh` tests the runner.
 | Each service's public RPCs, through the gateway and S2S | `rpcs/through-gateway`, `rpcs/s2s` | Run as the `e2e-T` pairs; until then they wait on #92 |
 | Records: Get, InsertIfAbsent, ReplaceIfUnchanged, Apply across maps, Watch resume | `records/*` | Run as the `e2e-T` pairs through tenantecho's test surface (tacplus-dev/tenantecho#19: Stratum's record plane is S2S only), in each tenant, on keys new each run |
 | Two tenants' members; streams ended at token expiry | `members/two-tenants`, `streams/end-at-token-expiry` | Run as the `e2e-T` pairs. `members` writes the same key in two tenants and reads each tenant's own back (the member port itself is no client's). `streams` opens a watch with a token kernel mints for 60 s, and the server must end it `Unauthenticated` at its expiry |
-| Redo durability levels; a kernel restart without losing data | `redo/durability-levels`, `kernel/restart-keeps-data` | `kernel/restart-keeps-data` runs, last: a sub-tenant made as root, kernel's pods deleted, the sub-tenant listed with its tid once kernel is back. `redo` writes at each level, has deploymentproxy kill the first tenant's Stratum pods (a `PodFault` `Kill` per pod, made in `tac-seatrials` and deleted once applied: in a tenant namespace the deploy account only reads) and reads each back. Its `ready` check waits until the cluster serves `PodFault` (deploymentproxy 0.3, tacplus-dev/deploymentproxy#10) and the deploy account may create, read, list and delete them in `tac-seatrials` (cluster's `fleet-deploy`; PROPOSALS.md) |
+| Stratum durability levels; a kernel restart without losing data | `stratum/durability-levels`, `kernel/restart-keeps-data` | `kernel/restart-keeps-data` runs, last: a sub-tenant made as root, kernel's pods deleted, the sub-tenant listed with its tid once kernel is back. `stratum` writes at each level, has deploymentproxy kill the first tenant's Stratum pods (a `PodFault` `Kill` per pod, made in `tac-seatrials` and deleted once applied: in a tenant namespace the deploy account only reads) and reads each back. Its `ready` check waits until the cluster serves `PodFault` (deploymentproxy 0.3, tacplus-dev/deploymentproxy#10) and the deploy account may create, read, list and delete them in `tac-seatrials` (cluster's `fleet-deploy`; PROPOSALS.md) |
 | The event trace (tacplus-dev/tacplus#265, #132) | `trace/two-terminal`, `trace/nothing-retained` | Run as the `e2e-T` pairs of two tenants through `seatrials trace start`, `trace watch` and `--trace-token-file`, behind a `ready` check (`trace-ready`): the pairs, a trace token from kernel (`kernel.UserMint/MintTraceToken`, kernel#113), and the first tenant's pair allowed to watch it (eventbus#63; kernel's `trace_roles` must grant it a role, the requester's with `requester_may_watch` on, off by default), else they wait, saying which. `two-terminal`: a ping with the first tenant's trace attached shows on its watch as the gateway's, kernel's and tenantecho's events in that order, each with its tid; a test-IdP sign-in with `?trace_id=`, with the seeds, shows too; the same ping on the second tenant's trace shows there only as crossed-context markers, and the second's pair may not watch the first's trace; a malformed `?trace_id=`, and one naming another trace than the body, are refused 400; a body `traceId` of wrong length, invalid character or low entropy is refused 400 naming the field and the reason without repeating the value; the gateway's log holds no token or id. `nothing-retained`: a watch ends at its token's exp and one opened after it is refused; it waits while kernel's tokens live an hour (longer than an item may run) |
 
 The sign-in items use the test IdP only: there is no Entra test tenant or Google Cloud Identity account (Jody,
@@ -937,7 +937,7 @@ fleet's root credential, which the `test` job reads as `client-steps` does (`ci_
 `seatrials-deploy`). Root installs the suite's own pair in each tenant, `e2e-<tenant>`, in place of the suite's
 earlier one, and `client-steps`' `ci-<tenant>` pairs are kept. The items that use those pairs wait on #92, with
 the pairs' installation as their `ready` check, so they run as soon as kernel takes them, and the report says
-why until then. The record, member, stream, redo and cross-tenant-service items call tenantecho's test surface
+why until then. The record, member, stream, Stratum restart and cross-tenant-service items call tenantecho's test surface
 (tacplus-dev/tenantecho#19, on tenantecho main), so the fleet must run tenantecho main and the client be
 generated from its contract: `seatrials record put|get|insert-if-absent|replace-if-unchanged|apply|watch` and
 `seatrials pingpeer`. The event trace's items need the four halves of tacplus-dev/tacplus#265 (tacplus, kernel,
@@ -994,7 +994,7 @@ would report a refusal as WAITING and leave the job green.
 1. For each tenant T, root runs `seatrials tenant admin /tenants/T admin-T`. Kernel lets an ancestor bootstrap a
    tenant's first admin pair once (#142, Jody's option (c)), with `TenantAdmin.UpdateTenantGrants`, beyond root's own
    grants but within the tenant's allowed ones. `admin-T` holds `KERNEL_TENANT_ADMIN_GET_TENANT_CONFIG`,
-   `KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS` and the two slice grants below. Its key is the secret
+   `KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS` and the three slice grants below. Its key is the secret
    `fleet-admin-cred-T-seatrials` (init-secrets adds it once; `ci_crypto admins` places it in the job's
    `SEATRIALS_HOME`, 0600, never printed). A run that finds the pair stored writes nothing. A tenant already
    bootstrapped with another pair is refused, and a person decides.
@@ -1002,12 +1002,13 @@ would report a refusal as WAITING and leave the job green.
    `settings-T` pair with kernel `TenantAdmin.UpdateTenantGrants`, within the admin's own grants (kernel#35). The call writes only `kernel.cred_pairs`,
    so concurrent edits to other tenant settings survive the rotation. The client replaces the writer's earlier
    pair and sends every sibling back unchanged, including the tenant's admin pair. The writer holds only
-   `STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD` and `STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD`.
+   `STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD`, `STRATUM_SLICE_WRITER_GET_TENANT_SLICE_RECORD` and `STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD`.
 2. The client logs in as `settings-T` with `MintClientToken` and checks its tid against `operator.yaml`.
    `seatrials tenant settings --as settings-T --tenant TID FILE` validates the settings, exchanges the token
    for `aud=stratum` and calls `stratum.SliceWriter.CreateTenantSliceRecord` through the gateway. On
-   `ALREADY_EXISTS` it calls `UpdateTenantSliceRecord`. Both calls set `target_tenant` to the tid and request
-   `LOCAL` durability. Kernel's record has `slice_field` 1 and a binary `credentials.KernelTenantSettings` value.
+   `ALREADY_EXISTS` it calls `GetTenantSliceRecord` for the same field and tenant, then passes the returned
+   revision to `UpdateTenantSliceRecord` as `expected_revision`. A stale revision surfaces as `ABORTED`.
+   The client does not retry. All three calls set `target_tenant` to the tid. Both writes request `LOCAL` durability. Kernel's record has `slice_field` 1 and a binary `credentials.KernelTenantSettings` value.
 
 | Sign-in setting | Value | Why |
 | --- | --- | --- |
@@ -1079,4 +1080,4 @@ context test, two synthetic principals sign in to one tenant without admin
 grants. Each uploads a different random registration code. Their answers must
 match, a foreign session must return NotFound, and fresh sessions must recall
 the codes after deploymentproxy replaces the service pod. Missing PodFault
-support blocks acceptance for this test and for redo recovery.
+support blocks acceptance for this test and for Stratum restart recovery.

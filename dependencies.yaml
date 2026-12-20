@@ -39,7 +39,7 @@ lang:
             gopkg.in/yaml.v3: v3.0.1
     java:
         dependencies:
-            # stratum ships its hot redo archive to GCS; this pin is what makes tacplus emit GcsArchiveSink.
+            # The Java diskstore emits GcsArchiveSink when this dependency is pinned.
             com.google.cloud:google-cloud-storage: 2.75.0
             ch.qos.logback:logback-classic: 1.5.38
             ch.qos.logback:logback-core: 1.5.38

@@ -140,13 +140,14 @@ func (f *fakeTenantAdmin) checkGrants(ns string, stored, next []*credentials_pb.
 	return nil
 }
 
-// settings-writer generates keygen's tenant pair with just the two exact
+// settings-writer generates keygen's tenant pair with just the three exact
 // grants. Only the public half can reach the tenant config or stdout.
 func TestSettingsWriterCredential(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("SEATRIALS_HOME", dir)
 	want := []string{
 		"STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD",
+		"STRATUM_SLICE_WRITER_GET_TENANT_SLICE_RECORD",
 		"STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD",
 	}
 	if !reflect.DeepEqual(sliceWriterGrants, want) {
@@ -223,7 +224,7 @@ func TestSettingsWriterCredential(t *testing.T) {
 		}
 	}
 	var result map[string]any
-	wantResult := map[string]any{"tenant": ns, "cred_pair": pair.GetId(), "cred_pairs": float64(len(wantIDs)), "grants": []any{want[0], want[1]}}
+	wantResult := map[string]any{"tenant": ns, "cred_pair": pair.GetId(), "cred_pairs": float64(len(wantIDs)), "grants": []any{want[0], want[1], want[2]}}
 	if json.Unmarshal([]byte(out), &result) != nil || !reflect.DeepEqual(result, wantResult) {
 		t.Fatalf("got %s, want %v", out, wantResult)
 	}
@@ -333,10 +334,13 @@ func TestSettingsWriterGrantsDenied(t *testing.T) {
 }
 
 type fakeSliceWriter struct {
-	creates   []*configpush_pb.CreateTenantSliceRecordRequest
-	updates   []*configpush_pb.UpdateTenantSliceRecordRequest
-	createErr error
-	updateErr error
+	creates     []*configpush_pb.CreateTenantSliceRecordRequest
+	gets        []*configpush_pb.GetTenantSliceRecordRequest
+	getErr      error
+	getRevision int64
+	updates     []*configpush_pb.UpdateTenantSliceRecordRequest
+	createErr   error
+	updateErr   error
 }
 
 func (f *fakeSliceWriter) CreateTenantSliceRecord(_ context.Context, req *configpush_pb.CreateTenantSliceRecordRequest, _ ...grpc.CallOption) (*configpush_pb.CreateTenantSliceRecordResponse, error) {
@@ -345,6 +349,14 @@ func (f *fakeSliceWriter) CreateTenantSliceRecord(_ context.Context, req *config
 		return nil, f.createErr
 	}
 	return &configpush_pb.CreateTenantSliceRecordResponse{Revision: 7, Durability: spec_pb.Durability_DURABILITY_LOCAL}, nil
+}
+
+func (f *fakeSliceWriter) GetTenantSliceRecord(_ context.Context, req *configpush_pb.GetTenantSliceRecordRequest, _ ...grpc.CallOption) (*configpush_pb.GetTenantSliceRecordResponse, error) {
+	f.gets = append(f.gets, req)
+	if f.getErr != nil {
+		return nil, f.getErr
+	}
+	return &configpush_pb.GetTenantSliceRecordResponse{Revision: f.getRevision}, nil
 }
 
 func (f *fakeSliceWriter) UpdateTenantSliceRecord(_ context.Context, req *configpush_pb.UpdateTenantSliceRecordRequest, _ ...grpc.CallOption) (*configpush_pb.UpdateTenantSliceRecordResponse, error) {
@@ -386,14 +398,24 @@ func TestInvalidSettingsMakeNoCall(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "KernelTenantSettings") {
 				t.Errorf("got %v, want KernelTenantSettings error naming %s", err, c.want)
 			}
-			if len(f.creates)+len(f.updates) != 0 {
+			if len(f.creates)+len(f.gets)+len(f.updates) != 0 {
 				t.Fatal("invalid settings reached SliceWriter")
 			}
 		})
 	}
 }
 
-// Only AlreadyExists falls back to Update, with the same route, durability
+func TestNoUpdateWithoutReadRevision(t *testing.T) {
+	for _, revision := range []int64{0, -1} {
+		f := &fakeSliceWriter{getRevision: revision, createErr: status.Error(codes.AlreadyExists, "existing slice")}
+		err := writeTenantSettings(context.Background(), f, "writer", "741kqltx", &configpush_pb.TenantSliceRecord{SliceField: 1})
+		if err == nil || !strings.Contains(err.Error(), "GetTenantSliceRecord") || len(f.gets) != 1 || len(f.updates) != 0 {
+			t.Fatalf("invalid revision %d: Get %d, Update %d, error %v", revision, len(f.gets), len(f.updates), err)
+		}
+	}
+}
+
+// Only AlreadyExists calls Get before Update, with the same route, durability
 // and binary value. The reported revision comes from the successful call.
 func TestWriteTenantSettings(t *testing.T) {
 	const tid = "741kqltx"
@@ -404,24 +426,30 @@ func TestWriteTenantSettings(t *testing.T) {
 	}
 	exists := status.Error(codes.AlreadyExists, "existing slice")
 	denied := status.Error(codes.PermissionDenied, "refused")
+	missing := status.Error(codes.NotFound, "deleted")
+	stale := status.Error(codes.Aborted, "stale revision")
 	other := status.Error(codes.Unavailable, "down")
 	for _, c := range []struct {
-		name                 string
-		createErr, updateErr error
-		wantUpdates          int
-		written              string
-		revision             int
-		wantErr              string
+		name                         string
+		createErr, getErr, updateErr error
+		wantUpdates                  int
+		written                      string
+		revision                     int
+		wantErr                      string
 	}{
-		{"create", nil, nil, 0, "created", 7, ""},
-		{"update", exists, nil, 1, "updated", 12, ""},
-		{"create denied", denied, nil, 0, "", 0, "CreateTenantSliceRecord: " + denied.Error() + ": the credential writer needs the grant STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD"},
-		{"update denied", exists, denied, 1, "", 0, "UpdateTenantSliceRecord: " + denied.Error() + ": the credential writer needs the grant STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD"},
-		{"create unavailable", other, nil, 0, "", 0, "CreateTenantSliceRecord: " + other.Error()},
-		{"update unavailable", exists, other, 1, "", 0, "UpdateTenantSliceRecord: " + other.Error()},
+		{"create", nil, nil, nil, 0, "created", 7, ""},
+		{"update", exists, nil, nil, 1, "updated", 12, ""},
+		{"create denied", denied, nil, nil, 0, "", 0, "CreateTenantSliceRecord: " + denied.Error() + ": the credential writer needs the grant STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD"},
+		{"get unavailable", exists, other, nil, 0, "", 0, "GetTenantSliceRecord: " + other.Error()},
+		{"get missing", exists, missing, nil, 0, "", 0, "GetTenantSliceRecord: " + missing.Error()},
+		{"get denied", exists, denied, nil, 0, "", 0, "GetTenantSliceRecord: " + denied.Error() + ": the credential writer needs the grant STRATUM_SLICE_WRITER_GET_TENANT_SLICE_RECORD"},
+		{"stale", exists, nil, stale, 1, "", 0, "UpdateTenantSliceRecord: " + stale.Error()},
+		{"update denied", exists, nil, denied, 1, "", 0, "UpdateTenantSliceRecord: " + denied.Error() + ": the credential writer needs the grant STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD"},
+		{"create unavailable", other, nil, nil, 0, "", 0, "CreateTenantSliceRecord: " + other.Error()},
+		{"update unavailable", exists, nil, other, 1, "", 0, "UpdateTenantSliceRecord: " + other.Error()},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			f := &fakeSliceWriter{createErr: c.createErr, updateErr: c.updateErr}
+			f := &fakeSliceWriter{getRevision: 11, createErr: c.createErr, getErr: c.getErr, updateErr: c.updateErr}
 			out, err := captured(t, func() error {
 				return applySettingsFile(file, func(item *configpush_pb.TenantSliceRecord) error {
 					return writeTenantSettings(context.Background(), f, "writer", tid, item)
@@ -438,14 +466,24 @@ func TestWriteTenantSettings(t *testing.T) {
 			if err := proto.Unmarshal(req.GetItem().GetValue(), &got); err != nil || !proto.Equal(&got, &wantSettings) {
 				t.Fatalf("slice value = %v, %v; want %v", &got, err, &wantSettings)
 			}
+			if c.createErr == exists {
+				if len(f.gets) != 1 || f.gets[0].GetTargetTenant() != tid || f.gets[0].GetSliceField() != req.GetItem().GetSliceField() {
+					t.Fatalf("Get calls = %v, want one on the same route and field", f.gets)
+				}
+			} else if len(f.gets) != 0 {
+				t.Fatal("unexpected Get")
+			}
 			if c.wantUpdates == 1 {
 				u := f.updates[0]
-				if u.GetTargetTenant() != tid || u.GetDurability() != req.GetDurability() || !proto.Equal(u.GetItem(), req.GetItem()) {
+				if u.GetExpectedRevision() != 11 || u.GetTargetTenant() != tid || u.GetDurability() != req.GetDurability() || !proto.Equal(u.GetItem(), req.GetItem()) {
 					t.Fatalf("Update request = %v, Create = %v", u, req)
 				}
 			}
 			if c.wantErr != "" {
 				cause := c.createErr
+				if c.getErr != nil {
+					cause = c.getErr
+				}
 				if c.wantUpdates == 1 {
 					cause = c.updateErr
 				}
@@ -484,7 +522,7 @@ func TestKeygenTenantAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"KERNEL_TENANT_ADMIN_GET_TENANT_CONFIG", "KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS",
-		"STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD", "STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD"}
+		"STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD", "STRATUM_SLICE_WRITER_GET_TENANT_SLICE_RECORD", "STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD"}
 	if !reflect.DeepEqual(pair.GetEntitlements().GetGrants(), want) {
 		t.Fatalf("first admin grants = %v, want %v", pair.GetEntitlements().GetGrants(), want)
 	}

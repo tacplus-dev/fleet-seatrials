@@ -31,7 +31,7 @@ leaves `build/proto` as the merged tree the fleet-side services are generated fr
 
 The fleet builds its own images from source (`images: source` in `fleet.yaml`, tacplus#950): the
 lock records each service's locked commit (its main head, `pinned: true`) and no image, and `images/build.sh`
-builds every service at that commit. For the first deploy this is how eventbus, stratum, oauth, redo and gateway run at all:
+builds every service at that commit. For the first deploy this is how eventbus, stratum, oauth and gateway run at all:
 their releases have no published image yet (#1; Jody, 2026-11-22, tacplus-dev/roadmap
 `decisions/ci-on-gitlab-2026-10-27.md`). Each service moves to its own published image when its
 release workflow lands (tacplus#180's direction is unchanged), and deleting `images: source` returns
@@ -39,8 +39,8 @@ the whole fleet to them. To relock (the mains' new heads), run `ci/relock-mains.
 and runs `tacplus fleet build`) with the compiler `images/pins.yaml` pins, then rebuild the operator (`deploy/build-operator.sh`) and run
 `generate` against `deploy/bootstrap`, and commit `releases.yaml`, `fleet.lock`, `build/proto` and any rewritten
 `deploy/bootstrap/services/*.yaml`. `generate` adds the kernel delegates a new render needs but removes none: when a
-service leaves a namespace (redo the restore tenant's, stratum the platform's, #3), delete its old delegate from
-`services/kernel.yaml` by hand (`deploy/stratum-redo_test.sh` checks the committed file is what `generate` writes).
+service leaves a namespace, delete its old delegate from
+`services/kernel.yaml` by hand (`deploy/stratum-journal_test.sh` checks the committed file is what `generate` writes).
 
 ## Where it runs
 
@@ -79,7 +79,7 @@ The cutover's order and the grants still to come are in
   (CA and cluster PKI, once, by hand), `init-secrets.sh` (the pipeline's: the CA and cluster PKI, and the root
   credential, generated once into Secret Manager), `client-steps.sh` (the tenants, as that root credential), `provider-inputs.sh` (provider credentials from the pipeline's
   variables and Secret Manager), `google-client.sh` (Google's client, checked with Google), `diff.sh` (what an apply would change, by name), `apply.sh`
-  (render and apply), `checks.sh` (the post-deploy checks), `e2e.sh` and `e2e.yaml` (the functional suite), `e2e-rpc.sh` (its RPC items, through the client, #88), `stratum-cutover.md` (the deploy plan for each tenant's Stratum and the `/system` redo, #3), `bootstrap/` (operator.yaml and services/*.yaml are
+  (render and apply), `checks.sh` (the post-deploy checks), `e2e.sh` and `e2e.yaml` (the functional suite), `e2e-rpc.sh` (its RPC items, through the client, #88), `stratum-cutover.md` (the deploy plan for each tenant's Stratum journals, #3), `bootstrap/` (operator.yaml and services/*.yaml are
   committed; crypto.yaml, ca.pem and configs/ are not).
 - `ci/` — the deploy and test pipeline, run from the GitLab project tacplus-dev/fleet-seatrials, which holds the
   secrets: [docs/deploy-pipeline.md](docs/deploy-pipeline.md). `ci/checks.sh` runs the script tests and the secrets
@@ -167,8 +167,7 @@ The functional suite (`deploy/e2e.yaml`, docs/deploy-pipeline.md) proves the res
 the suite's own pair in each tenant: routing and refusal, each service's RPCs, and, through tenantecho's test
 surface (tacplus-dev/tenantecho#19), the record plane (Get, InsertIfAbsent, ReplaceIfUnchanged, Apply across
 maps, a resumed Watch), two tenants' stores, a stream ended at its token's expiry, a tenant service refused by
-another tenant's, and each redo durability level over a Stratum restart (waiting until the deploy account may
-delete a tenant's pods). Those need the fleet on tenantecho main and a compiler that takes it (tacplus 2.8).
+another tenant's, and LOCAL durability over a Stratum restart (deploymentproxy PodFaults replace all three members). Those need the fleet on tenantecho main and a compiler that takes it (tacplus 2.8).
 The event trace (tacplus-dev/tacplus#265, #132) is proved the same way: `seatrials trace start` gets a trace
 token from kernel (printed on stdout only, or written to a 0600 `--token-file`), `seatrials trace watch
 --token-file F` prints the trace's events as JSON lines, and `seatrials --trace-token-file F COMMAND` (or

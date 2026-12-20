@@ -207,7 +207,7 @@ cat > "$work/e2e.json" <<'EOF'
 [{"name":"platform/kernel-jwks","what":"its JWKS has keys","owner":"tacplus-dev/kernel","status":"passed","output":"3 keys","reason":""},
  {"name":"tenants/routing-by-route-field","what":"each tenant's ping is served by its instance","owner":"tacplus-dev/gateway","status":"failed","output":"rpc error: code = Unavailable desc = backend unavailable: transport error","reason":""},
  {"name":"rpcs/through-gateway","what":"each service answers through the gateway","owner":"tacplus-dev/gateway","status":"failed","output":"backend unavailable","reason":""},
- {"name":"platform/pods-ready","what":"every pod is Ready","owner":"tacplus-dev/operator","status":"failed","output":"redo-0: CrashLoopBackOff","reason":""},
+ {"name":"platform/pods-ready","what":"every pod is Ready","owner":"tacplus-dev/operator","status":"failed","output":"kernel-0: CrashLoopBackOff","reason":""},
  {"name":"records/get","what":"a record reads back","owner":"tacplus-dev/stratum","status":"waiting","output":"","reason":"waits on tacplus-dev/tenantecho#19"}]
 EOF
 out=$(report); rc=$?

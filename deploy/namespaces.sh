@@ -7,7 +7,7 @@
 # TenantTids), so the scripts that reach the cluster (deploy/apply.sh,
 # checks.sh) name the namespaces the render
 # does (#4). With `deployment` set, the platform namespace is
-# tac-<deployment> and each tenant's, people's (00000001) and restore's
+# tac-<deployment> and each tenant's and restore's
 # (00000002) is tac-<deployment>-<tid> (decisions/deployments-per-cluster-2026-10-26.md);
 # without it, the one namespace is `namespace`, by default schematic. A config
 # `schematic-operator generate` refuses (a tenant with no tid, another
@@ -25,7 +25,7 @@ config=${1:-$here/deploy/bootstrap/operator.yaml}
 
 namespaces=$(yq -o=json '.' "$config" | jq -ers '
   if length == 1 and (.[0] | type == "object") then .[0] else error("expected one operator document") end
-  | {people: "00000001", restore: "00000002"} as $reserved
+  | {restore: "00000002"} as $reserved
   | (.deployment // "") as $d | (.namespace // "") as $ns
   | (.tenants // []) as $tenants | (.tenant_ids // {}) as $ids
   | if $d == "" then [if $ns == "" then "schematic" else $ns end]

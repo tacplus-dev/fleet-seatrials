@@ -9,9 +9,9 @@
 #
 # Root bootstraps the tenant's first admin-T pair once with TenantAdmin.UpdateTenantGrants (#142).
 # Each job reads the same key from Secret Manager. As admin-T the client installs a fresh settings-T
-# pair within the admin's own grants (kernel#35). The writer holds just the exact CREATE and UPDATE
+# pair within the admin's own grants (kernel#35). The writer holds just the exact CREATE, GET and UPDATE
 # tenant slice record grants. Every other pair is sent as read.
-# As that writer the client calls stratum.SliceWriter.CreateTenantSliceRecord, then UpdateTenantSliceRecord
+# As that writer the client calls stratum.SliceWriter.CreateTenantSliceRecord, then GetTenantSliceRecord and UpdateTenantSliceRecord
 # on ALREADY_EXISTS. Any number of runs leaves one writer pair and one kernel settings record per tenant.
 #
 # The test job does this once before the suite: the two tenant sign-ins and trace/two-terminal's sign-in
@@ -70,10 +70,11 @@ step() {
           error+="; kernel bootstraps the first admin pair once; if another key was installed, Jody must decide how to proceed"
       elif [[ "$1 ${2:-}" == "tenant settings-writer" ]]; then
         error+="; kernel TenantAdmin.UpdateTenantGrants needs KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS"
-        error+="; the tenant admin's token must cover the old and new entitlements of each changed pair, including STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD and STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD (kernel#35)"
+        error+="; the tenant admin's token must cover the old and new entitlements of each changed pair, including STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD, STRATUM_SLICE_WRITER_GET_TENANT_SLICE_RECORD and STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD (kernel#35)"
       else
         case "$error" in
           *CreateTenantSliceRecord*) grant=STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD ;;
+          *GetTenantSliceRecord*) grant=STRATUM_SLICE_WRITER_GET_TENANT_SLICE_RECORD ;;
           *UpdateTenantSliceRecord*) grant=STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD ;;
           *) grant= ;;
         esac

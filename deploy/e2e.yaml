@@ -16,7 +16,7 @@
 # reads as client-steps does (ci_crypto root), or as a pair of the suite's own
 # in each tenant (e2e-T), which root installs. Those wait on #92 (kernel#81: no
 # tenant of the registry takes a pair that holds a grant) until their ready
-# check, the pairs installed, passes. The record, member, stream, redo and
+# check, the pairs installed, passes. The record, member, stream, stratum and
 # cross-tenant-service items call tenantecho's test surface
 # (tacplus-dev/tenantecho#19, on tenantecho main: no c2s RPC of the fleet
 # reaches the record plane or a tenant service's token otherwise), so they need
@@ -37,13 +37,13 @@ tests:
     owner: tacplus-dev/operator
     run: deploy/checks.sh pods
   - name: platform/runtime-env
-    what: platform, tenant, people and restore pods carry only permitted runtime settings and no envFrom
+    what: platform, tenant and restore pods carry only permitted runtime settings and no envFrom
     owner: tacplus-dev/operator
     run: deploy/checks.sh env
-  # Each tenant's Stratum, doppelganger and tenantecho, and people's Stratum (#85). The deploy account reads the
+  # Each tenant's Stratum, doppelganger and tenantecho (#85). The deploy account reads the
   # tenant namespaces once deploymentproxy binds it there; until then the item waits, saying so.
   - name: tenants/pods-ready
-    what: every pod of each tenant namespace of the fleet (people's and restore's too) is Ready, each namespace's pods named, and why one is not, and each of its Deployments and StatefulSets has the replicas it wants Ready
+    what: every pod of each tenant namespace of the fleet (including restore) is Ready, each namespace's pods named, and why one is not, and each of its Deployments and StatefulSets has the replicas it wants Ready
     owner: tacplus-dev/operator
     waits_on: [tacplus-dev/deploymentproxy#39, tacplus-dev/cluster#70]
     ready: |
@@ -201,16 +201,13 @@ tests:
   # Durability. The item restarts the first tenant's Stratum (all its pods killed), which the deploy account does
   # not do itself: it reads in a tenant namespace only (cluster#70). It asks deploymentproxy, the designed way a
   # deployment restarts pods (its README, Chaos faults): a PodFault Kill per pod, in tac-seatrials. That needs
-  # deploymentproxy's PodFault (tacplus-dev/deploymentproxy#10, on its main, unreleased: the cluster runs 0.2.3,
-  # which has none), and cluster's fleet-deploy to let the deploy account create PodFaults (built on
-  # project/redo-restart, not landed). No issue asks for the release or the pin yet (PROPOSALS.md). Its ready check
-  # says which is missing.
-  - name: redo/durability-levels
-    what: each redo durability level keeps what it promises over a full restart of the tenant's Stratum (LOCAL is back as written, MEMORY may be lost), the output naming each
-    owner: tacplus-dev/redo
+  # deploymentproxy PodFault support and permission to create faults in the deployment namespace.
+  - name: stratum/durability-levels
+    what: each stratum durability level keeps what it promises over a full restart of the tenant's Stratum (LOCAL is back as written, MEMORY may be lost), the output naming each
+    owner: tacplus-dev/stratum
     waits_on: ["#92", tacplus-dev/deploymentproxy#10]
-    ready: deploy/e2e-rpc.sh redo-ready
-    run: deploy/e2e-rpc.sh redo
+    ready: deploy/e2e-rpc.sh restart-ready
+    run: deploy/e2e-rpc.sh stratum
 
   - name: release/trace-disabled
     what: the disabled fleet refuses trace issuance and gateway forwarding, while an untraced call succeeds
@@ -220,7 +217,7 @@ tests:
     what: two synthetic users in one tenant have isolated context and sessions and recall survives a service restart
     owner: tacplus-dev/doppelganger
     waits_on: [tacplus-dev/deploymentproxy#10]
-    ready: deploy/e2e-rpc.sh redo-ready
+    ready: deploy/e2e-rpc.sh restart-ready
     run: deploy/e2e-rpc.sh personal-context
 
   # The event trace (tacplus-dev/tacplus#265, #132), through the client's `trace start`, `trace watch` and

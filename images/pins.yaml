@@ -39,7 +39,8 @@
 # tacplus b02000fe (2026-12-12): the post-acceptance batch; released 07:50Z (tacplus#1169).
 # tacplus 987bf3cd (2026-12-13): the fleet build table from registry declarations (#1038, tacplus#1263); released 12:19Z.
 # tacplus 8a65bbc1 (2026-12-14): a Go pool keeps its active endpoint through a short health blip (the acceptance's records/get fail, tacplus#1246's follow-up); released 03:20Z.
-tacplus_commit: 924f03e35636c1aceb4607547ca7df5b2b20db87
+# tacplus 67ac365c (2026-12-20): strict REST decoding, local durability and revision-checked tenant settings.
+tacplus_commit: 67ac365ca5fd24b4bc7c92208dc62d70ca3bcd54
 tacplus_version: v2.8.0-seatrials-main
 # operator a97e240 (2026-12-11): e623d23 (go 1.27.5 floor, x/net 0.64.0 for GO-2026-7037..7052, tacplus#1169; the
 # tenant-routing table print, operator#17 O2) re-pinned to tacplus d235a070 (tacplus#1261, #1260; build image go1.27.5).
@@ -62,7 +63,9 @@ tacplus_version: v2.8.0-seatrials-main
 # operator 9c00dcb (2026-12-18, on tacplus 924f03e, as b882faa): operator#106 drops the current Blobstore and reserves
 # its operator.proto fields (operator#105); it also brings, over b882faa, operator#98's and #99's release-line and
 # fresh-installation guards.
-operator_commit: 9c00dcbf9398a4dc9b6f3d85711340950b057ab6
+# operator 34234f69 (2026-12-20, on tacplus 67ac365c): remove standalone Redo (operator#98).
+# This pin no longer creates an implicit People tenant.
+operator_commit: 34234f692d55eb92b8f0a1cdd4871130872542cf
 # launcher 50b47a5 (2026-12-11, release v0.1.1): go1.27.5 and x/net v0.64.0 (GO-2026-7037..7052, tacplus#1169).
 # Before it c575e14 (grpc v1.81.1, x/net v0.51.0: launcher#4; its PROPOSALS asked this bump).
 launcher_commit: 50b47a53ac6e3d1612d4a6f536fc83eca91a2dca
