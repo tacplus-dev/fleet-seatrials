@@ -19,7 +19,7 @@
 //	seatrials ping MESSAGE [--as NAME] [--tenant TID]                      # --tenant: the route field, whose instance answers (default: its own tenant's tid)
 //	seatrials pingpigeon MESSAGE [--as NAME] [--tenant TID] [--keep]
 //	seatrials trackrecord [--as NAME] [--tenant TID]                       # doppelganger's panel track record, a read
-//	seatrials record put|insert-if-absent [--as NAME] [--tenant TID] [--level memory|local|remote] KEY VALUE
+//	seatrials record put|insert-if-absent [--as NAME] [--tenant TID] [--level memory|local] KEY VALUE
 //	seatrials record get [--as NAME] [--tenant TID] [--level L] KEY        # found: false for a key the store has not
 //	seatrials record replace-if-unchanged [...] --revision N KEY VALUE    # only if the record is still at revision N
 //	seatrials record apply [--as NAME] [--tenant TID] VERB:LEVEL:KEY=VALUE[@REVISION]... # all or none, across types

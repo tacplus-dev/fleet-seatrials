@@ -17,7 +17,7 @@ services:
         - oauth
         - stratum
         - eventbus
-      inputs_digest: 0876405857f3e55dedde805f551a0f9d86974a9ab31575e988b814b920e90913
+      inputs_digest: d33ffaaeffc85ab72185f63d59b2f217941e54aedfe6f2780b14d54e03a79ea5
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -31,7 +31,7 @@ services:
       contract_commit: 309adf35f3f6004efee475a34f458b6f08e27b59
       depends:
         - kernel
-      inputs_digest: 0876405857f3e55dedde805f551a0f9d86974a9ab31575e988b814b920e90913
+      inputs_digest: d33ffaaeffc85ab72185f63d59b2f217941e54aedfe6f2780b14d54e03a79ea5
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -46,7 +46,7 @@ services:
       depends:
         - kernel
         - eventbus
-      inputs_digest: 0876405857f3e55dedde805f551a0f9d86974a9ab31575e988b814b920e90913
+      inputs_digest: d33ffaaeffc85ab72185f63d59b2f217941e54aedfe6f2780b14d54e03a79ea5
       pinned: true
       image_from: fleet
       fleet_built_by: gateway
@@ -60,7 +60,7 @@ services:
       contract_commit: da07e406a3a97f983fcd8b48effedbc268d4d87a
       depends:
         - kernel
-      inputs_digest: 0876405857f3e55dedde805f551a0f9d86974a9ab31575e988b814b920e90913
+      inputs_digest: d33ffaaeffc85ab72185f63d59b2f217941e54aedfe6f2780b14d54e03a79ea5
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -72,7 +72,7 @@ services:
       commit: df89de7a463f57e230b4a50f884d1d9504fbe5d5
       contract: https://github.com/tacplus-dev/stratum.git
       contract_commit: df89de7a463f57e230b4a50f884d1d9504fbe5d5
-      inputs_digest: 0876405857f3e55dedde805f551a0f9d86974a9ab31575e988b814b920e90913
+      inputs_digest: d33ffaaeffc85ab72185f63d59b2f217941e54aedfe6f2780b14d54e03a79ea5
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -119,21 +119,21 @@ services:
       fleet_built_by: images-source
     - name: tenantecho
       id: 103
-      version: main-46c8b809993a
+      version: main-d2f5238e22fb
       repo: https://github.com/tacplus-dev/tenantecho.git
-      commit: 46c8b809993a177881e6525ca42314a042f22a33
+      commit: d2f5238e22fb9b78d7daa54daed0d42e3d0a5d0c
       contract: https://github.com/tacplus-dev/tenantecho.git
-      contract_commit: 46c8b809993a177881e6525ca42314a042f22a33
+      contract_commit: d2f5238e22fb9b78d7daa54daed0d42e3d0a5d0c
       depends:
         - coop
         - eventbus
         - stratum
-      inputs_digest: be2bb34ac6c0d696e1c95f756b8a45b3d454f16978ad72a9bbace0e231bf4780
+      inputs_digest: 0535796d98a6f297137a0b45542b46ca065f6a7f4af8d0466e4193fd952ac81f
       contribute:
         webapp:
             dir: web
             title: Echo
-            tree: e44289793b794201aa534e29505e6665a82dd022
+            tree: 565eeb6f4304439a232cf61c3ffe8d6754e83064
             path: /-/apps/tenantecho/
       pinned: true
       image_from: fleet
@@ -197,7 +197,7 @@ services:
         - redo
         - llmproxy
         - coop
-      inputs_digest: 0876405857f3e55dedde805f551a0f9d86974a9ab31575e988b814b920e90913
+      inputs_digest: d33ffaaeffc85ab72185f63d59b2f217941e54aedfe6f2780b14d54e03a79ea5
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -216,13 +216,13 @@ gateway:
         - ghcr.io/grpc-ecosystem/grpc-health-probe:v0.4.63@sha256:1d6cc5716f1c80cbcf97d5bc7eef3cd5bd4c7a7b942c0dc4f533dea70dcb5173
     outputs:
         - name: binary
-          sha256: 5d6f6878811e7309d22341a6b033b4bf296f58e3c6248f75dcf1d1afde6039d8
+          sha256: 81a13a03864b8a1d993ac18afcf12146181cfb28e8d7b7f2726096847ba67eb3
         - name: launcher
           sha256: eb62f061e859e2cf5fbfd4f3207df47ad2f158065f3ba8d793dca01dcb56deff
         - name: webapp
-          sha256: a7ebdc417376b56fc5d2132b2e69838ea322d35baeda348816986a071b8a2ac4
+          sha256: 3d178b7eea823602fc977ffd183616ff49dbfe6d083cb3950603dc4927a11172
         - name: webapp/gateway
           sha256: d190f6b39b4c4e1a2a4e8213e23948135e3752b3650695cb91554498845de564
         - name: webapp/tenantecho
-          sha256: 8af34f9c0eb3ed88b73802ffeeea68d80516b4ee7ddaf6d109c9cd40f4dae067
-    image: sha256:32d0965cf4181b2b07076be31c158791881008effdbd15b78961dc0d48975db6
+          sha256: 44db35db52e4def5e28c9307cb355c7552d21f4ecb7cc84fdb00c3f5dabf8c45
+    image: sha256:fbb581e3ea9e2d37e3bdd9f91a08b92b003edb37c1579afd90dd97c6b8f7282a

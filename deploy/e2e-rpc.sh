@@ -699,27 +699,18 @@ unfault() {
 # redo: a write at each level in the first tenant, its Stratum's pods killed
 # by deploymentproxy (all of them: a full restart, its rows then only in redo),
 # and each read back once the Stratum answers again. LOCAL must be back, as
-# written; REMOTE too if it was acked (a fleet with no cross-region redo never
-# acks it, which is its promise kept); MEMORY may be lost or kept, and the
-# output says which.
+# written; MEMORY may be lost or kept, and the output says which. (REMOTE was
+# retired with its record type, tacplus#1320, tenantecho#34.)
 redo() {
   redo_ready
   local t=${tenants[0]} ns platform level k before names waited=0 limit=${E2E_RESTART_WAIT:-300}
   local -A rev=()
   ns=$(tns "$t")
   platform=$("$here/deploy/namespaces.sh" platform)
-  for level in memory local remote; do
+  for level in memory local; do
     k=e2e-$id-redo-$t-$level
-    if [ "$level" = remote ]; then
-      if call record put $(as "$t") --level remote "$k" "redo $id remote"; then
-        rev[remote]=$(revision); say "remote: $k acked at revision ${rev[remote]}"
-      else
-        say "remote: $k not acked: $(why) (a REMOTE write is acked once a cross-region redo has it)"
-      fi
-    else
-      routed tenantecho "$t" record put $(as "$t") --level "$level" "$k" "redo $id $level"
-      rev[$level]=$(revision); say "$level: $k acked at revision ${rev[$level]}"
-    fi
+    routed tenantecho "$t" record put $(as "$t") --level "$level" "$k" "redo $id $level"
+    rev[$level]=$(revision); say "$level: $k acked at revision ${rev[$level]}"
   done
   stratum_pods "$t"; before=$pods
   [ -n "$before" ] || die "no Stratum pod (stratum-$t-N) in $ns"
@@ -740,10 +731,6 @@ redo() {
   say "$t's Stratum is back: its pods new and Ready, and the record plane answers"
   reads "$t" local "e2e-$id-redo-$t-local" "redo $id local" "${rev[local]}"
   say "local: e2e-$id-redo-$t-local is back after the restart, at revision ${rev[local]}"
-  if [ -n "${rev[remote]:-}" ]; then
-    reads "$t" remote "e2e-$id-redo-$t-remote" "redo $id remote" "${rev[remote]}"
-    say "remote: e2e-$id-redo-$t-remote is back after the restart, at revision ${rev[remote]}"
-  fi
   routed tenantecho "$t" record get $(as "$t") --level memory "e2e-$id-redo-$t-memory"
   if [ "$(jq -r .found <<<"$out")" = true ]; then
     say "memory: e2e-$id-redo-$t-memory kept through the restart (MEMORY may be lost on one)"

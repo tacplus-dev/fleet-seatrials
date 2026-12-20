@@ -49,8 +49,8 @@ real_sleep=$(command -v sleep)
 #
 # tenantecho's test surface: each tenant's record store is $STUB_KERNEL/records/T
 # (LEVEL/KEY holds REVISION, VALUE and OWNER; LEVEL.log the changes), the
-# revisions one counter. A remote write is refused Internal (no cross-region
-# redo) unless STUB_REMOTE_ACKED=1. STUB_RECORDS_LOSE=1 finds no record;
+# revisions one counter. A level other than memory or local is refused before
+# any call, as the client refuses it. STUB_RECORDS_LOSE=1 finds no record;
 # STUB_INSERT_OVERWRITES=1 lets a second insert overwrite; STUB_REPLACE_STALE=1
 # applies a replace on any revision; STUB_APPLY_PARTIAL=1 writes a refused
 # Apply's ops before the refused one; STUB_WATCH_REPEAT=1 resumes a watch at its
@@ -168,11 +168,11 @@ if [ "$1" = record ] || [ "$1" = pingpeer ]; then
   [ "/tenants/$target" = "$caller" ] || err "rpc error: code = PermissionDenied desc = not a member of $target"
   store=$STUB_KERNEL/records/$target; [ -z "${STUB_SHARED_STORE:-}" ] || store=$STUB_KERNEL/records/shared
   owner=spiffe://tacplus.dev/tenants/$target/services/tenantecho
-  mkdir -p "$store/memory" "$store/local" "$store/remote"
+  [ "${cmd%% *}" != record ] || case $level in memory | local) ;; *) err "level \"$level\" is not memory or local" ;; esac
+  mkdir -p "$store/memory" "$store/local"
   # write LEVEL KEY VALUE: the row written, its revision printed.
   write() {
     local r kind=ADD
-    [ "$1" != remote ] || [ -n "${STUB_REMOTE_ACKED:-}" ] || err "rpc error: code = Internal desc = no cross-region redo acked the write"
     r=$(( $(cat "$STUB_KERNEL/records/.rev" 2>/dev/null || echo 100) + 1 )); echo "$r" > "$STUB_KERNEL/records/.rev"
     [ ! -f "$store/$1/$2" ] || kind=MODIFY
     printf '%s\t%s\t%s\n' "$r" "$3" "$owner" > "$store/$1/$2"
@@ -927,13 +927,15 @@ fresh
 mkdir -p "$work/kernel/faults/tac-seatrials"
 echo '{"kind":"PodFault","metadata":{"name":"e2e-6-redo-stratum-alpha-0","labels":{"e2e.tacplus.dev/item":"redo"}}}' > "$work/kernel/faults/tac-seatrials/e2e-6-redo-stratum-alpha-0"
 echo '{"kind":"PodFault","metadata":{"name":"chaos-round-1","labels":{}}}' > "$work/kernel/faults/tac-seatrials/chaos-round-1"
-passes "redo: LOCAL is back after the tenant's Stratum restarts; REMOTE not acked and MEMORY lost are said" redo \
+passes "redo: LOCAL is back after the tenant's Stratum restarts; MEMORY lost is said" redo \
   "memory: e2e-7-redo-alpha-memory acked at revision 101" "local: e2e-7-redo-alpha-local acked at revision 102" \
-  "remote: e2e-7-redo-alpha-remote not acked: rpc error: code = Internal desc = no cross-region redo acked the write" \
   "alpha's Stratum pods (stratum-alpha-0) in tac-seatrials-741kqltx killed by deploymentproxy (a PodFault each, in tac-seatrials)" \
   "alpha's Stratum is back: its pods new and Ready, and the record plane answers" \
   "local: e2e-7-redo-alpha-local is back after the restart, at revision 102" \
   "memory: e2e-7-redo-alpha-memory lost on the restart, as MEMORY may be"
+[ -s "$work/out" ] && [ -s "$work/calls" ] && ! grep -Eq -- '--level remote|redo-[a-z0-9]+-remote|remote: ' "$work/out" "$work/calls" &&
+  ok "redo writes and reads no REMOTE record (retired, tacplus#1320)" ||
+  fail "redo still tries REMOTE: $(grep -E -- '--level remote|redo-[a-z0-9]+-remote|remote: ' "$work/out" "$work/calls")"
 grep -q '^kubectl create -f -$' "$work/calls" && ! grep -q '^kubectl delete pod ' "$work/calls" &&
   ok "redo asks deploymentproxy to kill the pods, and deletes none itself" || fail "redo: $(cat "$work/calls")"
 grep -q '^kubectl delete podfaults.deploymentproxy.tacplus.dev -n tac-seatrials e2e-7-redo-stratum-alpha-0 --ignore-not-found$' "$work/calls" &&
@@ -963,10 +965,6 @@ fails "redo: a PodFault deploymentproxy never answers fails after E2E_FAULT_WAIT
   "PodFault e2e-7-redo-stratum-alpha-0 in tac-seatrials not applied after 60s: no status (is deploymentproxy running?)" \
   -- STUB_FAULT_PENDING=1
 [ -z "$(ls "$work/kernel/faults/tac-seatrials")" ] && ok "an unanswered PodFault is not left behind" || fail "left: $(ls "$work/kernel/faults/tac-seatrials")"
-fresh
-passes "redo: an acked REMOTE write must be back too" redo \
-  "remote: e2e-7-redo-alpha-remote acked at revision 103" "remote: e2e-7-redo-alpha-remote is back after the restart, at revision 103" \
-  -- STUB_REMOTE_ACKED=1
 fresh
 fails "redo: a LOCAL write lost on the restart fails, naming it" redo \
   'record get as e2e-alpha, local e2e-7-redo-alpha-local: not found, though written ("redo 7 local")' -- STUB_REDO_LOSES=1

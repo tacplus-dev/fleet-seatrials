@@ -27,8 +27,8 @@ import (
 // (tacplus-dev/tenantecho#19): the functional suite's record, member, stream,
 // redo and cross-tenant-service items (deploy/e2e-rpc.sh). Each record call is
 // one call of stratum's record plane on the routed tenant's store, at a level
-// that picks tenantecho's record type (memory, local or remote), and a refusal
-// is the plane's own code and message.
+// that picks tenantecho's record type (memory or local; remote went with REMOTE
+// durability, tacplus#1320), and a refusal is the plane's own code and message.
 
 // errPrinted is an error a command has already printed, as JSON with more
 // than the error in it: main exits 1 and prints nothing more.
@@ -38,13 +38,12 @@ var errPrinted = errors.New("printed")
 var levels = map[string]tenantecho_pb.RecordLevel{
 	"memory": tenantecho_pb.RecordLevel_RECORD_LEVEL_MEMORY,
 	"local":  tenantecho_pb.RecordLevel_RECORD_LEVEL_LOCAL,
-	"remote": tenantecho_pb.RecordLevel_RECORD_LEVEL_REMOTE,
 }
 
 func parseLevel(s string) (tenantecho_pb.RecordLevel, error) {
 	l, ok := levels[s]
 	if !ok {
-		return 0, fmt.Errorf("level %q is not memory, local or remote", s)
+		return 0, fmt.Errorf("level %q is not memory or local", s)
 	}
 	return l, nil
 }
@@ -105,7 +104,7 @@ func newRecordFlags(name string) recordFlags {
 		fs:     fs,
 		as:     fs.String("as", "root", "credential name"),
 		tenant: fs.String("tenant", "", "the target tenant's tid, the route field (unset: the credential's own tenant's, its token's tid claim)"),
-		level:  fs.String("level", "memory", "the record type's durability level: memory, local or remote"),
+		level:  fs.String("level", "memory", "the record type's durability level: memory or local"),
 	}
 }
 
