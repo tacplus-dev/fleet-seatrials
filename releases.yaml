@@ -22,7 +22,7 @@ releases:
   - name: doppelganger
     commit: 2de03342f4717873485b079145f417b6761e5cc5
   - name: tenantecho
-    commit: 46c8b809993a177881e6525ca42314a042f22a33
+    commit: d2f5238e22fb9b78d7daa54daed0d42e3d0a5d0c
   - name: coop
     commit: d94c26933bdea427d1ce11baa613b46ee4fcba2b
   - name: pigeonhost

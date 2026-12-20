@@ -23,7 +23,6 @@ option (spec.grpc_s2s_client) = {service: "tenantecho.TenantEchoPeer"};
 // record plane (each record's s2s_read grants it).
 option (spec.record_read) = {record: "tenantecho.EchoRecordMemory"};
 option (spec.record_read) = {record: "tenantecho.EchoRecordLocal"};
-option (spec.record_read) = {record: "tenantecho.EchoRecordRemote"};
 
 message Config {
   option (spec.grpc_config) = {service_name: "tenantecho"};
@@ -136,30 +135,16 @@ message EchoRecordLocal {
   string tenant_namespace = 4 [(spec.store_namespace) = true, (spec.assert_max_size) = 512];
 }
 
-// EchoRecordRemote is acked once the local and the cross-region redo have it.
-message EchoRecordRemote {
-  option (spec.record) = {
-    key: "key"
-    owner: "owner"
-    s2s: {auth_services: ["tenantecho"]}
-    s2s_write: {auth_services: ["tenantecho"]}
-    s2s_read: {auth_services: ["tenantecho"]}
-    s2s_subscribe: {auth_services: ["tenantecho"]}
-    durability: DURABILITY_REMOTE
-  };
-  string key = 1 [(spec.assert_required) = true, (spec.assert_max_size) = 256];
-  string owner = 2 [(spec.assert_max_size) = 512];
-  string value = 3 [(spec.assert_max_size) = 4096];
-  string tenant_namespace = 4 [(spec.store_namespace) = true, (spec.assert_max_size) = 512];
-}
-
 // RecordLevel picks the record type a request reads or writes: one per
 // durability floor.
 enum RecordLevel {
   RECORD_LEVEL_UNSPECIFIED = 0;
   RECORD_LEVEL_MEMORY = 1; // EchoRecordMemory
   RECORD_LEVEL_LOCAL = 2;  // EchoRecordLocal
-  RECORD_LEVEL_REMOTE = 3; // EchoRecordRemote
+  // 3 was RECORD_LEVEL_REMOTE (EchoRecordRemote), retired with REMOTE
+  // durability (tacplus#1320).
+  reserved 3;
+  reserved "RECORD_LEVEL_REMOTE";
 }
 
 message RecordPutRequest {

@@ -206,7 +206,7 @@ tests:
   # project/redo-restart, not landed). No issue asks for the release or the pin yet (PROPOSALS.md). Its ready check
   # says which is missing.
   - name: redo/durability-levels
-    what: each redo durability level keeps what it promises over a full restart of the tenant's Stratum (LOCAL is back as written, REMOTE too if acked, MEMORY may be lost), the output naming each
+    what: each redo durability level keeps what it promises over a full restart of the tenant's Stratum (LOCAL is back as written, MEMORY may be lost), the output naming each
     owner: tacplus-dev/redo
     waits_on: ["#92", tacplus-dev/deploymentproxy#10]
     ready: deploy/e2e-rpc.sh redo-ready
