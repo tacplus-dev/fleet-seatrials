@@ -22,6 +22,20 @@ ENV = {"TEST_IDP_SEED": "s" * 40, "TEST_IDP_CLIENT_SEED": "c" * 40}
 REALMS = os.environ.get("TEST_IDP_REALMS_JSON", "")
 
 
+class Principal(unittest.TestCase):
+    def test_only_the_verified_top_level_subject_in_its_tenant_counts(self):
+        signed = {"sub": "fixture", "namespace": "/tenants/alpha", "claims": {"sub": "fixture"}}
+
+        def principal(**changes):
+            return t.session_principal(dict(signed, **changes), "issuer", "fixture", "/tenants/alpha")
+
+        self.assertEqual(principal(), principal(jti="fresh"))
+        self.assertNotEqual(principal(), t.session_principal(dict(signed, sub="next"), "issuer", "next", "/tenants/alpha"))
+        for change in ({"sub": "other"}, {"namespace": "/tenants/beta"}):
+            with self.assertRaises(t.Failure):
+                principal(**change)
+
+
 def realm(name):
     with open(os.path.join(REALMS, f"{name}.json")) as f:
         return json.load(f)
