@@ -28,4 +28,4 @@ releases:
   - name: pigeonhost
     commit: 341a6f0a14616294cd05e6309fa67c1de490b433
   - name: operator
-    commit: 692ba2ef426a7b9f1742e5f3c432b4ef66e66420
+    commit: a2fff1b657ba53d803e70245da51524a5f353c54
