@@ -22,6 +22,8 @@ safe to show. It never prints the response body.
                                       signs USERNAME in at https://HOST through oauth (Authorize,
                                       the realm's login page, MintCallbackTokens) and checks the
                                       kernel session names the realm and the user's sub
+  testidp.py tacplus-principal HOST ISSUER_URL REALM.json USERNAME NAMESPACE
+                                      only the verified fixture principal's digest
   testidp.py tacplus-refused HOST ISSUER_URL REALM.json USERNAME
                                       the same sign-in for a user no tenant claims:
                                       MintCallbackTokens must refuse, with no session
@@ -38,6 +40,7 @@ file holds (tacplus-dev/tacplus#265, #132), which no message repeats.
 """
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import html.parser
@@ -566,7 +569,14 @@ def trace_query():
     return "?" + urllib.parse.urlencode({"trace_id": token})
 
 
-def tacplus_check(host, issuer, realm, username, refused=False):
+def session_principal(session, issuer, subject, namespace):
+    """These ordinary tenant fixtures have no People XID. Ignore per-session fields like jti."""
+    if not subject or session.get("sub") != subject or session.get("namespace") != namespace:
+        raise Failure("unexpected signed fixture subject or tenant")
+    return hashlib.sha256(json.dumps([issuer, subject, namespace]).encode()).hexdigest()
+
+
+def tacplus_check(host, issuer, realm, username, refused=False, namespace=None):
     """The full sign-in at tacplus.dev, as a browser does it: the realm's
     provider from ListProviders, Authorize, the realm's login page, the
     redirect back to https://HOST/ (not loaded), MintCallbackTokens. The kernel
@@ -617,6 +627,8 @@ def tacplus_check(host, issuer, realm, username, refused=False):
         raise Failure(f"{name}/{username}: the kernel session does not name "
                       + ("the realm as issuer" if not named else "the user's sub")
                       + f" (its claims: {', '.join(sorted(session))})")
+    if namespace is not None:
+        return session_principal(session, issuer, expect["sub"], namespace)
     print(f"ok   tacplus {host} {name}/{username}: kernel session, issuer at {', '.join(named)}, "
           f"sub at {', '.join(subbed)}")
 
@@ -639,6 +651,10 @@ def main(argv):
             claims_check(args[0].rstrip("/"), load(args[1]), args[2])
         elif cmd == "tacplus" and len(args) == 4:
             tacplus_check(args[0], args[1].rstrip("/"), load(args[2]), args[3])
+        elif cmd == "tacplus-principal" and len(args) == 5:
+            with contextlib.redirect_stdout(None):
+                digest = tacplus_check(args[0], args[1].rstrip("/"), load(args[2]), args[3], namespace=args[4])
+            print(digest)
         elif cmd == "tacplus-refused" and len(args) == 4:
             tacplus_check(args[0], args[1].rstrip("/"), load(args[2]), args[3], refused=True)
         elif cmd == "remove" and len(args) == 3:

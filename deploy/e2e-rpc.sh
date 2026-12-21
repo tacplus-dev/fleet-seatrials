@@ -19,7 +19,7 @@
 #   deploy/e2e-rpc.sh cross-tenant       each tenant's ping addressed to another tenant is refused
 #   deploy/e2e-rpc.sh through-gateway    one call of each client-facing service answers through the gateway
 #   deploy/e2e-rpc.sh s2s                each tenant's PingPigeon (tenantecho to coop, S2S) answers
-#   deploy/e2e-rpc.sh kernel-restart     the configured tenants keep their IDs and creation times
+#   deploy/e2e-rpc.sh kernel-restart     the configured tenants keep their IDs and creation times, seeded users their principals
 #
 # Through tenantecho's test surface (tacplus-dev/tenantecho#19: each record call
 # is one call of stratum's record plane on the routed tenant's store, and a
@@ -400,10 +400,27 @@ s2s() {
   done
 }
 
+# Keep each comparison in memory. No claim, token or fingerprint in the job log.
+fixture_principal() {
+  local realm=$1 login=$2 tenant=$3 digest
+  digest=$(python3 "$here/test-idp/testidp.py" tacplus-principal "${SEATRIALS_HOST:-seatrials.tacplus.dev}" \
+    "https://idp.test.tacplus.dev:8443/realms/$realm" <(yq -o=json . "$here/test-idp/realms/$realm.yaml") \
+    "$login" "/tenants/$tenant" 2>/dev/null) && [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || return 1
+  printf '%s' "$digest"
+}
+
 kernel_restart() {
   local platform selector before waited=0 limit=${E2E_RESTART_WAIT:-300}
   tenants_list
   before=$inventory
+  local google="" microsoft="" after
+  if [ -n "${TEST_IDP_SEED:-}${TEST_IDP_CLIENT_SEED:-}" ]; then
+    [ -n "${TEST_IDP_SEED:-}" ] && [ -n "${TEST_IDP_CLIENT_SEED:-}" ] || die "incomplete test IdP seeds"
+    google=$(fixture_principal google ada@alpha.test alpha) || die "google fixture sign-in failed before restart"
+    microsoft=$(fixture_principal microsoft bo@beta.test beta) || die "microsoft fixture sign-in failed before restart"
+  else
+    say "no test IdP seeds, checking tenant records only"
+  fi
   platform=$("$here/deploy/namespaces.sh" platform) || die "no platform namespace (deploy/namespaces.sh)"
   selector=$(kubectl get statefulset kernel -n "$platform" -o json 2>&1 |
     jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")' 2>/dev/null) && [ -n "$selector" ] ||
@@ -420,6 +437,13 @@ kernel_restart() {
   tenant_inventory
   [ "$before" = "$inventory" ] || die "tenant creation times changed after restart"
   say "tenant records retained their IDs and creation times"
+  if [ -n "$google" ]; then
+    after=$(fixture_principal google ada@alpha.test alpha) || die "google fixture sign-in failed after restart"
+    [ "$google" = "$after" ] || die "google principal changed after restart"
+    after=$(fixture_principal microsoft bo@beta.test beta) || die "microsoft fixture sign-in failed after restart"
+    [ "$microsoft" = "$after" ] || die "microsoft principal changed after restart"
+    say "both fixture sign-ins retained their principals"
+  fi
 }
 
 # ---------------------------------------------------------------- tenantecho's test surface

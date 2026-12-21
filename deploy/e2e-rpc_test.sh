@@ -492,11 +492,20 @@ else
 fi
 echo '{"providers":[]}' > "$out"; printf 200
 EOF
-# python3: testidp.py's traced sign-in (only the event trace's item calls it): the gateway's, oauth's and kernel's
-# hops, in no tenant.
+# python3: the restart check gets a different principal per fixture. The traced sign-in records its hops.
 cat > "$work/bin/python3" <<'EOF'
 #!/usr/bin/env bash
 echo "python3 $*" >> "$STUB_CALLS"
+if [ "$2" = tacplus-principal ]; then
+  case "$4 $6 $7" in
+    */realms/google\ ada@alpha.test\ /tenants/alpha) mark=a ;;
+    */realms/microsoft\ bo@beta.test\ /tenants/beta) mark=b ;;
+    *) exit 1 ;;
+  esac
+  if grep -q '^kubectl delete pod ' "$STUB_CALLS" && [ "${STUB_CHANGED:-}" = "$6" ]; then mark=c; fi
+  printf "%064d\n" 0 | tr 0 "$mark"
+  exit 0
+fi
 [ "$2" = tacplus ] && [ -f "${TACPLUS_TRACE_TOKEN_FILE:-}" ] || { echo "FAIL unexpected python3 $*"; exit 1; }
 read -r id _ < "$STUB_KERNEL/trace/tokens/$(cat "$TACPLUS_TRACE_TOKEN_FILE")"
 for s in gateway oauth kernel oauth gateway; do
@@ -510,6 +519,8 @@ chmod +x "$work/bin/seatrials" "$work/bin/kubectl" "$work/bin/sleep" "$work/bin/
 # The checkout: the script, namespaces.sh, and an operator.yaml of two tenants.
 src=$work/src
 mkdir -p "$src/deploy/bootstrap"
+mkdir -p "$src/test-idp"
+cp -R "$here/test-idp/realms" "$src/test-idp/"
 cp "$here/deploy/e2e-rpc.sh" "$here/deploy/namespaces.sh" "$src/deploy/"
 cat > "$src/deploy/bootstrap/operator.yaml" <<'EOF'
 deployment: seatrials
@@ -623,6 +634,17 @@ passes "kernel-restart: records survive" kernel-restart \
   "tenant records retained their IDs and creation times"
 grep -q '^kubectl delete pod -n tac-seatrials -l app=kernel ' "$work/calls" && ok "kernel-restart deletes kernel's pods in the platform namespace" ||
   fail "kernel-restart: $(cat "$work/calls")"
+fresh
+passes "kernel-restart: same principal per fixture" kernel-restart \
+  "both fixture sign-ins retained their principals" -- TEST_IDP_SEED=s TEST_IDP_CLIENT_SEED=c
+fresh
+fails "kernel-restart: incomplete IdP seeds fail before deletion" kernel-restart "incomplete test IdP seeds" \
+  -- TEST_IDP_SEED=s TEST_IDP_CLIENT_SEED=
+for user in ada@alpha.test bo@beta.test; do
+  fresh
+  fails "kernel-restart: a changed principal fails for $user" kernel-restart "principal changed after restart" \
+    -- TEST_IDP_SEED=s TEST_IDP_CLIENT_SEED=c STUB_CHANGED="$user"
+done
 fresh
 fails "kernel-restart: a kernel that loses its tenants fails" kernel-restart "/tenants/alpha: missing" -- STUB_KERNEL_LOSES=1
 fresh
