@@ -68,7 +68,8 @@ tacplus_version: v2.8.0-seatrials-main
 # operator e2d97bb (2026-12-21, on tacplus 67ac365c): validate installation and target readiness, remove runtime config override mounts.
 # operator fb1a429 (2026-12-21, on tacplus 67ac365c): verify offline restore markers and retain installation ownership.
 # operator fac65f9 (2026-12-21, on tacplus 67ac365c): check stopped verifier results and recheck storage ownership on resume.
-operator_commit: fac65f9c1182096dd6cf302640e5c30e4ba7e227
+# operator e796bb6 (2026-12-21, on tacplus 67ac365c): disposable storage checks, install-preflight and paired receipt UID and digest retention.
+operator_commit: e796bb6e4b1456e92c331aea11bf56ddf4bb89b7
 # launcher 50b47a5 (2026-12-11, release v0.1.1): go1.27.5 and x/net v0.64.0 (GO-2026-7037..7052, tacplus#1169).
 # Before it c575e14 (grpc v1.81.1, x/net v0.51.0: launcher#4; its PROPOSALS asked this bump).
 launcher_commit: 50b47a53ac6e3d1612d4a6f536fc83eca91a2dca
