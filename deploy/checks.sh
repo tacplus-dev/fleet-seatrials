@@ -6,7 +6,7 @@
 # needs no person and prints no secret.
 #
 #   deploy/checks.sh pods          # every pod of the fleet's platform namespace Ready, and
-#                                  # each of its Deployments and StatefulSets with its replicas Ready
+#                                  # each Deployment and StatefulSet Ready at its current revision
 #   deploy/checks.sh tenant-pods   # the same in each tenant namespace (including
 #                                  # restore's), each namespace's pods named
 #   deploy/checks.sh cert          # the gateway serves a publicly trusted certificate
@@ -26,10 +26,8 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 host=${SEATRIALS_HOST:-seatrials.tacplus.dev}
 # The platform namespace operator.yaml names (deploy/namespaces.sh, #4), where
 # the deploy account has its Role, and its tenant namespaces, deploymentproxy's,
-# where the deploy account reads pods, their logs and events only once
-# deploymentproxy binds it there (#85, tacplus-dev/deploymentproxy#39); its
-# Deployments and StatefulSets, which tenant-pods reads too (#141), not until
-# tacplus-dev/deploymentproxy#65 (until then it says so and judges the pods alone).
+# where the tenant reader must grant pods, their logs, events and the
+# Deployments and StatefulSets needed to verify rollout (deploymentproxy#65).
 namespace=${CHECK_NAMESPACE:-$("$here/deploy/namespaces.sh" platform)}
 min_days=${CERT_MIN_DAYS:-14}
 failed=0
@@ -105,29 +103,35 @@ check_pods() {
   check_workloads "$check" "$ns"
 }
 
-# check_workloads CHECK NAMESPACE: each Deployment and StatefulSet of NAMESPACE (what the operator renders there:
-# a service's, a tenant's Stratum) has as many Ready replicas as it wants. The pods that exist being Ready is not
-# enough (#141): a gateway evicted and not replaced, or never created, leaves no pod to be not Ready. One that
-# wants 0 replicas (spec.replicas unset is 1) is not required. Jobs are no workload: pigeons' run and finish.
+# Check each Deployment and StatefulSet at its current generation. An evicted
+# gateway with no replacement leaves no unhealthy pod for the pod check (#141).
+# An omitted replica count means one. Zero replicas and Jobs require no rollout.
 check_workloads() {
   local check=$1 ns=$2 json err short
   if ! json=$(kubectl get deployments,statefulsets -n "$ns" -o json 2>/dev/null); then
     err=$(kubectl get deployments,statefulsets -n "$ns" -o json 2>&1 >/dev/null || true)
     if [[ "$err" == *Forbidden* && "$ns" != "$namespace" ]]; then
-      # A tenant namespace: deploymentproxy's reader Role grants pods, their logs and events, not apps
-      # (tacplus-dev/deploymentproxy#65 asks for the read). Said, and the pods judged alone, as before #141;
-      # the moment the grant is live the read succeeds and the workloads are judged too.
-      echo "     $check: $ns: the deploy account may not read its Deployments and StatefulSets (tacplus-dev/deploymentproxy#65), so only its pods are judged:"
+      bad "$check: $ns: the deploy account may not read its Deployments and StatefulSets (tacplus-dev/deploymentproxy#65), so their rollout cannot be verified:"
     elif [[ "$err" == *Forbidden* ]]; then
       bad "$check: $ns: the deploy account may not read its Deployments and StatefulSets, so whether each has its replicas is unknown (its Role grants the read: tacplus-dev/cluster's render):"
     else bad "$check: $ns: its Deployments and StatefulSets cannot be read:"; fi
     head -n3 <<<"$err" | cut -c1-400 | sed 's/^/       /'; return
   fi
-  json=$(jq '[.items[] | {name: "\(.kind | ascii_downcase)/\(.metadata.name)",
-    want: (.spec.replicas // 1), ready: (.status.readyReplicas // 0)} | select(.want > 0)] | sort_by(.name)' <<<"$json")
+  # Ready replicas may still belong to the previous revision during a rollout.
+  json=$(jq '[.items[] | (.spec.replicas // 1) as $want | select($want > 0) |
+    {name: "\(.kind | ascii_downcase)/\(.metadata.name)", want: $want, ready: (.status.readyReplicas // 0),
+     current: (.metadata.deletionTimestamp == null and (.metadata.generation | type == "number" and . > 0)
+       and .status.observedGeneration == .metadata.generation and .status.replicas == $want
+       and .status.updatedReplicas == $want and .status.availableReplicas == $want and .status.readyReplicas == $want
+       and (.kind == "Deployment" or ((.status.updateRevision // "") != "" and .status.currentRevision == .status.updateRevision)))}]
+    | sort_by(.name)' <<<"$json")
   short=$(jq -r '.[] | select(.ready < .want) | "\(.name) (\(.ready) of \(.want) Ready)"' <<<"$json")
   if [ -n "$short" ]; then
     bad "$check: workloads short of Ready replicas in $ns:"; sed 's/^/       /' <<<"$short"; return
+  fi
+  short=$(jq -r '.[] | select(.current | not) | .name' <<<"$json")
+  if [ -n "$short" ]; then
+    bad "$check: workloads have not reached their target revision in $ns:"; sed 's/^/       /' <<<"$short"; return
   fi
   if [ "$(jq length <<<"$json")" -eq 0 ]; then good "$check: no workload in $ns wants a replica"; return; fi
   good "$check: every workload has its replicas Ready in $ns: $(jq -r 'map("\(.name) \(.ready)/\(.want)") | join(", ")' <<<"$json")"

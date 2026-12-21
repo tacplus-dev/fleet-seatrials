@@ -771,12 +771,11 @@ certificate and no account key is carried over.
   (pods, their logs, events) in the tenant namespaces (tacplus-dev/deploymentproxy#39, tacplus-dev/cluster#70):
   until then `apply` shows the refusal and the item waits, its ready check `kubectl auth can-i list pods` in
   each tenant namespace. Both then require each Deployment and StatefulSet of the namespace to have the
-  replicas it wants Ready (`.status.readyReplicas` against `.spec.replicas`, unset 1; one that wants 0 is not
-  required), not only the pods that exist: a gateway evicted and never replaced leaves no pod to be not Ready
-  (#141). The deploy account reads them in `tac-seatrials` (its Role); deploymentproxy's reader Role in the
-  tenant namespaces grants pods, their logs and events only (tacplus-dev/deploymentproxy#65 asks for the
-  read), so there `tenant-pods` says the deploy account may not read its Deployments and StatefulSets and
-  judges the pods alone, as before #141, until that Role grants them; the platform namespace's refusal fails.
+  requested replicas Ready at the current revision. The controller must have observed its latest generation.
+  Total, updated, available and Ready replica counts must match the desired count (default one, zero skipped).
+  StatefulSets must also report matching, nonempty current and update revisions. This rejects old Ready
+  replicas during rollout and catches missing replicas after eviction (#141). A refused workload read fails
+  verification. The tenant reader role must include the read grant from tacplus-dev/deploymentproxy#65.
 - **The certificate.** The move orders nothing: the certificate is the pipeline's (#35), a version of
   `tls-seatrials` the deploy installs, whatever the namespace. The duplicate-certificate budget that was nearly
   spent is the old letsencrypt's, for the set `seatrials.tacplus.dev`, which nothing orders any more. The `cert`
