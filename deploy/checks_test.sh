@@ -97,7 +97,9 @@ echo '{"items": []}' > "$work/pods-none.json"
 
 workload() { # KIND NAME WANT(a number, or null: unset) READY(a number, or null: none yet)
   jq -n --arg k "$1" --arg n "$2" --argjson w "$3" --argjson r "$4" \
-    '{kind: $k, metadata: {name: $n}, spec: {replicas: $w}, status: {readyReplicas: $r}} | del(.. | nulls)'
+    '{kind: $k, metadata: {name: $n, generation: 2}, spec: {replicas: $w},
+      status: ({observedGeneration: 2, replicas: $r, readyReplicas: $r, availableReplicas: $r, updatedReplicas: $r}
+        + if $k == "StatefulSet" then {currentRevision: "r2", updateRevision: "r2"} else {} end)} | del(.. | nulls)'
 }
 workloads() { jq -s '{kind: "List", items: .}'; }
 { workload StatefulSet kernel0 1 1; workload Deployment tenantecho 1 1; } | workloads > "$work/workloads-ok.json"
@@ -245,7 +247,19 @@ run "pods: a StatefulSet that wants 2 with 1 Ready" fail "statefulset/kernel0 (1
 run "pods: a workload that wants 0 replicas is not required" pass \
   "every workload has its replicas Ready in $platform: deployment/tenantecho 1/1, statefulset/kernel0 1/1" pods -- STUB_WORKLOADS="$work/workloads-zero.json"
 run "pods: replicas unset is 1" fail "deployment/tenantecho (0 of 1 Ready)" pods -- STUB_WORKLOADS="$work/workloads-unset.json"
-run "pods: more Ready than wanted (a rollout's surge) is enough" pass "deployment/tenantecho 2/1" pods -- STUB_WORKLOADS="$work/workloads-surge.json"
+run "pods: a surge can still contain the old replica" fail "deployment/tenantecho" pods -- STUB_WORKLOADS="$work/workloads-surge.json"
+for change in '.status.observedGeneration = 1' '.status.updatedReplicas = 0' '.status.availableReplicas = 0' '.status.replicas = 2' 'del(.metadata.generation)'; do
+  jq ".items[1] |= ($change)" "$work/workloads-ok.json" > "$work/stale.json"
+  run "pods: Ready, but the rollout is incomplete ($change)" fail "deployment/tenantecho" pods -- STUB_WORKLOADS="$work/stale.json"
+done
+for change in '.status.currentRevision = "r1"' 'del(.status.updateRevision, .status.currentRevision)'; do
+  jq ".items[0] |= ($change)" "$work/workloads-ok.json" > "$work/stale.json"
+  run "pods: StatefulSet has no matching revision ($change)" fail "statefulset/kernel0" pods -- STUB_WORKLOADS="$work/stale.json"
+done
+mkdir "$work/tenants-stale-revision"
+cp "$work/tenants-ok/"* "$work/tenants-stale-revision/"
+jq '.items[0].status.currentRevision = "r1"' "$work/tenants-ok/$alpha.workloads.json" > "$work/tenants-stale-revision/$alpha.workloads.json"
+run "tenant-pods: prior Stratum revision serving" fail "statefulset/stratum-alpha" tenant-pods -- STUB_TENANTS="$work/tenants-stale-revision"
 run "pods: a pod not Ready and its workload short both said" fail "statefulset/kernel0 (1 of 2 Ready)" pods -- \
   STUB_PODS="$work/pods-bad.json" STUB_WORKLOADS="$work/workloads-short.json"
 run "tenant-pods: a tenant's pods all Ready, named in its namespace" pass \
@@ -283,9 +297,9 @@ run "tenant-pods: a tenant's Stratum with no pod at all" fail "statefulset/strat
   STUB_TENANTS="$work/tenants-stratum-gone"
 run "tenant-pods: a namespace with no pod says its workloads short" fail "statefulset/stratum-beta (0 of 1 Ready)" tenant-pods -- \
   STUB_TENANTS="$work/tenants-empty"
-run "tenant-pods: workloads the deploy account may not read are said, the pods judged alone (deploymentproxy#65)" pass \
-  "     tenant-pods: $alpha: the deploy account may not read its Deployments and StatefulSets (tacplus-dev/deploymentproxy#65), so only its pods are judged" tenant-pods -- STUB_TENANTS="$work/tenants-pods-only"
-run "tenant-pods: and the API server's refusal" pass 'cannot list resource "deployments"' tenant-pods -- STUB_TENANTS="$work/tenants-pods-only"
+run "tenant-pods: workloads the deploy account may not read block readiness (deploymentproxy#65)" fail \
+  "FAIL tenant-pods: $alpha: the deploy account may not read its Deployments and StatefulSets (tacplus-dev/deploymentproxy#65)" tenant-pods -- STUB_TENANTS="$work/tenants-pods-only"
+run "tenant-pods: and the API server's refusal" fail 'cannot list resource "deployments"' tenant-pods -- STUB_TENANTS="$work/tenants-pods-only"
 run "tenant-pods: a pod not Ready still fails where the workloads cannot be read" fail "not Ready in $alpha" tenant-pods -- STUB_TENANTS="$work/tenants-pods-only-notready"
 run "pods: the platform namespace's workloads the deploy account may not read fail: its Role grants the read" fail \
   "FAIL pods: $platform: the deploy account may not read its Deployments and StatefulSets" pods -- STUB_WORKLOADS=forbidden
