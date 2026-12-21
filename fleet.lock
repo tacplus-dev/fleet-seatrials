@@ -7,11 +7,11 @@ registries:
 services:
     - name: kernel
       id: 8
-      version: main-030416b1e7b2
+      version: main-d87fcb7b8339
       repo: https://github.com/tacplus-dev/kernel.git
-      commit: 030416b1e7b21e14613051622ef799c8792ae09b
+      commit: d87fcb7b833933efaca0c2fbe324de89ef5546b3
       contract: https://github.com/tacplus-dev/kernel.git
-      contract_commit: 030416b1e7b21e14613051622ef799c8792ae09b
+      contract_commit: d87fcb7b833933efaca0c2fbe324de89ef5546b3
       depends:
         - opa
         - oauth
@@ -67,11 +67,11 @@ services:
       fleet_built: true
     - name: stratum
       id: 34
-      version: main-6c9f8e5c6601
+      version: main-b6e37d0132e7
       repo: https://github.com/tacplus-dev/stratum.git
-      commit: 6c9f8e5c66010a897b80fabb2babdbc599900fb9
+      commit: b6e37d0132e7d682489f7fd6788c9a5fa3200114
       contract: https://github.com/tacplus-dev/stratum.git
-      contract_commit: 6c9f8e5c66010a897b80fabb2babdbc599900fb9
+      contract_commit: b6e37d0132e7d682489f7fd6788c9a5fa3200114
       inputs_digest: e599de79fb339f52f170feb61e8b0ea710155613c13a74fe8e38e5059f085908
       pinned: true
       image_from: fleet
@@ -169,11 +169,11 @@ services:
       fleet_built_by: images-source
     - name: operator
       id: 47
-      version: main-a2fff1b657ba
+      version: main-5ca0f8c5a4ab
       repo: https://github.com/tacplus-dev/operator.git
-      commit: a2fff1b657ba53d803e70245da51524a5f353c54
+      commit: 5ca0f8c5a4ab5b58bec7aac86af35bf9eea2bc98
       contract: https://github.com/tacplus-dev/operator.git
-      contract_commit: a2fff1b657ba53d803e70245da51524a5f353c54
+      contract_commit: 5ca0f8c5a4ab5b58bec7aac86af35bf9eea2bc98
       depends:
         - kernel
         - oauth
