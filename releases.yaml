@@ -6,7 +6,7 @@
 # No image: the fleet builds every image from the commit (images: source).
 releases:
   - name: kernel
-    commit: 77594da54c0063d5f3ae3ed1c498066aa07c02bc
+    commit: 6017bbebe664c4e75d4984991a2ba9ef0716df43
   - name: opa
     commit: e661f5c706cebbe6750087e96b5130d82822c25d
   - name: gateway
@@ -14,7 +14,7 @@ releases:
   - name: eventbus
     commit: da07e406a3a97f983fcd8b48effedbc268d4d87a
   - name: stratum
-    commit: 556d6589124c35cd9c8895a80c83071d57f73dd2
+    commit: 6c9f8e5c66010a897b80fabb2babdbc599900fb9
   - name: oauth
     commit: f3f411d009222862263dc1cd8a9a32c69fbbebdd
   - name: llmproxy
@@ -28,4 +28,4 @@ releases:
   - name: pigeonhost
     commit: 341a6f0a14616294cd05e6309fa67c1de490b433
   - name: operator
-    commit: 34234f692d55eb92b8f0a1cdd4871130872542cf
+    commit: e2d97bb19a101bc3e8fb33d7aeccc80d021a19f7

@@ -65,7 +65,8 @@ tacplus_version: v2.8.0-seatrials-main
 # fresh-installation guards.
 # operator 34234f69 (2026-12-20, on tacplus 67ac365c): remove standalone Redo (operator#98).
 # This pin no longer creates an implicit People tenant.
-operator_commit: 34234f692d55eb92b8f0a1cdd4871130872542cf
+# operator e2d97bb (2026-12-21, on tacplus 67ac365c): validate installation and target readiness, remove runtime config override mounts.
+operator_commit: e2d97bb19a101bc3e8fb33d7aeccc80d021a19f7
 # launcher 50b47a5 (2026-12-11, release v0.1.1): go1.27.5 and x/net v0.64.0 (GO-2026-7037..7052, tacplus#1169).
 # Before it c575e14 (grpc v1.81.1, x/net v0.51.0: launcher#4; its PROPOSALS asked this bump).
 launcher_commit: 50b47a53ac6e3d1612d4a6f536fc83eca91a2dca
