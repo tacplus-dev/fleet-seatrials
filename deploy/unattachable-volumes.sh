@@ -31,9 +31,13 @@ refused=$(kubectl get events -n "$ns" --field-selector reason=ProvisioningFailed
   jq -c '[.items[].involvedObject | select(.kind == "PersistentVolumeClaim") | {name,uid}]')
 [ "$refused" != "[]" ] || none
 
+# Retry only the ordinary ReadWriteOnce requests. The installer and member
+# stores use ReadWriteOncePod, and a selector can reference existing storage.
 pending=$(kubectl get persistentvolumeclaims -n "$ns" -o json |
   jq -c --argjson refused "$refused" '[.items[]
     | select(.status.phase == "Pending" and (.spec | type) == "object" and (.spec.volumeName // "") == ""
+             and .spec.accessModes == ["ReadWriteOnce"] and .spec.selector == null
+             and (.spec.storageClassName | type == "string" and length > 0)
              and .spec.dataSource == null and .spec.dataSourceRef == null
              and .metadata.annotations["pv.kubernetes.io/bind-completed"] == null)
     | .metadata | select({name,uid} | IN($refused[]))
