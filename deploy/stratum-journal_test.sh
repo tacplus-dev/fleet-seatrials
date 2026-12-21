@@ -47,6 +47,16 @@ if ! render "$work/bootstrap"; then
   fail "generate renders the fleet: $(errors "$work/bootstrap")"
 else
   templates=$work/bootstrap/charts/schematic/templates
+  # On a fresh install kernel has no stored types to fall back to.
+  tenants=$(yq -o=json '.tenants' "$bootstrap/operator.yaml")
+  yq -o=json '.' "$work/bootstrap/configs/bootstrap0.yaml" | jq -e --argjson names "$tenants" '
+    (.tenant_types | length) == 1 and .tenant_types[0].name == "team" and
+    .tenant_types[0].selection == "fixed" and
+    (.tenant_types[0].services | sort) == ["doppelganger", "stratum", "tenantecho"] and
+    ([.tenants[].name] | sort) == ($names | sort) and
+    all(.tenants[]; .tenant_type == "team")' >/dev/null &&
+    ok "kernel receives all bootstrap tenants with their declared team type" ||
+    fail "kernel needs every bootstrap tenant typed with the fleet's three tenant services"
   # Each tenant's Stratum: operator.yaml's tenants by their tids.
   while read -r tenant tid; do
     set=$templates/stratum-$tenant/statefulset.yaml

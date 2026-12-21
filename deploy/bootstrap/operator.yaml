@@ -32,6 +32,14 @@ tenants:
 tenant_ids:
     alpha: 741kqltx
     beta: ewqybj38
+# Both tenants run the same services. Kernel requires a declared type on first boot.
+tenant_types:
+    - name: team
+      selection: TENANT_SERVICE_SELECTION_FIXED
+      services: [stratum, doppelganger, tenantecho]
+tenant_typing:
+    alpha: {tenant_type: team}
+    beta: {tenant_type: team}
 # Runtime limits in MiB, below the container limits. Each JVM starts at 128 MiB.
 runtime_memory:
     java_initial_mib: 128
