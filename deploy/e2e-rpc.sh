@@ -422,7 +422,7 @@ kernel_restart() {
     say "no test IdP seeds, checking tenant records only"
   fi
   platform=$("$here/deploy/namespaces.sh" platform) || die "no platform namespace (deploy/namespaces.sh)"
-  selector=$(kubectl get statefulset kernel -n "$platform" -o json 2>&1 |
+  selector=$(kubectl get statefulset kernel -n "$platform" -o json 2>/dev/null |
     jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")' 2>/dev/null) && [ -n "$selector" ] ||
     die "kernel's StatefulSet in $platform: cannot read its selector as $(kubectl auth whoami -o jsonpath='{.status.userInfo.username}' 2>/dev/null || echo the deploy account)"
   kubectl delete pod -n "$platform" -l "$selector" --wait=true --timeout=120s >/dev/null 2>"$home/kubectl.err" ||
@@ -634,7 +634,8 @@ tns() { echo "tac-$(yq '.deployment' "$op")-$(tid "$1")"; }
 # stratum_pods T: tenant T's Stratum pods (stratum-T-N, the operator's StatefulSet), each NAME UID READY, in $pods.
 stratum_pods() {
   local json
-  json=$(kubectl get pods -n "$(tns "$1")" -o json 2>&1) || die "the pods of $(tns "$1"): not listed: $(head -n1 <<<"$json" | cut -c1-300)"
+  json=$(kubectl get pods -n "$(tns "$1")" -o json 2>"$home/kubectl.err") ||
+    die "the pods of $(tns "$1"): not listed: $(head -n1 "$home/kubectl.err" | cut -c1-300)"
   pods=$(jq -r --arg re "^stratum-$1-[0-9]+$" '.items[] | select(.metadata.name | test($re)) | [.metadata.name, .metadata.uid,
     ([.status.conditions[]? | select(.type == "Ready") | .status] | first // "False")] | join(" ")' <<<"$json")
 }

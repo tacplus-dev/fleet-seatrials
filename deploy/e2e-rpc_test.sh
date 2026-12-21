@@ -336,6 +336,9 @@ EOF
 cat > "$work/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 echo "kubectl $*" >> "$STUB_CALLS"
+if [ "$1" = get ] && [ -n "${STUB_KUBECTL_WARNING:-}" ]; then
+  echo "Warning: client and server versions differ" >&2
+fi
 faults=podfaults.deploymentproxy.tacplus.dev
 if [ "$1 $2" = "api-resources --api-group=deploymentproxy.tacplus.dev" ]; then
   echo tenantnamespaces.deploymentproxy.tacplus.dev
@@ -634,6 +637,9 @@ passes "kernel-restart: records survive" kernel-restart \
   "tenant records retained their IDs and creation times"
 grep -q '^kubectl delete pod -n tac-seatrials -l app=kernel ' "$work/calls" && ok "kernel-restart deletes kernel's pods in the platform namespace" ||
   fail "kernel-restart: $(cat "$work/calls")"
+fresh
+passes "kernel-restart: a kubectl warning leaves the selector readable" kernel-restart \
+  "kernel's pods (app=kernel) in tac-seatrials deleted" -- STUB_KUBECTL_WARNING=1
 fresh
 passes "kernel-restart: same principal per fixture" kernel-restart \
   "both fixture sign-ins retained their principals" -- TEST_IDP_SEED=s TEST_IDP_CLIENT_SEED=c
@@ -994,6 +1000,9 @@ fails "stratum: a PodFault deploymentproxy never answers fails after E2E_FAULT_W
   "PodFault e2e-7-stratum-stratum-alpha-0 in tac-seatrials not applied after 60s: no status (is deploymentproxy running?)" \
   -- STUB_FAULT_PENDING=1
 [ -z "$(ls "$work/kernel/faults/tac-seatrials")" ] && ok "an unanswered PodFault is not left behind" || fail "left: $(ls "$work/kernel/faults/tac-seatrials")"
+fresh
+passes "stratum: a kubectl warning leaves the pod inventory readable" stratum \
+  "local: e2e-7-stratum-alpha-local is back after the restart, at revision 102" -- STUB_KUBECTL_WARNING=1
 fresh
 fails "stratum: a LOCAL write lost on the restart fails, naming it" stratum \
   'record get as e2e-alpha, local e2e-7-stratum-alpha-local: not found, though written ("stratum 7 local")' -- STUB_STRATUM_LOSES=1
