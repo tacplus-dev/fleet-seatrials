@@ -111,10 +111,16 @@ pipeline when it fails, and that these five are the only manual jobs.
 ### The render diff showed is the one applied
 
 **Before enabling deployment**, supply `FLEET_CLUSTER_ID_FILE` as a protected GitLab file variable
-scoped to the deployment environment. Give it the permanent installation ID as plain text without
+scoped to the deployment environment. Give it the permanent logical cluster ID as plain text without
 a trailing newline. In each fresh checkout, [`ci_uniconfig`](../ci/lib.sh) stages it as `cluster_id`
 in `deploy/bootstrap/services/kernel.yaml` for `diff` and `apply`. Job cleanup restores the public file.
 The operator reads the typed field. No pod receives this variable.
+
+The logical cluster ID does not establish storage ownership. Both jobs refuse a
+`services.kernel.installation` binding in the checkout. A fresh install requires the
+installer to independently verify the claim and volume, pin the bound document before
+diff, and complete offline marker establishment before startup. This pipeline does
+not yet perform that handoff.
 
 The `cert` job selects the certificate version and the latest enabled versions of the fleet crypto,
 CA, Google client and test IdP secrets. The deploy identity needs permission to list their versions.

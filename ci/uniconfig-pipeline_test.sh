@@ -114,6 +114,15 @@ refuse "missing or invalid services.kernel.cluster_id" apply "${both[@]}"
 printf ' fixture-private' >id
 refuse "missing or invalid services.kernel.cluster_id" diff
 printf fixture-private >id
+# A syntactically valid pair in the checkout proves no ownership.
+binding='{installation_id: 7d50ba9e-40b8-45b2-87b5-879990e6bb77, volume_id: 69312895-f4fe-46a8-b606-adf651d24303}'
+for source in "installation: $binding" "installation: null" "<<: {installation: $binding}"; do
+  printf '%s\n' "$source" > "$kernel"
+  refuse "unexpected services.kernel.installation" diff
+  refuse "unexpected services.kernel.installation" apply "${both[@]}"
+  grep -Fqx "$source" "$kernel"
+done
+echo '{}' > "$kernel"
 refuse "missing or invalid pinned" apply "${both[@]}" FLEET_TEST_IDP_REF=
 refuse "missing or invalid pinned" diff FLEET_GOOGLE_REF=latest
 refuse "missing or invalid pinned" diff FLEET_CA_REF=
