@@ -63,6 +63,14 @@ junit "the JUnit report: one testcase per item, the waiting ones skipped" \
    and ([.testsuites.testsuite.testcase[] | .["+@name"]] == ["platform/up", "records/get", "tenants/cross-tenant-s2s"])
    and (.testsuites.testsuite.testcase[1].skipped["+@message"] == "waits on #14")'
 
+# A green suite cannot excuse a missing report. Directories refuse file writes even as root.
+mkdir "$work/blocked" "$work/partial.lines"
+E2E_RESULTS=$work/blocked run "cannot write the results" fail "$work/good.yaml"
+E2E_RESULTS=$work/partial run "cannot stage the results" fail "$work/good.yaml"
+if E2E_MANIFEST=$work/good.yaml E2E_JUNIT=$work/blocked "$here/e2e.sh" >/dev/null 2>&1; then
+  echo "FAIL missing JUnit report accepted"; failures=$((failures + 1))
+else echo "ok   cannot write the JUnit report"; fi
+
 cat > "$work/fail.yaml" <<'EOF'
 tests:
   - name: platform/broken
