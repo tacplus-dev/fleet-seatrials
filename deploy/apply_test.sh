@@ -394,7 +394,7 @@ if applysh "applies the render diff showed, through the operator" applied "$work
     "$(grep 'tac-seatrials-' "$work/log" | grep -vc '^kubectl get pods -n tac-seatrials-[0-9a-z]*$')" 0
   check "the pod table lists the platform namespace and each tenant namespace" \
     "$(grep '^kubectl get pods -n ' "$work/log" | cut -d' ' -f5 | xargs)" \
-    "tac-seatrials tac-seatrials-00000001 tac-seatrials-00000002 tac-seatrials-741kqltx"
+    "tac-seatrials tac-seatrials-00000002 tac-seatrials-741kqltx"
   [[ "$out" == *"pods in tac-seatrials-741kqltx:"*"stratum-tac-seatrials-741kqltx-0 1/1 Running"* ]] &&
     ok "each tenant namespace's pods are shown under its name" || fail "the tenant pod table: [$out]"
   check "without UNI_CONFIG_DIGEST nothing of the uni-config runs: no chart render, no assembly, no Secret" \
@@ -423,7 +423,7 @@ applysh "a workload still rolling out is said, and the suite judges it" applied 
     check "the others are still waited for" "$(grep -c '^kubectl rollout status .*coop0' "$work/log")" 1; }
 applysh "a tenant namespace the deploy account may not read fails no apply" applied "$work/render.yaml" \
     RENDER_DIGEST="$want" STUB_APPLIED="$work/render.yaml" STUB_TENANTS_FORBIDDEN=1 &&
-  { [[ "$out" == *"pods in tac-seatrials-00000001:"*"Forbidden"* ]] && ok "it shows the refusal" || fail "forbidden: [$out]"; }
+  { [[ "$out" == *"pods in tac-seatrials-741kqltx:"*"Forbidden"* ]] && ok "it shows the refusal" || fail "forbidden: [$out]"; }
 applysh "refuses a render other than the one diff showed" refused "$work/other.yaml" RENDER_DIGEST="$want" &&
   { check "nothing installed" "$(grep -c '^helm ' "$work/log")" 0
     [[ "$out" == *"$want"* && "$out" == *diff* ]] && ok "the refusal says which render diff showed" || fail "refusal: [$out]"; }

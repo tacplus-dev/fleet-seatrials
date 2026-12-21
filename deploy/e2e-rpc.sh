@@ -32,8 +32,8 @@
 #   deploy/e2e-rpc.sh records-watch-resume          a watch resumed from its last revision misses and repeats nothing
 #   deploy/e2e-rpc.sh members-two-tenants           the same key in two tenants' stores reads back each tenant's own
 #   deploy/e2e-rpc.sh stream-token-expiry           a watch opened with a short-lived token is ended Unauthenticated at its expiry
-#   deploy/e2e-rpc.sh redo-ready                    the pairs, and the deploy account may ask deploymentproxy for PodFaults
-#   deploy/e2e-rpc.sh redo                          a write at each level, the tenant's Stratum restarted (PodFault Kill), each read back
+#   deploy/e2e-rpc.sh restart-ready                 the pairs, and the deploy account may ask deploymentproxy for PodFaults
+#   deploy/e2e-rpc.sh stratum                       a write at each level, the tenant's Stratum restarted (PodFault Kill), each read back
 #   deploy/e2e-rpc.sh cross-tenant-service          each tenant's tenantecho calling another's over S2S is refused, its own answers
 #
 # The event trace (tacplus-dev/tacplus#265, #132), through the client's trace
@@ -52,7 +52,7 @@
 # delete, so they stay in the tenant's store.
 #
 # Needs seatrials on PATH (ci/lib.sh puts bin/ there), jq, yq and, for
-# kernel-restart, redo and the evidence, kubectl's context. It prints no private key or token, and
+# kernel-restart, stratum and the evidence, kubectl's context. It prints no private key or token, and
 # the client prints none either. E2E_ID names the tenants and keys it makes
 # (CI_PIPELINE_ID, else the time), E2E_RESTART_WAIT bounds kernel's and a Stratum's way back (300s),
 # E2E_FAULT_WAIT how long deploymentproxy may take to apply a PodFault (60s),
@@ -65,7 +65,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 op=$here/deploy/bootstrap/operator.yaml
 die() { echo "e2e-rpc: $*" >&2; exit 1; }
 say() { echo "e2e-rpc: $*"; }
-items="pairs|tenants-list|routing|cross-tenant|through-gateway|s2s|kernel-restart|records-get|records-insert-if-absent|records-replace-if-unchanged|records-apply|records-watch-resume|members-two-tenants|stream-token-expiry|redo-ready|redo|cross-tenant-service|personal-context|trace-disabled|trace-denied|trace-ready|trace-two-terminal|trace-expiry-ready|trace-expiry"
+items="pairs|tenants-list|routing|cross-tenant|through-gateway|s2s|kernel-restart|records-get|records-insert-if-absent|records-replace-if-unchanged|records-apply|records-watch-resume|members-two-tenants|stream-token-expiry|restart-ready|stratum|cross-tenant-service|personal-context|trace-disabled|trace-denied|trace-ready|trace-two-terminal|trace-expiry-ready|trace-expiry"
 [[ "${1:-}" =~ ^($items)$ ]] || { echo "usage: $0 $items" >&2; exit 2; }
 
 if [ "$1" = tenants-list ] && yq -o=json '.tenants' "$op" | jq -e '. == []' >/dev/null; then
@@ -620,12 +620,12 @@ stratum_pods() {
 # deploymentproxy applies to a pod there or in one of its tenant namespaces.
 faults=podfaults.deploymentproxy.tacplus.dev
 
-# redo_ready: the pairs, the cluster serves PodFaults (deploymentproxy 0.3 on),
+# restart_ready: the pairs, the cluster serves PodFaults (deploymentproxy 0.3 on),
 # and the deploy account may create, read, list and delete them in the platform
-# namespace: the redo item restarts the first tenant's Stratum by asking
+# namespace: the stratum item restarts the first tenant's Stratum by asking
 # deploymentproxy to kill its pods, since in a tenant's namespace the account
 # only reads (pods, pods/log, events: cluster#70).
-redo_ready() {
+restart_ready() {
   pairs >/dev/null
   local platform kinds verb
   platform=$("$here/deploy/namespaces.sh" platform) || die "no platform namespace (deploy/namespaces.sh)"
@@ -696,46 +696,49 @@ unfault() {
     say "the PodFaults $* in $platform not deleted: $(head -c 300 "$home/kubectl.err")"
 }
 
-# redo: a write at each level in the first tenant, its Stratum's pods killed
-# by deploymentproxy (all of them: a full restart, its rows then only in redo),
+# stratum: a write at each level in the first tenant, its Stratum's pods killed
+# by deploymentproxy (each member is replaced and reopens its own journal),
 # and each read back once the Stratum answers again. LOCAL must be back, as
 # written; MEMORY may be lost or kept, and the output says which. (REMOTE was
 # retired with its record type, tacplus#1320, tenantecho#34.)
-redo() {
-  redo_ready
+stratum() {
+  restart_ready
   local t=${tenants[0]} ns platform level k before names waited=0 limit=${E2E_RESTART_WAIT:-300}
   local -A rev=()
+  local members
   ns=$(tns "$t")
   platform=$("$here/deploy/namespaces.sh" platform)
+  members=$(yq '.topology.stratum_members // 3' "$op")
+  stratum_pods "$t"; before=$pods
+  [ -n "$before" ] && [ "$(wc -l <<<"$before")" -eq "$members" ] && ! grep -qv ' True$' <<<"$before" ||
+    die "expected $members Ready Stratum pods in $ns before the restart"
+  names=$(cut -d' ' -f1 <<<"$before" | sort | paste -sd' ' -)
   for level in memory local; do
-    k=e2e-$id-redo-$t-$level
-    routed tenantecho "$t" record put $(as "$t") --level "$level" "$k" "redo $id $level"
+    k=e2e-$id-stratum-$t-$level
+    routed tenantecho "$t" record put $(as "$t") --level "$level" "$k" "stratum $id $level"
     rev[$level]=$(revision); say "$level: $k acked at revision ${rev[$level]}"
   done
-  stratum_pods "$t"; before=$pods
-  [ -n "$before" ] || die "no Stratum pod (stratum-$t-N) in $ns"
-  names=$(cut -d' ' -f1 <<<"$before" | paste -sd' ' -)
   # shellcheck disable=SC2086 # one argument a pod
-  restart_pods redo/durability-levels "$platform" "$ns" $names
+  restart_pods stratum/durability-levels "$platform" "$ns" $names
   say "$t's Stratum pods ($names) in $ns killed by deploymentproxy (a PodFault each, in $platform)"
   until
     stratum_pods "$t"
-    [ -n "$pods" ] && [ "$(wc -l <<<"$pods")" = "$(wc -l <<<"$before")" ] && ! grep -q ' False$' <<<"$pods" &&
+    [ "$(cut -d' ' -f1 <<<"$pods" | sort | paste -sd' ' -)" = "$names" ] && ! grep -qv ' True$' <<<"$pods" &&
       ! grep -qFf <(cut -d' ' -f2 <<<"$before") <<<"$pods" &&
-      call record get $(as "$t") --level local "e2e-$id-redo-$t-local"
+      call record get $(as "$t") --level local "e2e-$id-stratum-$t-local"
   do
     waited=$((waited + 10))
     [ "$waited" -lt "$limit" ] || die "$t's Stratum is not back after ${limit}s: its pods [$(paste -sd',' <<<"$pods")], or the record plane: $(why)"
     sleep 10
   done
   say "$t's Stratum is back: its pods new and Ready, and the record plane answers"
-  reads "$t" local "e2e-$id-redo-$t-local" "redo $id local" "${rev[local]}"
-  say "local: e2e-$id-redo-$t-local is back after the restart, at revision ${rev[local]}"
-  routed tenantecho "$t" record get $(as "$t") --level memory "e2e-$id-redo-$t-memory"
+  reads "$t" local "e2e-$id-stratum-$t-local" "stratum $id local" "${rev[local]}"
+  say "local: e2e-$id-stratum-$t-local is back after the restart, at revision ${rev[local]}"
+  routed tenantecho "$t" record get $(as "$t") --level memory "e2e-$id-stratum-$t-memory"
   if [ "$(jq -r .found <<<"$out")" = true ]; then
-    say "memory: e2e-$id-redo-$t-memory kept through the restart (MEMORY may be lost on one)"
+    say "memory: e2e-$id-stratum-$t-memory kept through the restart (MEMORY may be lost on one)"
   else
-    say "memory: e2e-$id-redo-$t-memory lost on the restart, as MEMORY may be"
+    say "memory: e2e-$id-stratum-$t-memory lost on the restart, as MEMORY may be"
   fi
 }
 
@@ -815,7 +818,7 @@ marker='(.kind == "TRACE_EVENT_KIND_CROSSED_CONTEXT") and ((keys - ["trace_id", 
 
 # A fresh question after restart proves the answer came from stored context.
 personal_context() {
-  redo_ready
+  restart_ready
   local t=${tenants[0]} ns platform user subject="" dir question session pod uid waited=0
   local -A facts=()
   ns=$(tns "$t")

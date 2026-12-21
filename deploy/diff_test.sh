@@ -236,12 +236,12 @@ diffed=$(cat "$work/diffed")
   ok "kubectl is asked about the platform namespace's objects only" || fail "diff.sh tenant: kubectl was given [$diffed]"
 [ "$(cat "$work/tenant.env" 2>/dev/null)" = "RENDER_DIGEST=sha256:$(sha256sum < "$work/tenant.yaml" | cut -d' ' -f1)" ] &&
   ok "the digest is over the whole render, tenant namespaces' objects included" || fail "diff.sh tenant digest: [$(cat "$work/tenant.env" 2>/dev/null)]"
-{ np platform-ingress tac-seatrials-00000002; printf -- '---\n'; np platform-ingress tac-seatrials-00000001; } > "$work/tenant-only.yaml"
+{ np platform-ingress tac-seatrials-00000002; printf -- '---\n'; np platform-ingress tac-seatrials-741kqltx; } > "$work/tenant-only.yaml"
 : > "$work/diffed"
 out=$(env PATH="$work/bin:$PATH" OPERATOR="$work/bin/schematic-operator" STUB_FIXTURE="$work/same" \
   STUB_MANIFEST="$work/tenant-only.yaml" STUB_DIFFED="$work/diffed" "$work/dtree/deploy/diff.sh" 2>&1)
 status=$?
-[ "$status" -eq 0 ] && [ ! -s "$work/diffed" ] && [[ "$out" == *tac-seatrials-00000001.platform-ingress* ]] &&
+[ "$status" -eq 0 ] && [ ! -s "$work/diffed" ] && [[ "$out" == *tac-seatrials-741kqltx.platform-ingress* ]] &&
   ok "a render with nothing in the platform namespace asks kubectl nothing" || fail "diff.sh tenant-only: status $status, kubectl given [$(cat "$work/diffed")]; out=[$out]"
 
 if [ "$failures" -gt 0 ]; then

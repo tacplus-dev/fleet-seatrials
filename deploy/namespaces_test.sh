@@ -5,7 +5,7 @@
 # Tests deploy/namespaces.sh against operator.yaml files: it names the
 # namespaces the operator renders into by the operator's own rule
 # (operator pkg/deployment: PlatformNamespace, TenantTids): tac-<deployment>
-# and tac-<deployment>-<tid> for each tenant and the reserved people and
+# and tac-<deployment>-<tid> for each tenant and the reserved
 # restore when operator.yaml names a deployment, else its namespace, else
 # schematic; and it refuses a config generate refuses. Needs bash, jq and yq.
 #
@@ -33,9 +33,8 @@ run() {
 seatrials='deployment: seatrials
 tenants: [alpha, beta]
 tenant_ids: {alpha: 741kqltx, beta: ewqybj38}'
-run "a deployment: its platform namespace first, then each tenant's and people's and restore's" pass \
+run "a deployment: its platform namespace first, then each tenant's and restore's" pass \
   "tac-seatrials
-tac-seatrials-00000001
 tac-seatrials-00000002
 tac-seatrials-741kqltx
 tac-seatrials-ewqybj38" "$seatrials"
@@ -53,9 +52,15 @@ run "a tenant without a tid: refused" fail 'tenant "beta" has no tid' 'deploymen
 tenants: [alpha, beta]
 tenant_ids: {alpha: 741kqltx}'
 run "a reserved tenant listed needs no tid" pass "tac-seatrials
-tac-seatrials-00000001
 tac-seatrials-00000002" 'deployment: seatrials
+tenants: [restore]'
+run "people needs an explicit tid" fail 'tenant "people" has no tid' 'deployment: seatrials
 tenants: [people]'
+run "a declared people tenant uses its own tid" pass "tac-seatrials
+tac-seatrials-00000002
+tac-seatrials-peop0001" 'deployment: seatrials
+tenants: [people]
+tenant_ids: {people: peop0001}'
 run "an unknown argument: refused" fail usage "$seatrials" nonsense
 # The fleet's own: one platform namespace, named by the same rule.
 out=$("$here/namespaces.sh" platform 2>&1) && [[ "$out" =~ ^(tac-[a-z0-9-]+|schematic)$ ]] &&

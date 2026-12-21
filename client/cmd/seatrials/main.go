@@ -97,11 +97,12 @@ var tenantAdminGrants = []string{
 }
 
 // tenantFirstAdminGrants lets the first admin read the tenant's pairs and
-// delegate the two exact slice grants to settings-T with UpdateTenantGrants.
+// delegate the three exact slice grants to settings-T with UpdateTenantGrants.
 var tenantFirstAdminGrants = []string{
 	"KERNEL_TENANT_ADMIN_GET_TENANT_CONFIG",
 	"KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS",
 	createSliceGrant,
+	getSliceGrant,
 	updateSliceGrant,
 }
 

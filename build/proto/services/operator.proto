@@ -30,6 +30,7 @@ option (spec.service) = {name: "operator"};
 import "sys/spec.proto";
 import "sys/x509.proto";
 import "common/credentials.proto";
+import "common/tenanttypes.proto";
 import "services/oauth.proto";
 
 option (spec.grpc_s2s_client) = {service: "kernel.Mint"};
@@ -114,23 +115,23 @@ message Topology {
 
   // 12 held stratum_nodes (the writers of one shared Stratum cluster, with
   // volumes) and 22 held stratum_search_nodes (its volume-less search members).
-  // Stratum is per tenant and in memory now, its durability the redo service
-  // (tacplus-dev/roadmap decisions/stratum-per-tenant-2026-10-25.md, #2): no
-  // writers, no search members, no volumes. Each tenant's member count is
-  // stratum_members. An operator.yaml that still sets either is refused at load.
+  // Set each tenant's Stratum member count via stratum_members. Each member
+  // journals locally. The two old fields are refused at load.
   reserved 12, 22;
   reserved "stratum_nodes", "stratum_search_nodes";
 
   // stratum_members is how many members each tenant's Stratum has: one
   // StatefulSet per tenant (every tenant in Config.tenants but the reserved
-  // restore, plus the reserved people), in the tenant's namespace, its members
-  // spread across zones. Default and minimum 1; below 1 is refused.
+  // restore), in the tenant's namespace, its members
+  // spread across zones, each journalling every write to its own claim and a
+  // write acked once two hold it (stratum#87). Default and minimum 3, at most
+  // 64; anything else is refused.
   //
   // Deployment-wide: it names no tenant, because a tenant's own configuration
   // is not the deployment's (Jody, 2026-11-03, on #2). A count per tenant
   // belongs to the tenant's own config once that exists; until then every
   // tenant's Stratum has this many members.
-  int32 stratum_members = 24 [(spec.default_int) = 1];
+  int32 stratum_members = 24 [(spec.default_int) = 3];
 
   // 13 held saml_nodes. SAML went to the boneyard 2026-10-02 (D29 amendment 2)
   // — removed from the product, proto deleted — so the topology cannot ask for
@@ -446,8 +447,7 @@ message Config {
   map<string, string> image_digests = 25 [(spec.assert_max_size) = 256];
 
   // 26 held stratum_disk_persistence, the disk_persistence of the old shared
-  // Stratum's writers. Stratum keeps nothing on disk now: each tenant's is in
-  // memory and the redo service is its durability (#2). An operator.yaml that
+  // Stratum's writers. Each member now journals locally. An operator.yaml that
   // still sets it is refused at load.
   reserved 26;
   reserved "stratum_disk_persistence";
@@ -469,20 +469,15 @@ message Config {
 
   // tenant_ids gives each tenant in tenants its tid (kernel#3): exactly 8 of
   // [0-9a-z], immutable and never reused, and not all digits (that range is
-  // the platform's: people is 00000001, restore 00000002). Keyed by tenant name.
+  // the platform's: restore is 00000002). Keyed by tenant name.
   // Required for every tenant when deployment is set: the tid names the
   // tenant's namespace, and the operator renders it into kernel's
   // Config.tenants so kernel keeps it as the tenant's id.
   map<string, string> tenant_ids = 28 [(spec.assert_max_size) = 64];
 
-  // redo_storage_class names the StorageClass of the redo service's volume
-  // (redo-restore, in the reserved restore tenant's namespace): a regional
-  // class, which replicates the disk synchronously across two zones, so a
-  // local ack survives the loss of a zone (redo.Config.data_dir). A
-  // StorageClass is cluster-scoped, so the cluster pipeline provides it and
-  // the chart only names it (#3). Unset: the cluster's default class, which is
-  // zonal; fine for a dev cluster, not for one whose durability counts.
-  string redo_storage_class = 29 [(spec.assert_max_size) = 253];
+  // Standalone Redo was retired with Stratum's local journal.
+  reserved 29;
+  reserved "redo_storage_class";
 
   // local_images selects locally built images, <value>/schematic/<service>:local,
   // in place of the released ghcr.io/tacplus-dev/<service>:<tag>, and pulls
@@ -500,6 +495,31 @@ message Config {
 
   // The only source of JVM heap and Go soft memory limits in workload pods.
   RuntimeMemory runtime_memory = 31;
+
+  // tenant_types are the tenant types this fleet declares
+  // (tacplus-dev/tacplus#1273): which tenants may exist is the fleet's
+  // decision, not kernel's (kernel#142). The operator renders them into
+  // kernel's Config.tenant_types; with none declared, kernel creates no
+  // tenant. A type carrying personal_identity makes its one tenant, named
+  // after it, the fleet's personal identity tenant (kernel#142): tenants must
+  // list it, typed with that type. Assembly refuses a malformed declaration,
+  // or a type offering a service that is not one of the fleet's tenant-owned
+  // services.
+  repeated tenanttypes.TenantType tenant_types = 32 [(spec.assert_max_size) = 64];
+
+  // tenant_typing gives a tenant in tenants its type and service selection,
+  // keyed by tenant name, rendered into its kernel Config.tenants entry.
+  // Required for a tenant kernel does not hold yet: kernel does not start with
+  // an untyped tenant. A tenant kernel already holds (one it created, or an
+  // earlier start seeded) keeps the type its record holds.
+  map<string, TenantTyping> tenant_typing = 33 [(spec.assert_max_size) = 64];
+}
+
+// TenantTyping is one tenant's declared type (Config.tenant_types) and, for a
+// type that selects by subset, the services it selects.
+message TenantTyping {
+  string tenant_type = 1 [(spec.assert_required) = true, (spec.assert_min_size) = 1, (spec.assert_max_size) = 63];
+  repeated string services = 2 [(spec.assert_max_size) = 64];
 }
 
 // All sizes are in MiB. Zero leaves that runtime limit unset. The initial
@@ -509,7 +529,9 @@ message RuntimeMemory {
   uint32 kernel_heap_mib = 2;
   uint32 eventbus_heap_mib = 3;
   uint32 stratum_heap_mib = 4;
-  uint32 redo_limit_mib = 5;
+  // 5 held redo_limit_mib, removed with standalone Redo (#98).
+  reserved 5;
+  reserved "redo_limit_mib";
   // 6 held blobstore_limit_mib, removed with blobstore (tacplus-dev/operator#105).
   reserved 6;
   reserved "blobstore_limit_mib";

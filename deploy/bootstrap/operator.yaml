@@ -1,4 +1,4 @@
-# The sea-trials deployment: one of everything, two tenants, the two proofs as
+# The sea-trials deployment: three Stratum members per tenant, two tenants, the two proofs as
 # app services. The public name is under tacplus.dev (an A record at the
 # registrar pointing at the TCP proxy load balancer, whose backend is the
 # gateway's standalone NEG: operator#22, cloud#21) and its certificate is Let's
@@ -32,23 +32,28 @@ tenants:
 tenant_ids:
     alpha: 741kqltx
     beta: ewqybj38
+# Both tenants run the same services. Kernel requires a declared type on first boot.
+tenant_types:
+    - name: team
+      selection: TENANT_SERVICE_SELECTION_FIXED
+      services: [stratum, doppelganger, tenantecho]
+tenant_typing:
+    alpha: {tenant_type: team}
+    beta: {tenant_type: team}
 # Runtime limits in MiB, below the container limits. Each JVM starts at 128 MiB.
 runtime_memory:
     java_initial_mib: 128
     kernel_heap_mib: 512
     eventbus_heap_mib: 1024
     stratum_heap_mib: 1024
-    redo_limit_mib: 400
 topology:
     kernel_nodes: 1
     eventbus_nodes: 1
     gateway_nodes: 1
     oauth_nodes: 1
     opa_nodes: 1
-    # Each tenant's Stratum, in memory, in its own namespace, restoring from redo (#3; tacplus-dev/roadmap
-    # decisions/stratum-per-tenant-2026-10-25.md): 1 member a tenant on seatrials. redo, its durability, is
-    # one /system instance in tac-seatrials, which the operator always renders (tacplus-dev/operator#57).
-    stratum_members: 1
+    # Each member journals to its own claim. LOCAL requires two durable copies.
+    stratum_members: 3
     app_services:
         # llmproxy is an app service to the operator (the library knows the
         # kernel-side platform set; everything else is named here).

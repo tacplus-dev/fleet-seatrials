@@ -2,21 +2,9 @@
 # Copyright (c) 2026 Jody Scott
 # SPDX-License-Identifier: Apache-2.0
 #
-# Tests the fleet's storage shape (#3): each tenant's Stratum, in memory, in its
-# own namespace, with operator.yaml's topology.stratum_members members
-# (tacplus-dev/operator#2), and redo, its durability, one /system instance in
-# the platform namespace, nothing in the restore tenant's (tacplus-dev/operator#57;
-# tacplus-dev/roadmap decisions/s2s-never-crosses-tenants-2026-10-31.md, the
-# 2026-11-07 addendum). It renders the fleet with the operator on a copy of
-# deploy/bootstrap (as deploy/pigeons-namespaces_test.sh does) and requires a
-# stratum-<tenant> StatefulSet in tac-seatrials-<tid> for each of operator.yaml's
-# tenants and the reserved people tenant, none in tac-seatrials, and redo's in
-# tac-seatrials; services/kernel.yaml to give redo its /system delegate only;
-# and generate to refuse the retired topology.stratum_nodes. Needs bash, yq,
-# jq and the operator (bin/schematic-operator, by ci/tools.sh; OPERATOR
-# overrides it).
-#
-#   deploy/stratum-redo_test.sh
+# Render the fresh-install fleet. Each configured tenant has three Stratum
+# members, each with its own journal claim. Only declared tenants get Stratum.
+# Run deploy/stratum-journal_test.sh with yq, jq and OPERATOR or ci/tools.sh.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 operator=${OPERATOR:-$here/bin/schematic-operator}
@@ -47,9 +35,9 @@ fresh() {
 
 deployment=$(yq '.deployment' "$bootstrap/operator.yaml")
 platform=tac-$deployment
-members=$(yq '.topology.stratum_members // 1' "$bootstrap/operator.yaml")
-[ "$members" = 1 ] && ok "operator.yaml runs 1 Stratum member a tenant on seatrials" \
-  || fail "operator.yaml's topology.stratum_members is 1 on seatrials, not [$members]"
+members=$(yq '.topology.stratum_members // 0' "$bootstrap/operator.yaml")
+[ "$members" = 3 ] && ok "operator.yaml runs 3 Stratum members per tenant on seatrials" \
+  || fail "operator.yaml's topology.stratum_members is 3 on seatrials, not [$members]"
 [ "$(yq '.topology | has("stratum_nodes")' "$bootstrap/operator.yaml")" = false ] \
   && ok "operator.yaml has no retired topology.stratum_nodes" \
   || fail "operator.yaml has no retired topology.stratum_nodes"
@@ -59,7 +47,17 @@ if ! render "$work/bootstrap"; then
   fail "generate renders the fleet: $(errors "$work/bootstrap")"
 else
   templates=$work/bootstrap/charts/schematic/templates
-  # Each tenant's Stratum: operator.yaml's tenants by their tids, and the reserved people tenant.
+  # On a fresh install kernel has no stored types to fall back to.
+  tenants=$(yq -o=json '.tenants' "$bootstrap/operator.yaml")
+  yq -o=json '.' "$work/bootstrap/configs/bootstrap0.yaml" | jq -e --argjson names "$tenants" '
+    (.tenant_types | length) == 1 and .tenant_types[0].name == "team" and
+    .tenant_types[0].selection == "fixed" and
+    (.tenant_types[0].services | sort) == ["doppelganger", "stratum", "tenantecho"] and
+    ([.tenants[].name] | sort) == ($names | sort) and
+    all(.tenants[]; .tenant_type == "team")' >/dev/null &&
+    ok "kernel receives all bootstrap tenants with their declared team type" ||
+    fail "kernel needs every bootstrap tenant typed with the fleet's three tenant services"
+  # Each tenant's Stratum: operator.yaml's tenants by their tids.
   while read -r tenant tid; do
     set=$templates/stratum-$tenant/statefulset.yaml
     if [ ! -f "$set" ]; then
@@ -72,35 +70,30 @@ else
       || fail "$tenant's Stratum has $members member(s), not [$replicas]"
     [ "$sa" = "stratum-$tenant" ] && ok "$tenant's Stratum runs as stratum-$tenant" \
       || fail "$tenant's Stratum runs as stratum-$tenant, not [$sa]"
+    [ "$(field "$set" podManagementPolicy)" = Parallel ] &&
+      [ "$(field "$set" accessModes)" = '[ReadWriteOncePod]' ] &&
+      grep -Eq '^ +mountPath: /var/lib/stratum$' "$set" &&
+      grep -Fq '          {{- include "schematic.readinessProbeStratum" .' "$set" &&
+      ok "$tenant starts in parallel with exclusive journal storage and Reign readiness" ||
+      fail "$tenant needs parallel startup, exclusive journal storage and Reign readiness"
     # One config a member since tacplus-dev/operator#61: each names its member's own host (configs/stratum-<tenant><i>.yaml).
     for i in $(seq 0 $((members - 1))); do
       [ -f "$work/bootstrap/configs/stratum-$tenant$i.yaml" ] && ok "$tenant's Stratum member $i has its config" \
         || fail "$tenant's Stratum member $i has its config (configs/stratum-$tenant$i.yaml)"
     done
-  done < <(yq '.tenant_ids | to_entries | .[] | .key + " " + .value' "$bootstrap/operator.yaml"; echo "people 00000001")
+  done < <(yq '.tenant_ids | to_entries | .[] | .key + " " + .value' "$bootstrap/operator.yaml")
   # No Stratum of the platform's: stratum runs only as a tenant's.
   [ ! -e "$templates/stratum" ] && ok "no Stratum is rendered for the platform" \
     || fail "no Stratum is rendered for the platform (templates/stratum)"
-  # redo: one /system instance, in the platform namespace.
-  set=$templates/redo/statefulset.yaml
-  if [ -f "$set" ]; then
-    ns=$(field "$set" namespace) replicas=$(field "$set" replicas)
-    [ "$ns" = '{{ .Values.global.namespace }}' ] && ok "redo runs in the platform namespace" \
-      || fail "redo runs in the platform namespace, not [$ns]"
-    [ "$replicas" = 1 ] && ok "redo is one instance" || fail "redo is one instance, not [$replicas]"
-  else
-    fail "redo is rendered (templates/redo)"
-  fi
-  restore=$(ls -d "$templates"/redo-* 2>/dev/null; grep -rl -e "$platform-00000002" -e 'redo-restore' "$templates" 2>/dev/null)
-  [ -z "$restore" ] && ok "nothing is rendered into the restore tenant" \
-    || fail "nothing is rendered into the restore tenant: [$(echo $restore)]"
-  # kernel's delegates (generate's services/kernel.yaml): redo's is /system, the restore tenant's is gone.
+  [ ! -e "$templates/redo" ] || fail "standalone journal service is still rendered"
+  restore=$(grep -rl "$platform-00000002" "$templates" 2>/dev/null)
+  [ -z "$restore" ] || fail "unexpected workload in the reserved restore namespace: $restore"
   kernel=$work/bootstrap/services/kernel.yaml
-  got=$(yq -o=json '[.delegates[] | select(.name == "redo") | .tenant_namespace // "/system"]' "$kernel" | jq -c .)
-  [ "$got" = '["/system"]' ] && ok "kernel delegates to redo as /system alone" \
-    || fail "kernel delegates to redo as /system alone, not $got"
+  yq -o=json '.delegates' "$kernel" | jq -e 'all(.[]; .name != "redo" and ((.authorized_services // []) | index("redo") == null))' >/dev/null ||
+    fail "stale standalone journal delegate or grant"
+  expected=$(yq -o=json '.tenants' "$bootstrap/operator.yaml" | jq -c 'map("/tenants/" + .) | sort')
   got=$(yq -o=json '[.delegates[] | select(.name == "stratum") | .tenant_namespace // "/system"] | sort' "$kernel" | jq -c .)
-  [ "$got" = '["/tenants/alpha","/tenants/beta","/tenants/people"]' ] && ok "kernel delegates to each tenant's Stratum, and to no Stratum of the platform's: $got" \
+  [ "$got" = "$expected" ] && ok "kernel delegates to each tenant's Stratum, and to no Stratum of the platform's: $got" \
     || fail "kernel delegates to each tenant's Stratum, not $got"
   # generate rewrites kernel.yaml; the committed one is what it writes.
   diff -q "$bootstrap/services/kernel.yaml" "$kernel" >/dev/null \
@@ -119,4 +112,4 @@ else
   fail "an operator.yaml setting topology.stratum_nodes is refused, saying so: $(errors "$work/bootstrap")"
 fi
 
-[ "$failures" = 0 ] && echo "stratum and redo tests passed" || { echo "stratum and redo tests failed: $failures"; exit 1; }
+[ "$failures" = 0 ] && echo "Stratum journal tests passed" || { echo "Stratum journal tests failed: $failures"; exit 1; }

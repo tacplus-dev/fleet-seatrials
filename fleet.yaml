@@ -13,7 +13,7 @@ registries:
 tacplus: "2.8"
 # The fleet builds every service's image itself (images/build.sh), from the
 # commit of its release tag that the lock records: no release needs a published
-# image (tacplus#950). For the first deploy, eventbus, stratum, oauth, redo and
+# image (tacplus#950). For the first deploy, eventbus, stratum, oauth and
 # gateway have none yet; each moves to its own image once its release workflow
 # publishes one, and deleting this line returns the fleet to them (#1).
 images: source
@@ -33,9 +33,7 @@ services:
   - name: eventbus
     version: "0.1"
     repo: https://github.com/tacplus-dev/eventbus.git
-  # stratum: each tenant's, in memory, in its own namespace (operator.yaml's
-  # stratum_members), restoring from redo (#3). 0.2.5 calls redo as the /system
-  # service, with no tenant route (stratum#54).
+  # Each tenant has three Stratum members with independent persistent journals.
   - name: stratum
     version: "0.2"
     repo: https://github.com/tacplus-dev/stratum.git
@@ -63,12 +61,6 @@ services:
   - name: pigeonhost
     version: "0.1"
     repo: https://github.com/tacplus-dev/pigeon.git
-  # redo: the durability of every tenant's Stratum (stratum appends to it), one
-  # /system instance in the platform namespace, not in the restore tenant (#3;
-  # redo#19, operator#57: Jody, 2026-11-07); the operator renders its Config.
-  - name: redo
-    version: "0.2"
-    repo: https://github.com/tacplus-dev/redo.git
   # Kernel grants directory reads to the operator through its state import.
   # The operator image still uses its dedicated build and deployment.
   - name: operator

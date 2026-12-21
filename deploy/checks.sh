@@ -7,8 +7,8 @@
 #
 #   deploy/checks.sh pods          # every pod of the fleet's platform namespace Ready, and
 #                                  # each of its Deployments and StatefulSets with its replicas Ready
-#   deploy/checks.sh tenant-pods   # the same in each tenant namespace (people's and
-#                                  # restore's too), each namespace's pods named
+#   deploy/checks.sh tenant-pods   # the same in each tenant namespace (including
+#                                  # restore's), each namespace's pods named
 #   deploy/checks.sh cert          # the gateway serves a publicly trusted certificate
 #                                  # for the host, valid for CERT_MIN_DAYS (14) more days
 #   deploy/checks.sh jwks          # OIDC discovery names the host as issuer; its JWKS has keys
@@ -133,16 +133,15 @@ check_workloads() {
   good "$check: every workload has its replicas Ready in $ns: $(jq -r 'map("\(.name) \(.ready)/\(.want)") | join(", ")' <<<"$json")"
 }
 
-# Each tenant namespace of operator.yaml, people's and restore's (deploy/namespaces.sh): each tenant's Stratum,
-# doppelganger and tenantecho, people's Stratum. Restore's runs nothing since redo is one /system instance in the
-# platform namespace (tacplus-dev/operator#57), so it may be empty; a pod there is checked like any.
+# Each tenant namespace of operator.yaml and restore's (deploy/namespaces.sh): each tenant's Stratum,
+# doppelganger and tenantecho. The restore namespace may be empty; a pod there is checked like any.
 check_tenant_pods() {
   local ns restore
   restore=$namespace-00000002
   while read -r ns; do
     [ "$ns" != "$namespace" ] || continue
     if [ "$ns" = "$restore" ]; then
-      check_pods tenant-pods "$ns" "nothing runs there since redo moved to the platform namespace"
+      check_pods tenant-pods "$ns" "nothing runs there in the reserved restore namespace"
     else check_pods tenant-pods "$ns"; fi
   done < <("$here/deploy/namespaces.sh")
 }

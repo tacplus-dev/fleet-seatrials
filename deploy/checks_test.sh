@@ -9,7 +9,7 @@
 # IdP, and a routing policy that sends a claim to the wrong tenant. The pods
 # check reads the platform namespace operator.yaml names (deploy/namespaces.sh,
 # #4), the one the deploy account may read; tenant-pods reads each tenant
-# namespace's (people's and restore's too, #85), and fails, saying so, where
+# namespace's (restore's too, #85), and fails, saying so, where
 # the deploy account may not. Both count no finished pod: a Job's that
 # Succeeded, or one Failed that its controller has replaced, which they name (#96).
 # Both require each Deployment and StatefulSet to have the replicas it wants Ready, not
@@ -23,7 +23,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin" "$work/http"
 platform=$("$here/namespaces.sh" platform)
-alpha=$platform-741kqltx beta=$platform-ewqybj38 people=$platform-00000001 restore=$platform-00000002
+alpha=$platform-741kqltx beta=$platform-ewqybj38 restore=$platform-00000002
 
 # kubectl answers for the platform namespace, and for a tenant namespace only
 # where STUB_TENANTS holds its pods: elsewhere the deploy account is forbidden,
@@ -109,7 +109,7 @@ workloads() { jq -s '{kind: "List", items: .}'; }
 { workload StatefulSet kernel0 1 1; workload Deployment tenantecho 1 2; } | workloads > "$work/workloads-surge.json"
 
 # The tenant namespaces' pods: each tenant's Stratum, doppelganger and
-# tenantecho, people's Stratum, nothing in restore's.
+# tenantecho, nothing in restore's.
 mkdir -p "$work/tenants-ok" "$work/tenants-bad" "$work/tenants-empty" "$work/tenants-forbidden"
 for t in alpha:"$alpha" beta:"$beta"; do
   { pod "${t#*:}" "stratum-${t%%:*}-0" Running True; pod "${t#*:}" doppelganger-7d9f-x2 Running True
@@ -117,8 +117,6 @@ for t in alpha:"$alpha" beta:"$beta"; do
   { workload StatefulSet "stratum-${t%%:*}" 1 1; workload Deployment doppelganger 1 1; workload Deployment tenantecho 1 1; } |
     workloads > "$work/tenants-ok/${t#*:}.workloads.json"
 done
-pod "$people" stratum-people-0 Running True | jq -s '{items: .}' > "$work/tenants-ok/$people.json"
-workload StatefulSet stratum-people 1 1 | workloads > "$work/tenants-ok/$people.workloads.json"
 echo '{"items": []}' > "$work/tenants-ok/$restore.json"
 echo '{"kind": "List", "items": []}' > "$work/tenants-ok/$restore.workloads.json"
 cp "$work/tenants-ok/"* "$work/tenants-bad/"
@@ -131,7 +129,7 @@ cp "$work/tenants-ok/"* "$work/tenants-empty/"
 echo '{"items": []}' > "$work/tenants-empty/$beta.json"
 { workload StatefulSet stratum-beta 1 null; workload Deployment doppelganger 1 null; workload Deployment tenantecho 1 null; } |
   workloads > "$work/tenants-empty/$beta.workloads.json"
-cp "$work/tenants-ok/$platform-"* "$work/tenants-forbidden/"; rm "$work/tenants-forbidden/$people."*json
+cp "$work/tenants-ok/$platform-"* "$work/tenants-forbidden/"; rm "$work/tenants-forbidden/$beta."*json
 # The deploy account reads the pods but not the Deployments and StatefulSets (deploymentproxy's reader Role).
 mkdir -p "$work/tenants-pods-only" "$work/tenants-stratum-gone"
 cp "$work/tenants-ok/"* "$work/tenants-pods-only/"; rm "$work/tenants-pods-only/"*.workloads.json
@@ -253,7 +251,6 @@ run "pods: a pod not Ready and its workload short both said" fail "statefulset/k
 run "tenant-pods: a tenant's pods all Ready, named in its namespace" pass \
   "tenant-pods: all 3 Ready in $alpha: doppelganger-7d9f-x2, stratum-alpha-0, tenantecho-5c4b-q8" tenant-pods
 run "tenant-pods: the other tenant's" pass "all 3 Ready in $beta: doppelganger-7d9f-x2, stratum-beta-0, tenantecho-5c4b-q8" tenant-pods
-run "tenant-pods: people's" pass "all 1 Ready in $people: stratum-people-0" tenant-pods
 run "tenant-pods: restore's runs nothing, and says so" pass "tenant-pods: none in $restore (nothing runs there" tenant-pods
 run "tenant-pods: the platform namespace is not among them" pass "" tenant-pods -- STUB_PODS=/nonexistent
 run "tenant-pods: one not Ready" fail "FAIL tenant-pods: not Ready in $alpha:" tenant-pods -- STUB_TENANTS="$work/tenants-bad"
@@ -277,7 +274,7 @@ run "tenant-pods: a namespace whose only pods are Failed has none" fail \
 run "tenant-pods: and names them" fail \
   "terminated, not counted: $beta/doppelganger-684f859f64-p46bv (Failed, Evicted)" tenant-pods -- STUB_TENANTS="$work/tenants-only-failed"
 run "tenant-pods: a namespace the deploy account may not read" fail \
-  "FAIL tenant-pods: $people: the deploy account may not read its pods" tenant-pods -- STUB_TENANTS="$work/tenants-forbidden"
+  "FAIL tenant-pods: $beta: the deploy account may not read its pods" tenant-pods -- STUB_TENANTS="$work/tenants-forbidden"
 run "tenant-pods: says the API server's refusal" fail 'cannot list resource "pods"' tenant-pods -- STUB_TENANTS="$work/tenants-forbidden"
 run "tenant-pods: each tenant's workloads have their replicas Ready" pass \
   "every workload has its replicas Ready in $alpha: deployment/doppelganger 1/1, deployment/tenantecho 1/1, statefulset/stratum-alpha 1/1" tenant-pods
@@ -339,7 +336,7 @@ run "env: missing tenant pods refused" fail "env: no pods found in $beta" env --
 cp -R "$work/tenants-ok" "$work/tenants-env"
 jq '.items[0].spec.containers[0].env = [{name:"TENANT_CONFIG",value:"SEKRIT"}]' "$work/tenants-ok/$beta.json" > "$work/tenants-env/$beta.json"
 run "env: tenant configuration is refused" fail "stratum-beta-0/app: TENANT_CONFIG" env -- STUB_TENANTS="$work/tenants-env"
-run "env: unreadable people namespace fails" fail "pods cannot be read in $people" env -- STUB_TENANTS="$work/tenants-forbidden"
+run "env: unreadable beta namespace fails" fail "pods cannot be read in $beta" env -- STUB_TENANTS="$work/tenants-forbidden"
 run "all: earlier readiness failure does not skip tenant env" fail "stratum-beta-0/app: TENANT_CONFIG" all -- STUB_PODS="$work/pods-bad.json" STUB_TENANTS="$work/tenants-env"
 cp "$work/tenants-ok/$beta.json" "$work/tenants-env/$beta.json"
 jq '.items[0].spec.containers[0].envFrom = [{configMapRef:{name:"config"}}]' "$work/tenants-ok/$beta.json" > "$work/tenants-env/$restore.json"
@@ -377,15 +374,15 @@ run "env: envFrom is refused: no allowlist bounds its keys" fail "oauth0-c/app: 
 # Runtime tuning belongs only on the matching workload containers.
 { envpod kernel-0 '{"name":"kernel","env":[{"name":"JDK_JAVA_OPTIONS","value":"-Xmx512m -Xms128m -XX:+UseContainerSupport"}]}'
   envpod eventbus0-a '{"name":"eventbus0","env":[{"name":"JDK_JAVA_OPTIONS","value":"-Xmx1024m -XX:+UseContainerSupport"}]}'
-  envpod redo-0 '{"name":"redo","env":[{"name":"GOMEMLIMIT","value":"400MiB"}]}'
+  envpod stratum-alpha-0 '{"name":"stratum-alpha","env":[{"name":"JDK_JAVA_OPTIONS","value":"-Xmx1024m -XX:+UseContainerSupport"}]}'
 } | jq -s '{items:.}' > "$work/pods-memory.json"
 run "env: allow the configured runtimes" pass \
   "ok   env: every container's env is within the allowlist (SECRETS_PATH and scoped runtime memory) in $platform" env -- STUB_PODS="$work/pods-memory.json"
 jq '.items[0].spec.containers[0].env[0].value += " -Dtest=extra"' "$work/pods-memory.json" > "$work/pods-memory-extra.json"
 run "all: includes runtime environment validation" fail "kernel-0/kernel: JDK_JAVA_OPTIONS" all -- STUB_PODS="$work/pods-memory-extra.json"
 run "env: refuse extra JVM flags" fail "kernel-0/kernel: JDK_JAVA_OPTIONS" env -- STUB_PODS="$work/pods-memory-extra.json"
-jq '.items[2].spec.containers[0].env[0].value = "unbounded"' "$work/pods-memory.json" > "$work/pods-memory-go.json"
-run "env: refuse non-MiB Go limits" fail "redo-0/redo: GOMEMLIMIT" env -- STUB_PODS="$work/pods-memory-go.json"
+envpod redo-0 '{"name":"redo","env":[{"name":"GOMEMLIMIT","value":"400MiB"}]}' | jq -s '{items:.}' > "$work/pods-memory-go.json"
+run "env: refuse the retired Go runtime setting" fail "redo-0/redo: GOMEMLIMIT" env -- STUB_PODS="$work/pods-memory-go.json"
 envpod redo-0 '{"name":"redo","env":[{"name":"GOMEMLIMIT","valueFrom":{"secretKeyRef":{"name":"unexpected"}}}]}' |
   jq -s '{items:.}' > "$work/pods-memory-source.json"
 run "env: refuse a memory limit from another source" fail \
