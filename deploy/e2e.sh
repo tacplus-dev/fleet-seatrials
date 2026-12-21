@@ -26,7 +26,7 @@
 # E2E_TIMEOUT seconds (600) each. They see the job's environment: SEATRIALS_HOST,
 # E2E_CONFIGS (the configs/ directory `schematic-operator generate` wrote), kubectl's
 # context. Like every check here they print no secret. Exit status: 0 passed (some
-# may wait), 1 an item failed, 2 the manifest is wrong.
+# may wait), 1 an item failed or a requested report could not be written, 2 the manifest is wrong.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 manifest=${E2E_MANIFEST:-$here/deploy/e2e.yaml}
@@ -68,10 +68,10 @@ indent() { [ -z "$1" ] || sed 's/^/         /' <<<"$1"; }
 # result ITEM STATUS OUTPUT REASON: the item's line of E2E_RESULTS.
 result() {
   [ -z "$results" ] || jq -c --arg status "$2" --arg output "$3" --arg reason "$4" \
-    '{name, what, owner, status: $status, output: $output, reason: $reason}' <<<"$1" >> "$results.lines"
+    '{name, what, owner, status: $status, output: $output, reason: $reason}' <<<"$1" >> "$results.lines" || exit 1
 }
 
-[ -z "$results" ] || : > "$results.lines"
+[ -z "$results" ] || : > "$results.lines" || exit 1
 passed=0 failed=0 waiting=0 cases=""
 n=$(jq length <<<"$items")
 for ((i = 0; i < n; i++)); do
@@ -111,7 +111,10 @@ done
 echo "e2e: $passed passed, $failed failed, $waiting waiting"
 if [ -n "$junit" ]; then
   printf '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites><testsuite name="e2e" tests="%d" failures="%d" skipped="%d">%s</testsuite></testsuites>\n' \
-    "$n" "$failed" "$waiting" "$cases" > "$junit"
+    "$n" "$failed" "$waiting" "$cases" > "$junit" || exit 1
 fi
-if [ -n "$results" ]; then jq -s . "$results.lines" > "$results" && rm -f "$results.lines"; fi
+if [ -n "$results" ]; then
+  jq -s . "$results.lines" > "$results" || exit 1
+  rm -f "$results.lines"
+fi
 [ "$failed" = 0 ]

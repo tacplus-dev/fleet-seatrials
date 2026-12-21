@@ -165,6 +165,14 @@ tacplus_commit=$(printf 'a%.0s' {1..40})
 check "set: fleet.lock's services, commit and version" "$(run set)" \
   "$(printf 'kernel %s 0.1.0\npigeonhost %s 0.1.0' "${c1[kernel]}" "${c1[pigeon]}")"
 
+# The job keeps only version identifiers beside the functional report.
+git -C "$tree" init -q && git -C "$tree" commit -q --allow-empty -m fleet
+check "pins: only the fleet, compiler and service versions" "$(run pins)"   "$(printf 'fleet %s\ntacplus %s\n%s' "$(git -C "$tree" rev-parse HEAD)" "$(yq -r .tacplus_commit "$tree/images/pins.yaml")" "$(run set)")"
+if (echo 'services: []' > "$tree/fleet.lock"; run pins >/dev/null); then
+  fail "pins: accepted an empty service set"
+else ok "pins: refuses an empty service set"; fi
+lock "${c1[kernel]}" 0.1.0 "${c1[pigeon]}" 0.1.0
+
 # deployed: nothing before the first apply; a cluster it cannot read fails.
 reset
 out=$(run deployed); rc=$?

@@ -77,6 +77,10 @@ check "no job but test runs deploy/tenant-settings.sh" \
     join("\n") | contains("deploy/tenant-settings.sh")) | .key] == ["test"]'
 check "test publishes the suite's JUnit report, failed or not" \
   '.test.artifacts.when == "always" and (.test.artifacts.reports.junit | tostring | test("e2e"))'
+check "test preserves fleet and service pins alongside results even on failure" \
+  '.test.artifacts.when == "always" and (.test.artifacts.paths | contains(["e2e.json", "e2e-pins.txt"]))
+   and (.test.script | join("\n") | contains("ci_heads && ci/releases.sh pins >")
+     and contains("e2e-pins.txt\" || exit"))'
 # When test fails, the fleet's pods at the end of its log (#140): after_script, which runs whatever happened, in a
 # shell of its own, runs deploy/diagnose.sh only when CI_JOB_STATUS is failed, signed in again as the deploy
 # account (no key material: no ci_crypto), and its exit is always 0 (ci/lib_test.sh runs it).

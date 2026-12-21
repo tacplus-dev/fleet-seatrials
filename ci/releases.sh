@@ -22,6 +22,7 @@
 # platform namespace (data key `set`).
 #
 #   ci/releases.sh set        # the set this checkout applies: fleet.lock's services
+#   ci/releases.sh pins       # intended fleet, compiler and service versions for the test report
 #   ci/releases.sh deployed   # the deployed set; nothing before the first apply
 #   ci/releases.sh plan       # every service's main release record read and checked (the releases job)
 #   ci/releases.sh guard      # refuses unless `set` is no older than `deployed`, every service (apply)
@@ -74,13 +75,28 @@ configmap=seatrials-releases
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-usage() { echo "usage: ci/releases.sh set | deployed | plan | guard | record | heads" >&2; exit 2; }
+usage() { echo "usage: ci/releases.sh set | pins | deployed | plan | guard | record | heads" >&2; exit 2; }
 
 # lock_services: "<service> <repo> <commit> <version>" a line, fleet.lock's services in order.
 lock_services() {
   yq -r '.services[] | [.name, .repo, .commit, .version] | join(" ")' "$here/fleet.lock"
 }
 set_of_lock() { lock_services | awk '{ print $1, $3, $4 }'; }
+# Intended inputs after ci_heads, not a claim about the installed fleet.
+pins() {
+  local compiler
+  compiler=$(yq -er '.tacplus_commit' "$here/images/pins.yaml")
+  [[ "$compiler" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid compiler pin" >&2; return 1; }
+  set_of_lock > "$tmp/set"
+  awk 'NF != 3 || $1 !~ /^[a-zA-Z0-9_.-]+$/ || length($2) != 40 || $2 !~ /^[0-9a-f]+$/ ||
+       $3 !~ /^[a-zA-Z0-9_.+-]+$/ { exit 1 }
+       END { if (!NR) exit 1 }' "$tmp/set" ||
+    { echo "missing or invalid service pins" >&2; return 1; }
+  git -C "$here" log -1 --format='fleet %H'
+  echo "tacplus $compiler"
+  cat "$tmp/set"
+}
+
 namespace() { "$here/deploy/namespaces.sh" platform; }
 
 deployed() {
@@ -308,6 +324,7 @@ record() {
 
 case "${1:-}" in
   set) set_of_lock ;;
+  pins) pins ;;
   deployed) deployed ;;
   plan) heads_run "the main releases are its heads, read by ci/heads.sh, not rolled to" || plan ;;
   guard) heads_run "its set is a trial, not checked against the deployed one" || guard ;;

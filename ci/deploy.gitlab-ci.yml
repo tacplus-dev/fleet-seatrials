@@ -468,7 +468,8 @@ test:
   resource_group: seatrials
   script:
     - |
-      cd src && source ci/lib.sh && ci_heads && ci_gcp && ci_crypto pinned && ci_cert && ci_crypto root && ci_kube && ci_test_idp_seeds pinned || exit
+      cd src && source ci/lib.sh && ci_heads && ci/releases.sh pins > "$CI_PROJECT_DIR/e2e-pins.txt" || exit
+      ci_gcp && ci_crypto pinned && ci_cert && ci_crypto root && ci_kube && ci_test_idp_seeds pinned || exit
       export SCHEMATIC_OPERATOR_DIR=$PWD/deploy/bootstrap
       export SCHEMATIC_LOCAL_IMAGES=$REGISTRY
       bin/schematic-operator generate >/dev/null
@@ -487,7 +488,7 @@ test:
   # result with its owner, for the heads run's report (#112).
   artifacts:
     when: always
-    paths: [e2e.json]
+    paths: [e2e.json, e2e-pins.txt]
     reports:
       junit: e2e.xml
 
