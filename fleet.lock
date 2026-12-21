@@ -169,11 +169,11 @@ services:
       fleet_built_by: images-source
     - name: operator
       id: 47
-      version: main-fac65f9c1182
+      version: main-e796bb6e4b14
       repo: https://github.com/tacplus-dev/operator.git
-      commit: fac65f9c1182096dd6cf302640e5c30e4ba7e227
+      commit: e796bb6e4b1456e92c331aea11bf56ddf4bb89b7
       contract: https://github.com/tacplus-dev/operator.git
-      contract_commit: fac65f9c1182096dd6cf302640e5c30e4ba7e227
+      contract_commit: e796bb6e4b1456e92c331aea11bf56ddf4bb89b7
       depends:
         - kernel
         - oauth
