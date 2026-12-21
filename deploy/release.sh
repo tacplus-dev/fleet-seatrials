@@ -6,7 +6,9 @@ set -euo pipefail
 yq -o=json "." deploy/bootstrap/services/kernel.yaml | jq -ef deploy/trace-roles.jq >/dev/null
 yq -e '.disable_trace_propagation == true' deploy/bootstrap/services/gateway.yaml >/dev/null
 expected=$(yq -o=json 'explode(.) | .tests[].name' deploy/e2e.yaml | jq -sc 'sort')
-jq -e --argjson expected "$expected" '
+jq -se --argjson expected "$expected" '
+  select(length == 1) | .[0] |
+  type == "array" and
   (map(.name) | sort) == $expected and
   all(.[]; .status == "passed" or
     (.status == "waiting" and (.name == "trace/two-terminal" or .name == "trace/nothing-retained")))

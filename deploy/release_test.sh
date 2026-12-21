@@ -20,6 +20,13 @@ report=$(mktemp)
 trap 'rm -f "$report"' EXIT
 yq -o=json 'explode(.) | .tests' deploy/e2e.yaml | jq 'map({name,status:"passed"})' >"$report"
 deploy/release.sh "$report"
+# A later success must never hide an earlier failed sign-in.
+if jq 'map(if .name=="signin/microsoft-session" then .status="failed" else . end), .' "$report" | deploy/release.sh -; then
+  echo "accepted a failed report followed by a passing one"; exit 1
+fi
+if jq 'INDEX(.name)' "$report" | deploy/release.sh -; then
+  echo "accepted an object instead of a report array"; exit 1
+fi
 jq 'map(if .name=="release/trace-disabled" then .name="release/trace-denied" else . end)' "$report" |
   if deploy/release.sh -; then echo "accepted a watch-only report"; exit 1; fi
 if jq 'map(select(.name!="release/trace-disabled"))' "$report" | deploy/release.sh -; then
@@ -30,7 +37,7 @@ for status in failed skipped; do
     echo "accepted $status release/trace-disabled"; exit 1
   fi
 done
-for item in stratum/durability-levels doppelganger/personal-context release/trace-disabled signin/google-session; do
+for item in stratum/durability-levels doppelganger/personal-context release/trace-disabled signin/google-session signin/microsoft-session; do
   jq --arg item "$item" 'map(if .name==$item then .status="waiting" else . end)' "$report" |
     if deploy/release.sh -; then echo "accepted waiting $item"; exit 1; fi
 done
