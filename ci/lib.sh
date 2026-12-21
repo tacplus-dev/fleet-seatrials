@@ -108,7 +108,7 @@ ci_pinned_version() {
   printf '%s' "$version"
 }
 
-# Stage the private installation ID only in this job's bootstrap. Preserve
+# Stage the logical cluster ID only in this job's bootstrap. Preserve
 # the public source for cleanup even if validation fails.
 ci_uniconfig() {
   local kernel=$fleet/deploy/bootstrap/services/kernel.yaml
@@ -118,6 +118,10 @@ ci_uniconfig() {
   fi
   [ -f "${FLEET_CLUSTER_ID_FILE:-}" ] && [ -s "$FLEET_CLUSTER_ID_FILE" ] ||
     { echo "refused: missing or invalid services.kernel.cluster_id" >&2; return 1; }
+  # The checkout cannot attest the installer's binding to the replacement or fresh PV.
+  yq --yaml-fix-merge-anchor-to-spec -o=json 'explode(.)' "$kernel" 2>/dev/null |
+    jq -es 'length == 1 and (.[0] | type == "object" and (has("installation") | not))' >/dev/null 2>&1 ||
+    { echo "refused: unexpected services.kernel.installation or invalid Kernel source" >&2; return 1; }
   ( umask 077
     yq '.cluster_id = load_str(strenv(FLEET_CLUSTER_ID_FILE))' "$kernel" > "$ci_tmp/kernel.yaml" 2>/dev/null
   ) || { echo "refused: cannot stage services.kernel.cluster_id" >&2; return 1; }

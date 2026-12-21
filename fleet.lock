@@ -7,11 +7,11 @@ registries:
 services:
     - name: kernel
       id: 8
-      version: main-6017bbebe664
+      version: main-030416b1e7b2
       repo: https://github.com/tacplus-dev/kernel.git
-      commit: 6017bbebe664c4e75d4984991a2ba9ef0716df43
+      commit: 030416b1e7b21e14613051622ef799c8792ae09b
       contract: https://github.com/tacplus-dev/kernel.git
-      contract_commit: 6017bbebe664c4e75d4984991a2ba9ef0716df43
+      contract_commit: 030416b1e7b21e14613051622ef799c8792ae09b
       depends:
         - opa
         - oauth
@@ -169,11 +169,11 @@ services:
       fleet_built_by: images-source
     - name: operator
       id: 47
-      version: main-e2d97bb19a10
+      version: main-fb1a429e6869
       repo: https://github.com/tacplus-dev/operator.git
-      commit: e2d97bb19a101bc3e8fb33d7aeccc80d021a19f7
+      commit: fb1a429e68699c7225c769955a2483067767b67e
       contract: https://github.com/tacplus-dev/operator.git
-      contract_commit: e2d97bb19a101bc3e8fb33d7aeccc80d021a19f7
+      contract_commit: fb1a429e68699c7225c769955a2483067767b67e
       depends:
         - kernel
         - oauth

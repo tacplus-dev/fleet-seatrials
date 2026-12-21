@@ -51,7 +51,7 @@ case "$mode" in
 esac
 : "${FLEET_APPLE_KEY_P8:?no FLEET_APPLE_KEY_P8: the file variable holding the Sign in with Apple .p8 key}"
 
-# Both jobs must stage the same private installation ID in the fleet workspace.
+# Both jobs must stage the same logical cluster ID in the fleet workspace.
 # KernelSourceConfig is editable YAML. The operator accepts an omitted ID,
 # but the kernel refuses to start with one missing, padded or over 128 bytes.
 yq -o=json '.cluster_id' "$dir/services/kernel.yaml" 2>/dev/null |
