@@ -47,8 +47,8 @@ jq -n '{metadata: {name: "eventbus0-y", uid: "uid-eventbus0-y", resourceVersion:
 jq -n '{metadata: {name: "gateway0-z", uid: "uid-gateway0-z", resourceVersion: "123"}, status: {phase: "Pending", containerStatuses: []},
         spec: {volumes: [{name: "data", persistentVolumeClaim: {claimName: "gateway0-data"}}]}}' > "$work/pods/gateway0-z"
 jq -n '{items: [{metadata: {name: "data-other-0", uid: "uid-data-other-0", resourceVersion: "123"}, spec: {volumeName:"previous-data"}, status: {phase: "Bound"}},
-                {metadata: {name: "eventbus0-data", uid: "uid-eventbus0-data", resourceVersion: "123"}, spec: {}, status: {phase: "Pending"}},
-                {metadata: {name: "gateway0-data", uid: "uid-gateway0-data", resourceVersion: "123"}, spec: {}, status: {phase: "Pending"}}]}' > "$work/claims.json"
+                {metadata: {name: "eventbus0-data", uid: "uid-eventbus0-data", resourceVersion: "123"}, spec: {accessModes: ["ReadWriteOnce"], storageClassName: "hyperdisk-balanced"}, status: {phase: "Pending"}},
+                {metadata: {name: "gateway0-data", uid: "uid-gateway0-data", resourceVersion: "123"}, spec: {accessModes: ["ReadWriteOnce"], storageClassName: "hyperdisk-balanced"}, status: {phase: "Pending"}}]}' > "$work/claims.json"
 jq -n '{items: [{reason: "ProvisioningFailed", message: "failed to provision volume with StorageClass \"hyperdisk-balanced\": rpc error: code = InvalidArgument desc = disk size 2 GiB is below the minimum",
                  involvedObject: {kind: "PersistentVolumeClaim", name: "eventbus0-data", uid: "uid-eventbus0-data"}},
                 {reason: "ProvisioningFailed", message: "an old refusal", involvedObject: {kind: "PersistentVolumeClaim", name: "data-other-0", uid: "uid-data-other-0"}}]}' > "$work/claim-events.json"
@@ -133,7 +133,11 @@ run "$work/claim-events.json"
 [ "$rc" = 0 ] && [ -z "$(deleted)" ] && [[ "$out" == *"no eligible refused claims"* ]] &&
   ok "no retry when PVC protection is absent" || fail "unprotected: [$(deleted)]"
 
-for change in '.spec.volumeName = "existing"' '.spec.dataSource = {}' '.spec = null' '.metadata.resourceVersion = null' '.status.phase = "Bound"'; do
+# Installer and member claims have independent ownership. A volume selector
+# or a missing storage class leaves the provisioning source uncertain.
+for change in '.spec.accessModes = ["ReadWriteOncePod"]' '.spec.accessModes = null' \
+    '.spec.selector = {matchLabels:{store:"existing"}}' '.spec.storageClassName = ""' '.spec.storageClassName = null' \
+    '.spec.volumeName = "existing"' '.spec.dataSource = {}' '.spec = null' '.metadata.resourceVersion = null' '.status.phase = "Bound"'; do
   jq "(.items[] | select(.metadata.name == \"eventbus0-data\")) |= ($change)" "$work/original.json" > "$work/claims.json"
   run "$work/claim-events.json"
   [ "$rc" = 0 ] && [ -z "$(deleted)" ] && ok "preserved $change" || fail "ambiguous $change: [$(deleted)] rc=$rc"
