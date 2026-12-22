@@ -75,7 +75,7 @@ The cutover's order and the grants still to come are in
   build image of the fleet's line), is pinned by digest (#57). There is no `ci/tacplus` image: tacplus has
   published none since 2.4 (tacplus-dev/tacplus#193), so the build image builds tacplus from source at the
   pinned commit, stamped as `ci/tools.sh` stamps `bin/tacplus` (#65).
-- `deploy/` — `build-operator.sh` (this fleet's operator from the library against build/proto), `init.sh`
+- `deploy/` — `build-operator.sh` (this fleet's operator and fresh installer from the library against build/proto), `init.sh`
   (CA and cluster PKI, once, by hand), `init-secrets.sh` (the pipeline's: the CA and cluster PKI, and the root
   credential, generated once into Secret Manager), `client-steps.sh` (the tenants, as that root credential), `provider-inputs.sh` (provider credentials from the pipeline's
   variables and Secret Manager), `google-client.sh` (Google's client, checked with Google), `diff.sh` (what an apply would change, by name), `apply.sh`
@@ -154,7 +154,8 @@ never restarted no longer applies: there is nothing left to restart. The first t
    and prints only its public pair, the `root_cred_pairs` entry (`root_cred_pairs:` and one `- {...}` line).
 2. A commit puts that entry in `deploy/bootstrap/operator.yaml` in place of the one in `root_cred_pairs`.
 3. The pipeline up to diff, then the [fresh install](docs/deploy-pipeline.md#the-fresh-install). `apply` refuses
-   until then, and the ordinary deploys after it, which step 4 needs, wait on tacplus-dev/operator#98.
+   until then. The first `apply` after it, which step 4 needs, is to have the operator take the installed release over; that
+   has not run on a cluster yet.
 4. The manual `client-steps` job (`deploy/client-steps.sh`), as the root credential: first check all tenant IDs in
    `operator.yaml` against `tenant list /tenants`. For each existing tenant, a fresh pair `ci-<t>` is made and
    installed in place of its earlier one (`tenant cred --replace`), then `login` and `ping` with it, which the

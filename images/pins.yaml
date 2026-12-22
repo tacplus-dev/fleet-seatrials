@@ -26,8 +26,9 @@
 # SERVICE_ADVERTISE_HOST and advertised its bare hostname: the tenant pods crash-looped and the platform ones
 # were unreachable from a tenant namespace in the first deploy of the mains (tacplus-dev/tacplus#1169).
 # Before it ee60476 (tacplus-dev/operator#86): an operator that a kernel refuses the read of its tenant records
-# (PermissionDenied: no fleet-seatrials kernel's contract names the operator as an importer of
-# kernel.ConfigState) upgrades the release with operator.yaml's tenants alone instead of waiting forever,
+# (PermissionDenied: no kernel's contract then named the operator as an importer of them; it now reads
+# kernel.TenantDirectoryState, which the locked kernel exports to it) upgrades the release with
+# operator.yaml's tenants alone (a fresh installation's it leaves as installed) instead of waiting forever,
 # which the first deploy of the mains did (tacplus-dev/tacplus#1169). Before it 0ccea54, whose pkg/helm/generator.go mounts each pod's bootstrap at /etc/tacplus/bootstrap.yaml too
 # (bootstrapConfigPath, tacplus-dev/operator#78): a chassis of tacplus 2.7 or later reads it there, and
 # boots without config otherwise (#115). Before it ae399c0 (operator#61, part 5, tacplus-dev/operator#66),
@@ -72,7 +73,9 @@ tacplus_version: v2.8.0-seatrials-main
 # operator 692ba2e (2026-12-21, on tacplus 67ac365c): preserve tenant declarations in Kernel when rendering fresh workloads.
 # operator a2fff1b (2026-12-21, on tacplus 67ac365c): tolerate the ARM64 taint on fresh installation pods.
 # operator 5ca0f8c (2026-12-21, on tacplus 67ac365c): hand off a verified fresh installation to Helm under installer ownership.
-operator_commit: 5ca0f8c5a4ab5b58bec7aac86af35bf9eea2bc98
+# operator 066b363 (2026-12-22, on tacplus 67ac365c): the in-cluster operator takes over a fresh installation (operator#98);
+# cmd/fresh-install, which deploy/build-operator.sh builds against this fleet's protos.
+operator_commit: 066b363972108783e867da263b2c4960377cce53
 # launcher 50b47a5 (2026-12-11, release v0.1.1): go1.27.5 and x/net v0.64.0 (GO-2026-7037..7052, tacplus#1169).
 # Before it c575e14 (grpc v1.81.1, x/net v0.51.0: launcher#4; its PROPOSALS asked this bump).
 launcher_commit: 50b47a53ac6e3d1612d4a6f536fc83eca91a2dca

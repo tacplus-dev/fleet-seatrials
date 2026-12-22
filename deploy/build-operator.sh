@@ -4,7 +4,9 @@
 #
 # Builds this fleet's operator from the operator library (github.com/tacplus-dev/
 # operator at the pinned commit) against this fleet's merged protos, so the
-# binary knows exactly the services this fleet runs. Output: bin/schematic-operator.
+# binary knows exactly the services this fleet runs. Output: bin/schematic-operator,
+# for this machine, and bin/fresh-install, the installer of an empty cluster
+# (docs/deploy-pipeline.md, The fresh install), for the arm64 nodes its job runs on.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 commit=$(sed -n 's/^operator_commit: *//p' "$here/images/pins.yaml")
@@ -22,5 +24,9 @@ cp "$src/proto/services/uniconfig.proto" "$work/proto/services/"
   && "$tacplus" build --src "$work/proto" >/dev/null \
   && go generate ./pkg/bootstrap \
   && mkdir -p "$here/bin" \
-  && go build -trimpath -o "$here/bin/schematic-operator" ./cmd/cavalier-operator )
-echo "bin/schematic-operator built from operator ${commit:0:12} against this fleet's protos"
+  && go build -trimpath -o "$here/bin/schematic-operator" ./cmd/cavalier-operator \
+  && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+     go build -trimpath -buildvcs=false -o "$here/bin/fresh-install" ./cmd/fresh-install )
+echo "bin/schematic-operator and bin/fresh-install built from operator ${commit:0:12} against this fleet's protos"
+digest=$(sha256sum "$here/bin/fresh-install" | cut -d' ' -f1)
+echo "bin/fresh-install sha256:$digest"
