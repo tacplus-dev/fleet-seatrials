@@ -14,14 +14,19 @@
 # revision of the release schematic is required too: after an install that
 # stopped between the two, the operator would find no release and make its own.
 # Absent is the API server's answer that there is none. A marker that is
-# initializing, malformed or unreadable is neither, so either request refuses.
+# initializing, malformed or unreadable is neither, so every request refuses.
 # Read-only; kubectl's output is withheld.
+#
+# binding is for a job that assembles the config in either state: established,
+# it prints the marker's installation_id and volume_id as one JSON object, the
+# Kernel source's `installation`; absent, it prints nothing.
 #
 #   deploy/kernel-installation.sh established NS   # deploy/apply.sh
 #   deploy/kernel-installation.sh absent NS        # deploy/install-source.sh
+#   deploy/kernel-installation.sh binding NS       # ci/lib.sh, ci_uniconfig
 set -euo pipefail
 want=${1:-} ns=${2:-}
-[[ "$want" =~ ^(established|absent)$ && -n "$ns" ]] || { echo "usage: $0 established|absent NS" >&2; exit 2; }
+[[ "$want" =~ ^(established|absent|binding)$ && -n "$ns" ]] || { echo "usage: $0 established|absent|binding NS" >&2; exit 2; }
 state=uncertain
 if marker=$(kubectl get configmap kernel-installation -n "$ns" --ignore-not-found -o json 2>/dev/null); then
   if [ -z "$marker" ]; then
@@ -41,8 +46,14 @@ if marker=$(kubectl get configmap kernel-installation -n "$ns" --ignore-not-foun
     state=established
   fi
 fi
-[ "$state" != "$want" ] || exit 0
-if [ "$want" = established ]; then
+case "$want:$state" in
+  established:established | absent:absent | binding:absent) exit 0 ;;
+  binding:established) jq -ce '.data["marker.json"] | fromjson | {installation_id, volume_id}' <<<"$marker"; exit ;;
+esac
+if [ "$want" = binding ]; then
+  echo "refused: the kernel installation in $ns is neither established nor absent (ConfigMap kernel-installation, release schematic);" \
+    "nothing was created or changed: inspect it read-only (docs/deploy-pipeline.md, The fresh install)" >&2
+elif [ "$want" = established ]; then
   echo "refused: no established kernel installation in $ns (ConfigMap kernel-installation, release schematic); nothing was created or changed:" \
     "this pipeline never installs into an empty fleet, run the fresh install first (docs/deploy-pipeline.md, The fresh install)" >&2
 else
