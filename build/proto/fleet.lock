@@ -7,11 +7,11 @@ registries:
 services:
     - name: kernel
       id: 8
-      version: main-d87fcb7b8339
+      version: main-f6da6bddcc1d
       repo: https://github.com/tacplus-dev/kernel.git
-      commit: d87fcb7b833933efaca0c2fbe324de89ef5546b3
+      commit: f6da6bddcc1d6447f8737dc335e0d415e0ea66d6
       contract: https://github.com/tacplus-dev/kernel.git
-      contract_commit: d87fcb7b833933efaca0c2fbe324de89ef5546b3
+      contract_commit: f6da6bddcc1d6447f8737dc335e0d415e0ea66d6
       depends:
         - opa
         - oauth
@@ -202,7 +202,7 @@ gateway:
         - ghcr.io/grpc-ecosystem/grpc-health-probe:v0.4.63@sha256:1d6cc5716f1c80cbcf97d5bc7eef3cd5bd4c7a7b942c0dc4f533dea70dcb5173
     outputs:
         - name: binary
-          sha256: 8b27c41c832d28418220c7c171a07a8a961868457e81c587f3bf3155cf0cc65e
+          sha256: 54ba1def07221cf0a12adbaa7ae2ff7a9fc67e2f4267cdb7d3ad25165366b216
         - name: launcher
           sha256: eb62f061e859e2cf5fbfd4f3207df47ad2f158065f3ba8d793dca01dcb56deff
         - name: webapp
@@ -211,4 +211,4 @@ gateway:
           sha256: cee938efecb312f44e993d302e449c5f2a23b1f84d24cd75841bc40cbf36c3e2
         - name: webapp/tenantecho
           sha256: e45b75e54ee158ec51ad58d4013806f26488ca4b2467a442949eba098ace0a2e
-    image: sha256:816e36cfb37ff829d7b77b8df8908bb0aa8bc6f8be4e57f2b7748c338cecb7f9
+    image: sha256:1794ef673617eaed43455aba244b69c53c47a50472f177d88df59507c26aa310
