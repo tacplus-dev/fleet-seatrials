@@ -2,24 +2,23 @@
 # Copyright (c) 2026 Jody Scott
 # SPDX-License-Identifier: Apache-2.0
 #
-# The e2e test job's tenant test client (#139). Kernel refuses a sign-in into a tenant it holds no settings
-# for (kernel#70); only that tenant's Stratum pushes them to kernel. They come through the authorized tenant
-# API (https://github.com/tacplus-dev/roadmap/blob/main/decisions/tenant-settings-writer-2026-12-08.md,
-# Jody's December 9 clarification), never from generate, apply or client-steps.
+# The test job sets each tenant's sign-in settings (#139). Kernel refuses a sign-in into a tenant it holds none
+# for. It keeps them in the tenant's config on its own disk (kernel#134), so a restarted kernel signs people in
+# without the tenant's Stratum. They come from here, never from generate, apply or client-steps.
 #
-# Root bootstraps the tenant's first admin-T pair once with TenantAdmin.UpdateTenantGrants (#142).
-# Each job reads the same key from Secret Manager. As admin-T the client installs a fresh settings-T
-# pair within the admin's own grants (kernel#35). The writer holds just the exact CREATE, GET and UPDATE
-# tenant slice record grants. Every other pair is sent as read.
-# As that writer the client calls stratum.SliceWriter.CreateTenantSliceRecord, then GetTenantSliceRecord and UpdateTenantSliceRecord
-# on ALREADY_EXISTS. Any number of runs leaves one writer pair and one kernel settings record per tenant.
+# As the fleet's root credential, which the job already holds (ci_crypto root), for each tenant of operator.yaml:
 #
-# The test job does this once before the suite: the two tenant sign-ins and trace/two-terminal's sign-in
-# of ada need it. Writing in a ready check would leave a refused write WAITING and the job green.
+#   seatrials tenant admin /tenants/T admin-T      the tenant's admin pair, once: kernel takes no config without
+#                                                  one. Its key is a secret (ci_crypto admins). Nothing signs in with it here.
+#   seatrials tenant settings /tenants/T FILE      TenantAdmin.UpdateTenantConfig, with the rest of the config as read
+#
+# A run that finds both stored writes nothing. On a fresh install this is what opens sign-in, so a failed write
+# fails the job, after the suite. The sign-in items and trace/two-terminal's sign-in of ada need it: writing in a
+# ready check would leave a refused write WAITING and the job green.
 #
 #   deploy/tenant-settings.sh          # needs bin/seatrials, jq, yq and the credentials from ci_crypto root and admins
 #   deploy/tenant-settings.sh ran      # this job tried the write; the sign-in items may run
-#   deploy/tenant-settings.sh written  # both tenants' writes passed, else the reason they did not
+#   deploy/tenant-settings.sh written  # both tenants' settings are stored, else the reason they are not
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 op=$here/deploy/bootstrap/operator.yaml
@@ -59,47 +58,24 @@ trap 'die "write failed at line $LINENO"' ERR
 [ -s "$home/root.cred.json" ] || die "no root credential in $home/root.cred.json: ci_crypto root places it (the secret fleet-root-cred-seatrials)"
 
 # step ARG...: the client's answer in out. Keep the refusal in this job's marker: a sign-in item that
-# needs the write reports that error, including the grant for the RPC the client actually reached.
+# needs the write reports that error.
 step() {
-  local error grant
-  out=$(seatrials "$@" 2>&1) || {
-    error=$(jq -r '.error // empty' <<<"$out" 2>/dev/null || head -c 300 <<<"$out")
-    if [[ "$error" == *PermissionDenied* ]]; then
-      if [[ "$1 ${2:-}" == "tenant admin" ]]; then
-        [[ "$error" == *"first admin pair once"* ]] ||
-          error+="; kernel bootstraps the first admin pair once; if another key was installed, Jody must decide how to proceed"
-      elif [[ "$1 ${2:-}" == "tenant settings-writer" ]]; then
-        error+="; kernel TenantAdmin.UpdateTenantGrants needs KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS"
-        error+="; the tenant admin's token must cover the old and new entitlements of each changed pair, including STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD, STRATUM_SLICE_WRITER_GET_TENANT_SLICE_RECORD and STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD (kernel#35)"
-      else
-        case "$error" in
-          *CreateTenantSliceRecord*) grant=STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD ;;
-          *GetTenantSliceRecord*) grant=STRATUM_SLICE_WRITER_GET_TENANT_SLICE_RECORD ;;
-          *UpdateTenantSliceRecord*) grant=STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD ;;
-          *) grant= ;;
-        esac
-        [ -z "$grant" ] || error+="; this call needs $grant"
-        error+="; kernel's aud=stratum exchange keeps only grants its compiled catalog knows (kernel built on stratum 31349dc or later), and the gateway's stratum contract must carry SliceWriter"
-      fi
-    fi
-    die "seatrials $* failed: $error"
-  }
+  out=$(seatrials "$@" 2>&1) ||
+    die "seatrials $* failed: $(jq -r '.error // empty' <<<"$out" 2>/dev/null || head -c 300 <<<"$out")"
 }
 
 step login --as root
+step tenant list /tenants
+listed=$out
 tenants=$(yq -er '.tenants[]' "$op") || die "cannot read tenants from $op"
 while IFS= read -r tenant; do
-  name=settings-$tenant
   tid=$(tenant="$tenant" yq -er '.tenant_ids[strenv(tenant)]' "$op") && [ -n "$tid" ] || die "$tenant: no tid in $op"
+  got=$(jq -r --arg name "$tenant" '[.tenants[]? | select(.name == $name) | .tid] | join(" ")' <<<"$listed")
+  [ "$got" = "$tid" ] || die "$tenant: kernel lists tid ${got:-none}, operator.yaml names $tid"
   admin=admin-$tenant
   [ -s "$home/$admin.cred.json" ] ||
     die "no credential in $home/$admin.cred.json: ci_crypto admins reads the secret ${FLEET_ADMIN_CRED_SECRET_PREFIX:-fleet-admin-cred}-$tenant-seatrials"
   step tenant admin "/tenants/$tenant" "$admin"
-  step login --as "$admin"
-  step tenant settings-writer --as "$admin" "/tenants/$tenant" "$name"
-  step login --as "$name"
-  got=$(jq -r '.tid // empty' <<<"$out")
-  [ "$got" = "$tid" ] || die "$tenant: login --as $name returned tid ${got:-none}, operator.yaml names $tid"
 
   oauth=$here/deploy/bootstrap/tenants/$tenant/oauth.yaml
   providers=$({ yq -o=json '.claim_matchers // []' "$oauth" | jq -ce '
@@ -112,12 +88,11 @@ while IFS= read -r tenant; do
     | unique | if length == 0 then error("no providers") else . end'; } 2>&1) ||
     die "$tenant: $oauth: $providers"
 
-  file=$home/$name.json
+  file=$home/settings-$tenant.json
   jq -n --argjson signin "$signin" --argjson providers "$providers" '{signin:($signin + {providers:$providers})}' > "$file"
-  step tenant settings --as "$name" --tenant "$tid" "$file"
-  revision=$(jq -r '.revision // empty' <<<"$out")
-  [[ "$revision" =~ ^[1-9][0-9]*$ ]] || die "$tenant ($tid): seatrials tenant settings returned revision ${revision:-none}, want a positive revision"
-  written=$(jq -r .written <<<"$out"); durability=$(jq -r .durability <<<"$out")
-  echo "tenant-settings: $tenant ($tid): providers $(jq -r 'join(", ")' <<<"$providers"), $written at revision $revision ($durability)"
+  step tenant settings "/tenants/$tenant" "$file"
+  written=$(jq -r '.written // empty' <<<"$out")
+  [[ "$written" =~ ^(updated|unchanged)$ ]] || die "$tenant ($tid): seatrials tenant settings answered written ${written:-none}, not updated or unchanged"
+  echo "tenant-settings: $tenant ($tid): providers $(jq -r 'join(", ")' <<<"$providers"), $written"
 done <<<"$tenants"
 : > "$marker.ok"

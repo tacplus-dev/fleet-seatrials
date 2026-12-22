@@ -7,17 +7,17 @@ registries:
 services:
     - name: kernel
       id: 8
-      version: main-f6da6bddcc1d
+      version: main-04f64d51437e
       repo: https://github.com/tacplus-dev/kernel.git
-      commit: f6da6bddcc1d6447f8737dc335e0d415e0ea66d6
+      commit: 04f64d51437e8841ac2697a6a95f7671527b74c2
       contract: https://github.com/tacplus-dev/kernel.git
-      contract_commit: f6da6bddcc1d6447f8737dc335e0d415e0ea66d6
+      contract_commit: 04f64d51437e8841ac2697a6a95f7671527b74c2
       depends:
         - opa
         - oauth
         - stratum
         - eventbus
-      inputs_digest: e599de79fb339f52f170feb61e8b0ea710155613c13a74fe8e38e5059f085908
+      inputs_digest: 368119d4a2213b17b52f00d8ec5114682688b111024c869bf931221bb8fe1f8e
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -31,7 +31,7 @@ services:
       contract_commit: e661f5c706cebbe6750087e96b5130d82822c25d
       depends:
         - kernel
-      inputs_digest: e599de79fb339f52f170feb61e8b0ea710155613c13a74fe8e38e5059f085908
+      inputs_digest: 368119d4a2213b17b52f00d8ec5114682688b111024c869bf931221bb8fe1f8e
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -46,7 +46,7 @@ services:
       depends:
         - kernel
         - eventbus
-      inputs_digest: e599de79fb339f52f170feb61e8b0ea710155613c13a74fe8e38e5059f085908
+      inputs_digest: 368119d4a2213b17b52f00d8ec5114682688b111024c869bf931221bb8fe1f8e
       pinned: true
       image_from: fleet
       fleet_built_by: gateway
@@ -60,7 +60,7 @@ services:
       contract_commit: da07e406a3a97f983fcd8b48effedbc268d4d87a
       depends:
         - kernel
-      inputs_digest: e599de79fb339f52f170feb61e8b0ea710155613c13a74fe8e38e5059f085908
+      inputs_digest: 368119d4a2213b17b52f00d8ec5114682688b111024c869bf931221bb8fe1f8e
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -72,7 +72,7 @@ services:
       commit: b6e37d0132e7d682489f7fd6788c9a5fa3200114
       contract: https://github.com/tacplus-dev/stratum.git
       contract_commit: b6e37d0132e7d682489f7fd6788c9a5fa3200114
-      inputs_digest: e599de79fb339f52f170feb61e8b0ea710155613c13a74fe8e38e5059f085908
+      inputs_digest: 368119d4a2213b17b52f00d8ec5114682688b111024c869bf931221bb8fe1f8e
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -86,7 +86,7 @@ services:
       contract_commit: f3f411d009222862263dc1cd8a9a32c69fbbebdd
       depends:
         - kernel
-      inputs_digest: c6b8c70d2194a0195d7bff1f2c0a760ca04214412d2de7e92d740754cb257d73
+      inputs_digest: 8568459947c7a85c810477a7e8e760a4b5a839246609379f4c6f91ae9203621e
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -113,7 +113,7 @@ services:
         - llmproxy
         - eventbus
         - stratum
-      inputs_digest: 2379e8fdac3b53a65e10c408150cca0b28b0ac7df1c74ff0eb2d6dfbde8ef87e
+      inputs_digest: d77438ad128e6b45e82bca17e86a6b968eac5a82e6fd25e8daf4ddf2c42c0a2b
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -128,7 +128,7 @@ services:
         - coop
         - eventbus
         - stratum
-      inputs_digest: 8e1fd81bd79d607837602d5733f12d8b1efa3e573b3629b5c90706a40f67ab99
+      inputs_digest: ed36687e2cdb2237d54fbb45250e611b0da7f9d14e9e31afe7ecb712b96bde01
       contribute:
         webapp:
             dir: web
@@ -149,7 +149,7 @@ services:
         - kernel
         - eventbus
         - stratum
-      inputs_digest: 4847cad3188be744a933f24475fc00b918f69f1db700b2006150e3a12043d641
+      inputs_digest: cdd2983f6f8b976803225b98a6624d9919bbe388675c4087c83ef0b5680fc116
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -163,17 +163,17 @@ services:
       depends:
         - coop
         - eventbus
-      inputs_digest: c5e388d31d2b6391ea05d311563dc2a9de64ebed4a90541715fe5f26d43b5e4e
+      inputs_digest: 73af7d4d6c678c7fe8183d127fa4a1e0a64326f45dd83019f42236cc80f6a882
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
     - name: operator
       id: 47
-      version: main-066b36397210
+      version: main-e950226d83fb
       repo: https://github.com/tacplus-dev/operator.git
-      commit: 066b363972108783e867da263b2c4960377cce53
+      commit: e950226d83fb6de45105735368498aec0371364c
       contract: https://github.com/tacplus-dev/operator.git
-      contract_commit: 066b363972108783e867da263b2c4960377cce53
+      contract_commit: e950226d83fb6de45105735368498aec0371364c
       depends:
         - kernel
         - oauth
@@ -183,7 +183,7 @@ services:
         - stratum
         - llmproxy
         - coop
-      inputs_digest: e599de79fb339f52f170feb61e8b0ea710155613c13a74fe8e38e5059f085908
+      inputs_digest: 368119d4a2213b17b52f00d8ec5114682688b111024c869bf931221bb8fe1f8e
       pinned: true
       image_from: fleet
       fleet_built_by: images-source
@@ -192,3 +192,23 @@ launcher:
     version: 0.1.1
     repo: https://github.com/tacplus-dev/launcher.git
     commit: 50b47a53ac6e3d1612d4a6f536fc83eca91a2dca
+gateway:
+    version: main-946b9c6fe06f
+    commit: 946b9c6fe06fa3037b59adccc716e8c2dc43852d
+    platform: linux/arm64
+    build_image: ghcr.io/tacplus-dev/tacplus/build:2.8.1@sha256:1de1cfdf7d02d44509bcb6ae48668ec28cbb86b7568006b29aa3db265c39723d
+    base_images:
+        - debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+        - ghcr.io/grpc-ecosystem/grpc-health-probe:v0.4.63@sha256:1d6cc5716f1c80cbcf97d5bc7eef3cd5bd4c7a7b942c0dc4f533dea70dcb5173
+    outputs:
+        - name: binary
+          sha256: 1f56a0640e2b8c698bb22b1d2a9ba302cb2cb29d84225d7daf55cb96cccce415
+        - name: launcher
+          sha256: eb62f061e859e2cf5fbfd4f3207df47ad2f158065f3ba8d793dca01dcb56deff
+        - name: webapp
+          sha256: 28b0966805873889f933aa6f74f13da308610762521d4f7f6778528f60ff9a37
+        - name: webapp/gateway
+          sha256: dfd6e3c8886cd532cded8aa21ef0360518849076ba6b3ab0ebaf55241c371cc5
+        - name: webapp/tenantecho
+          sha256: e45b75e54ee158ec51ad58d4013806f26488ca4b2467a442949eba098ace0a2e
+    image: sha256:618f82a40dc02c0850518d9a5d802fa57112d97f733a5bd5a72f86540b3cb9af

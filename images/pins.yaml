@@ -75,7 +75,8 @@ tacplus_version: v2.8.0-seatrials-main
 # operator 5ca0f8c (2026-12-21, on tacplus 67ac365c): hand off a verified fresh installation to Helm under installer ownership.
 # operator 066b363 (2026-12-22, on tacplus 67ac365c): the in-cluster operator takes over a fresh installation (operator#98);
 # cmd/fresh-install, which deploy/build-operator.sh builds against this fleet's protos.
-operator_commit: 066b363972108783e867da263b2c4960377cce53
+# operator e950226 (2026-12-22, on tacplus 67ac365c): go-jose and OpenTelemetry fixes, no contract change (operator#136).
+operator_commit: e950226d83fb6de45105735368498aec0371364c
 # launcher 50b47a5 (2026-12-11, release v0.1.1): go1.27.5 and x/net v0.64.0 (GO-2026-7037..7052, tacplus#1169).
 # Before it c575e14 (grpc v1.81.1, x/net v0.51.0: launcher#4; its PROPOSALS asked this bump).
 launcher_commit: 50b47a53ac6e3d1612d4a6f536fc83eca91a2dca

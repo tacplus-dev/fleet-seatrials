@@ -193,8 +193,8 @@ class RefusalReason(unittest.TestCase):
         return str(caught.exception)
 
     def test_gateway_refusal(self):
-        msg = ("tenant /tenants/alpha has no sign-in settings yet: "
-               "kernel holds none until the tenant's Stratum pushes them")
+        msg = ("tenant /tenants/alpha has no sign-in settings: "
+               "set them with kernel.TenantAdmin.UpdateTenantConfig")
         body = json.dumps({"error": msg, "code": 7})
         self.assertEqual(self.failure({"grpc-status": "7", "grpc-message": "other"}, body),
                          f"POST {self.url}: HTTP 403 (grpc-status 7): {msg}")

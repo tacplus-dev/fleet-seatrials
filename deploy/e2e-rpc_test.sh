@@ -332,7 +332,9 @@ EOF
 # Ready. Each PodFault created is also kept in $STUB_KERNEL/faults.created. STUB_NO_PODFAULT=1: the cluster serves no PodFault (deploymentproxy
 # 0.2); STUB_FAULTS_REFUSED=VERB: the deploy account may not VERB PodFaults (a
 # create is then Forbidden too); STUB_FAULT_REFUSED=1: deploymentproxy refuses
-# the fault (SecretMaterial); STUB_FAULT_PENDING=1: it never answers.
+# the fault (SecretMaterial); STUB_FAULT_PENDING=1: it never answers. A Failure leaves the pods not Ready until its
+# PodFault is deleted (after which STUB_STRATUM_STAYS_DOWN=1 still does); STUB_FAILURE_IGNORED=1: they stay Ready;
+# STUB_FAILURE_ENDS=1: they are Ready again once kernel's pods are deleted; STUB_POD_REPLACED=1: then they are new pods, not Ready.
 cat > "$work/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 echo "kubectl $*" >> "$STUB_CALLS"
@@ -361,8 +363,11 @@ if [ "$1 $2 $3" = "create -f -" ]; then
   if [ -n "${STUB_FAULT_PENDING:-}" ]; then f=$(jq -c '.status = {}' <<<"$f")
   elif [ -n "${STUB_FAULT_REFUSED:-}" ]; then f=$(cond False SecretMaterial "pod $tns/$pod mounts secret material (volume config-0)")
   elif [ "$ns" != tac-seatrials ]; then f=$(cond False InTenantNamespace "the PodFault is in a tenant namespace")
-  elif [ "$(jq -r .spec.action <<<"$f")" != Kill ] || [ ! -f "$STUB_KERNEL/stratum/$tns/$pod" ]; then
+  elif [ ! -f "$STUB_KERNEL/stratum/$tns/$pod" ]; then
     f=$(cond False TargetNotFound "pod $tns/$pod does not exist")
+  elif [ "$(jq -r .spec.action <<<"$f")" = Failure ]; then
+    [ -n "${STUB_FAILURE_IGNORED:-}" ] || touch "$STUB_KERNEL/stratum/.down"
+    f=$(cond True Applied "Failure of pod $tns/$pod")
   else
     echo "uid-$RANDOM" > "$STUB_KERNEL/stratum/$tns/$pod"
     case $tns in *741kqltx) t=alpha ;; *ewqybj38) t=beta ;; esac
@@ -386,7 +391,12 @@ if [ "$1 $2" = "delete $faults" ]; then
       [ -f "$f" ] && [ "$(jq -r '.metadata.labels["e2e.tacplus.dev/item"]' "$f")" = "${2#*=}" ] && rm "$f"
     done
   else
-    for name; do [ "$name" = --ignore-not-found ] || rm -f "$STUB_KERNEL/faults/$ns/$name"; done
+    for name; do
+      [ "$name" != --ignore-not-found ] && [ -f "$STUB_KERNEL/faults/$ns/$name" ] || continue
+      [ "$(jq -r .spec.action "$STUB_KERNEL/faults/$ns/$name")" != Failure ] || [ -n "${STUB_STRATUM_STAYS_DOWN:-}" ] ||
+        rm -f "$STUB_KERNEL/stratum/.down"
+      rm -f "$STUB_KERNEL/faults/$ns/$name"
+    done
   fi
   exit 0
 fi
@@ -444,7 +454,9 @@ if [ "$1" = logs ]; then
 fi
 case "$1 $2" in
   "get statefulset") echo '{"spec":{"selector":{"matchLabels":{"app":"kernel"}}}}' ;;
-  "delete pod") touch "$STUB_KERNEL/.down" ;;
+  "delete pod") touch "$STUB_KERNEL/.down"
+    [ -z "${STUB_FAILURE_ENDS:-}" ] || rm -f "$STUB_KERNEL/stratum/.down"
+    [ -z "${STUB_POD_REPLACED:-}" ] || echo uid-new > "$STUB_KERNEL/stratum/tac-seatrials-741kqltx/stratum-alpha-1" ;;
   "wait pod")
     [ -z "${STUB_KERNEL_STAYS_DOWN:-}" ] || exit 1
     [ -z "${STUB_KERNEL_LOSES:-}" ] || rm -rf "$STUB_KERNEL"/tenants/*/
@@ -508,6 +520,11 @@ if [ "$2" = tacplus-principal ]; then
   if grep -q '^kubectl delete pod ' "$STUB_CALLS" && [ "${STUB_CHANGED:-}" = "$6" ]; then mark=c; fi
   printf "%064d\n" 0 | tr 0 "$mark"
   exit 0
+fi
+if [ "$2 $6" = "tacplus ada@alpha.test" ] && [ -z "${TACPLUS_TRACE_TOKEN_FILE:-}" ]; then
+  [ -f "$STUB_KERNEL/stratum/.down" ] || echo "signed in with Stratum up" >> "$STUB_CALLS"
+  [ -z "${STUB_NO_SETTINGS:-}" ] || { echo "FAIL HTTP 403 (grpc-status 7): tenant /tenants/alpha has no sign-in settings: set them with kernel.TenantAdmin.UpdateTenantConfig"; exit 1; }
+  echo "ok   tacplus $3 Test Google/$6: kernel session"; exit 0
 fi
 [ "$2" = tacplus ] && [ -f "${TACPLUS_TRACE_TOKEN_FILE:-}" ] || { echo "FAIL unexpected python3 $*"; exit 1; }
 read -r id _ < "$STUB_KERNEL/trace/tokens/$(cat "$TACPLUS_TRACE_TOKEN_FILE")"
@@ -658,6 +675,48 @@ fails "kernel-restart: reseeding with unchanged TID fails" kernel-restart "tenan
 fresh
 fails "kernel-restart: a kernel that does not come back fails, saying so" kernel-restart \
   "kernel is not back after 30s: no Ready pod (app=kernel), or login refused" -- STUB_KERNEL_STAYS_DOWN=1
+
+# kernel#134: alpha's Stratum, two pods, is down from before kernel stops until after the sign-in, then put back.
+held() { fresh; echo uid-a1 > "$work/kernel/stratum/tac-seatrials-741kqltx/stratum-alpha-1"; }
+# restored NAME: no PodFault is left, whatever the item did.
+restored() {
+  [ -z "$(ls "$work/kernel/faults/tac-seatrials" 2>/dev/null)" ] && ok "$1: no PodFault left" || fail "$1: left $(ls "$work/kernel/faults/tac-seatrials")"
+}
+yq -i '.topology.stratum_members = 2' "$src/deploy/bootstrap/operator.yaml"
+held
+passes "signin-without-stratum: a user signs in after a kernel restart, the tenant's Stratum down" signin-without-stratum \
+  "alpha's Stratum pods (stratum-alpha-0 stratum-alpha-1) in tac-seatrials-741kqltx are held down by deploymentproxy" \
+  "kernel is back: its pods Ready and root signs in" "Test Google/ada@alpha.test: kernel session" \
+  "alpha's Google user signed in after the kernel restart, alpha's Stratum still down" "alpha's Stratum is back: its pods Ready, and the record plane answers"
+restored "signin-without-stratum"
+[ ! -f "$work/kernel/stratum/.down" ] && ! grep -q 'stratum-beta\|signed in with Stratum up' "$work/calls" &&
+  [ "$(grep -oE '^(kubectl create|kubectl delete pod |python3|seatrials record get)' "$work/calls" | uniq | paste -sd,)" = "kubectl create,kubectl delete pod ,python3,seatrials record get" ] &&
+  ok "signin-without-stratum: alpha's Stratum alone, down before kernel's pods go and back after the sign-in" ||
+  fail "signin-without-stratum: order: $(cat "$work/calls")"
+jq -se 'length == 2 and all(.[]; .metadata.namespace == "tac-seatrials" and .spec.action == "Failure" and .spec.duration == "300s"
+  and (.spec | has("gracePeriodSeconds") | not) and .spec.target.namespace == "tac-seatrials-741kqltx"
+  and .spec.tag == "e2e=7,item=kernel/signin-without-stratum") and (map(.spec.target.pod) == ["stratum-alpha-0", "stratum-alpha-1"])' \
+  "$work/kernel/faults.created" >/dev/null && ok "signin-without-stratum: a Failure of each pod, within deploymentproxy's bounds" ||
+  fail "signin-without-stratum's PodFaults: $(cat "$work/kernel/faults.created")"
+while IFS='|' read -r stub reason; do
+  held
+  fails "signin-without-stratum: $stub fails" signin-without-stratum "$reason" -- "$stub"
+  restored "$stub"
+done <<'EOF'
+STUB_NO_SETTINGS=1|tenant /tenants/alpha has no sign-in settings: set them with kernel.TenantAdmin.UpdateTenantConfig
+STUB_FAILURE_IGNORED=1|alpha's Stratum pods are not all down 90s after their PodFaults
+STUB_FAILURE_ENDS=1|alpha's Stratum came back before the sign-in, so it proves nothing
+STUB_POD_REPLACED=1|alpha's Stratum came back before the sign-in, so it proves nothing
+STUB_KERNEL_STAYS_DOWN=1|kernel is not back after 30s
+E2E_FAILURE_SECONDS=0|alpha's PodFaults, which last 0s, so it proves nothing: kernel took too long to restart
+STUB_FAULT_REFUSED=1|deploymentproxy refused PodFault e2e-7-kernel-stratum-alpha-0 in tac-seatrials (failure stratum-alpha-0 in tac-seatrials-741kqltx): SecretMaterial
+STUB_STRATUM_STAYS_DOWN=1|alpha's Stratum is not back after 30s
+EOF
+fresh
+fails "signin-without-stratum: a Stratum already short of a member fails before anything is touched" signin-without-stratum \
+  "expected every Stratum pod in tac-seatrials-741kqltx Ready before the restart"
+! grep -q '^kubectl \(create\|delete pod\)' "$work/calls" || fail "signin-without-stratum touched a partial Stratum: $(cat "$work/calls")"
+yq -i '.topology.stratum_members = 1' "$src/deploy/bootstrap/operator.yaml"
 
 # A call the gateway answers Unavailable (#99): the failure shows the gateway's
 # own lines on the route key it dialled (<svc>-<tid>) and the instance's log.

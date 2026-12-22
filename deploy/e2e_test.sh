@@ -198,14 +198,14 @@ else
     tenants/list tenants/routing-by-route-field tenants/cross-tenant-user-refused tenants/cross-tenant-service-refused \
     rpcs/through-gateway rpcs/s2s \
     records/get records/insert-if-absent records/replace-if-unchanged records/apply-across-maps records/watch-resume \
-    members/two-tenants streams/end-at-token-expiry stratum/durability-levels doppelganger/personal-context release/trace-disabled kernel/restart-keeps-data trace/two-terminal trace/nothing-retained; do
+    members/two-tenants streams/end-at-token-expiry stratum/durability-levels doppelganger/personal-context release/trace-disabled kernel/restart-keeps-data kernel/signin-without-stratum trace/two-terminal trace/nothing-retained; do
     grep -qx "$want" <<<"$out" || { echo "FAIL deploy/e2e.yaml has no item $want"; failures=$((failures + 1)); }
   done
 fi
 # The RPC items (#88): none waits on #14, which closed, or on #88, which gave them their runs, or on
 # tacplus-dev/tenantecho#19, whose test surface gave the record, member, stream, stratum and cross-tenant-service
 # items theirs; each run of
-# deploy/e2e-rpc.sh names one of its items; and the item that deletes kernel's pods runs last.
+# deploy/e2e-rpc.sh names one of its items; and the items that delete kernel's pods run last.
 items=$(yq -o=json 'explode(.) | .tests' "$here/e2e.yaml")
 stale=$(jq -r '.[] | select((.waits_on // []) | any(. == "#14" or . == "#88" or . == "tacplus-dev/tenantecho#19")) | .name' <<<"$items")
 [ -z "$stale" ] && echo "ok   no item waits on #14, #88 or tacplus-dev/tenantecho#19" ||
@@ -214,7 +214,7 @@ norun=$(jq -r '.[] | select(.name | test("^(records|members|streams|stratum)/|^t
 [ -z "$norun" ] && echo "ok   the record, member, stream, stratum and cross-tenant-service items each have a run" ||
   { echo "FAIL items with no run: $norun"; failures=$((failures + 1)); }
 takes=$(grep -o '^items="[^"]*"' "$here/e2e-rpc.sh" | cut -d'"' -f2)
-bad=$(jq -r '.[] | (.run // ""), (.ready // "") | select(startswith("deploy/e2e-rpc.sh")) | split(" ")[1]' <<<"$items" |
+bad=$(jq -r '.[] | (.run // ""), (.ready // "") | scan("deploy/e2e-rpc\\.sh ([a-z0-9-]+)")[0]' <<<"$items" |
   grep -vxE "$takes")
 [ -n "$takes" ] && [ -z "$bad" ] && echo "ok   every deploy/e2e-rpc.sh run names one of its items" ||
   { echo "FAIL deploy/e2e-rpc.sh items [$takes], the manifest asks for [$bad]"; failures=$((failures + 1)); }
@@ -223,19 +223,19 @@ trace=$(jq -r '.[] | select(.name | startswith("trace/")) | select((.run // "") 
   or ((.waits_on // []) | (index("tacplus-dev/tacplus#265") and index("#132")) | not)) | .name' <<<"$items")
 [ -z "$trace" ] && echo "ok   the trace items each have a run and a ready check, and wait on tacplus#265 and #132" ||
   { echo "FAIL trace items without a run, a ready check or tacplus#265 and #132: $trace"; failures=$((failures + 1)); }
-# The two tenant sessions wait for the seeds and for this job to have tried the write. A refusal fails their run.
-signin=$(jq -r '.[] | select(.name == ("signin/google-session", "signin/microsoft-session"))
-  | select(.waits_on != ["#27"] or ((.ready // "") | contains("deploy/tenant-settings.sh ran") | not)
+# The tenant sessions wait for the seeds and for this job to have tried the write. A refusal fails their run.
+signin=$(jq -r '.[] | select(.name == ("signin/google-session", "signin/microsoft-session", "kernel/signin-without-stratum"))
+  | select(.waits_on != (["#27"] + if .name == "kernel/signin-without-stratum" then ["tacplus-dev/deploymentproxy#10"] else [] end) or ((.ready // "") | contains("deploy/tenant-settings.sh ran") | not)
     or ((.run // "") | startswith("deploy/tenant-settings.sh written &&") | not)) | .name' <<<"$items")
-[ -z "$signin" ] && echo "ok   the tenant sign-in sessions wait on #27 alone and fail on a refused settings write" ||
+[ -z "$signin" ] && echo "ok   the tenant sign-in sessions wait on #27 and fail on a refused settings write" ||
   { echo "FAIL tenant sign-in sessions with the wrong waits, ready check or write check: $signin"; failures=$((failures + 1)); }
 # #99's four cases fail in the gateway's route to a tenant's instance: they are the gateway's (#112).
 gw=$(jq -r '[.[] | select(.name == ("tenants/routing-by-route-field", "tenants/cross-tenant-user-refused",
   "rpcs/through-gateway", "rpcs/s2s")) | .owner] | unique | join(" ")' <<<"$items")
 [ "$gw" = tacplus-dev/gateway ] && echo "ok   #99's four gateway cases are owned by tacplus-dev/gateway" ||
   { echo "FAIL #99's four gateway cases are owned by [$gw]"; failures=$((failures + 1)); }
-[ "$(jq -r '[.[] | select(.run)] | last | .name' <<<"$items")" = kernel/restart-keeps-data ] &&
-  echo "ok   kernel/restart-keeps-data runs last" || { echo "FAIL kernel/restart-keeps-data is not the last item that runs"; failures=$((failures + 1)); }
+[ "$(jq -r '[.[] | select(.run) | .name][-2:] | join(" ")' <<<"$items")" = "kernel/restart-keeps-data kernel/signin-without-stratum" ] &&
+  echo "ok   the two items that restart kernel run last" || { echo "FAIL the last two items that run are not the ones that restart kernel"; failures=$((failures + 1)); }
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failed"; exit 1
