@@ -113,9 +113,15 @@ apply_lines=$(job apply '.script | join("\n")' | jq -r . | sed 's/^ *//')
 guard_at=$(grep -nx 'ci/releases.sh guard' <<<"$apply_lines" | cut -d: -f1)
 record_at=$(grep -nx 'ci/releases.sh record' <<<"$apply_lines" | cut -d: -f1)
 apply_at=$(grep -n ' deploy/apply.sh$' <<<"$apply_lines" | cut -d: -f1)
-[ "$(sed -n 2p <<<"$apply_lines")" = 'deploy/kernel-installation.sh established "$(deploy/namespaces.sh platform)"' ] &&
-  ok "apply requires an installed fleet before anything else (deploy/kernel-installation.sh, #157)" ||
-  fail "apply does not start with deploy/kernel-installation.sh established"
+# The staged Kernel source takes the installation's binding from the cluster (ci_uniconfig), so each job that stages it
+# has kubectl first. apply requires the installation before that, so one finished in between is never deployed unbound.
+[[ "$(head -n1 <<<"$apply_lines")" == *' && ci_cert && ci_kube && deploy/kernel-installation.sh established "$(deploy/namespaces.sh platform)" && ci_uniconfig apply || exit' ]] &&
+  ok "apply requires an installed fleet before anything is assembled (deploy/kernel-installation.sh, #157)" ||
+  fail "apply does not check deploy/kernel-installation.sh established between ci_kube and ci_uniconfig"
+check "only diff, apply and install-source stage the Kernel source, once each, with kubectl set up" \
+  '[to_entries[] | .key as $j | [.value.script[]?, .value.after_script[]?] | join("\n") | select(contains("ci_uniconfig")) |
+    {job: $j, uses: ([scan("ci_uniconfig")] | length), kube: test("ci_kube && ([^\n]* && )?ci_uniconfig (diff|apply) \\|\\| exit")}] | sort_by(.job) ==
+   [{job: "apply", uses: 1, kube: true}, {job: "diff", uses: 1, kube: true}, {job: "install-source", uses: 1, kube: true}]'
 [ -n "$guard_at" ] && [ -n "$apply_at" ] && [ "$guard_at" -lt "$apply_at" ] &&
   ok "apply refuses a set older than the deployed one before it applies (ci/releases.sh guard)" ||
   fail "apply does not run ci/releases.sh guard before deploy/apply.sh"
@@ -133,7 +139,7 @@ check "install-source waits for diff and takes its digests, cert's versions and 
   '."install-source".needs | sort == ["cert", "diff", "tools"]'
 check "install-source assembles as apply does, then runs deploy/install-source.sh and nothing else" \
   '."install-source".script | join("\n") | split("\n") | map(select(test("^ *(#|$)") | not)) ==
-   ["cd src && source ci/lib.sh && ci_gcp && ci_crypto pinned && ci_cert && ci_uniconfig apply && ci_kube || exit",
+   ["cd src && source ci/lib.sh && ci_gcp && ci_crypto pinned && ci_cert && ci_kube && ci_uniconfig apply || exit",
     "UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON=\"$provider_secrets\" deploy/install-source.sh"]'
 check "install-source runs in the environment seatrials, one at a time with apply, holding nothing up" \
   '."install-source" | .environment == {name:"seatrials", action:"start"} and .resource_group == "seatrials" and .allow_failure == true'

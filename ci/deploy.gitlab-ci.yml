@@ -351,7 +351,7 @@ diff:
   environment: { name: seatrials, action: prepare }
   script:
     - |
-      cd src && source ci/lib.sh && ci_heads && ci_gcp && ci_crypto pinned && ci_cert && ci_uniconfig diff && ci_kube || exit
+      cd src && source ci/lib.sh && ci_heads && ci_gcp && ci_crypto pinned && ci_cert && ci_kube && ci_uniconfig diff || exit
       # No volume repair in diff. If a pending claim rejects a dry-run resize,
       # the diff fails and the claim needs attention before retrying.
       ci_diff
@@ -372,7 +372,8 @@ diff:
 # deployed, service by service, and once applied, ci/releases.sh record makes
 # this set the deployed one (#82).
 # Nothing of it runs in a fleet that is not installed (deploy/kernel-installation.sh, #157), the
-# volume repair included; deploy/apply.sh checks that again itself.
+# volume repair included; deploy/apply.sh checks that again itself. The check comes before ci_uniconfig,
+# which binds the config to that installation: one finished in between is never deployed unbound.
 # Only after the repeat diff verifies both digests can volume repair replace
 # a failed claim or pod. Repeat after apply for newly created StatefulSets.
 apply:
@@ -382,8 +383,7 @@ apply:
   resource_group: seatrials
   script:
     - |
-      cd src && source ci/lib.sh && ci_heads && ci_github && ci_gcp && ci_crypto pinned && ci_cert && ci_uniconfig apply && ci_kube || exit
-      deploy/kernel-installation.sh established "$(deploy/namespaces.sh platform)"
+      cd src && source ci/lib.sh && ci_heads && ci_github && ci_gcp && ci_crypto pinned && ci_cert && ci_kube && deploy/kernel-installation.sh established "$(deploy/namespaces.sh platform)" && ci_uniconfig apply || exit
       ci/releases.sh guard
       UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON="$provider_secrets" deploy/diff.sh
       deploy/unattachable-volumes.sh
@@ -405,7 +405,7 @@ install-source:
   allow_failure: true
   script:
     - |
-      cd src && source ci/lib.sh && ci_gcp && ci_crypto pinned && ci_cert && ci_uniconfig apply && ci_kube || exit
+      cd src && source ci/lib.sh && ci_gcp && ci_crypto pinned && ci_cert && ci_kube && ci_uniconfig apply || exit
       UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON="$provider_secrets" deploy/install-source.sh
 
 # GitLab OIDC signs the pipeline in to Graph without a stored secret. Once the

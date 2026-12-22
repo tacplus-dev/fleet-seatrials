@@ -172,6 +172,33 @@ render_uni "$tmp/unversioned" unversioned.yaml > unversioned-render.yaml
 cmp -s uni.yaml unversioned-render.yaml
 result SAME
 
+# ci_uniconfig (ci/lib.sh) puts the installation's binding in kernel.yaml; the installer put the same one in the unbound
+# document it was given (operator pkg/bootstrap/cloud_install.go, bindKernel, sorted as its YAML is). Both must be one render, or an ordinary deploy would
+# change the installed kernel StatefulSet, whose claim template is immutable (#157).
+check 'the installation binding renders as the installer bound it'
+bind_kernel() { # OUT VOLUME_ID
+  cp -R "$uni" "$tmp/bound-$1"
+  BINDING="{\"installation_id\":\"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\",\"volume_id\":\"$2\"}" \
+    yq -i '.installation = env(BINDING)' "$tmp/bound-$1/services/kernel.yaml"
+  assemble "$tmp/bound-$1" > "$1.yaml"
+  "$operator" validate - < "$1.yaml" >/dev/null
+  mkdir "$tmp/run-$1"
+  render_uni "$tmp/run-$1" "$1.yaml" > "$1-render.yaml"
+}
+bind_kernel bound 99999999-8888-4777-8666-555555555555
+bind_kernel rebound 12121212-3434-4565-8787-909090909090
+yq '.services.kernel |= (from_yaml | .installation = {"volume_id": "99999999-8888-4777-8666-555555555555",
+    "installation_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"} | sort_keys(.) | to_yaml)' uc.yaml > installer.yaml
+mkdir "$tmp/run-installer"
+render_uni "$tmp/run-installer" installer.yaml > installer-render.yaml
+cmp -s bound-render.yaml installer-render.yaml
+claims() { yq -o=json 'select(.kind == "StatefulSet" and .metadata.name == "kernel") | .spec.volumeClaimTemplates' "$1"; }
+claims bound-render.yaml | jq -es 'length == 1 and (.[0] | length == 1 and .[0].spec.accessModes == ["ReadWriteOncePod"])' >/dev/null
+# With no binding, or another, it is another document and another render: apply refuses it by digest.
+if cmp -s bound-render.yaml uni.yaml || cmp -s bound-render.yaml rebound-render.yaml; then false; fi
+for doc in uc bound rebound; do "$operator" uni-config digest - < "$doc.yaml"; done | sort -u | jq -Rse 'split("\n") | length == 4' >/dev/null
+result SAME
+
 check 'index the two deployment manifests'
 index_objects today.yaml > today.json
 index_objects uni.yaml > uni.json

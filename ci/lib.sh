@@ -108,10 +108,15 @@ ci_pinned_version() {
   printf '%s' "$version"
 }
 
-# Stage the logical cluster ID only in this job's bootstrap. Preserve
-# the public source for cleanup even if validation fails.
+# Stage the logical cluster ID, and an established kernel installation's
+# binding, only in this job's bootstrap. The binding is the installer's marker
+# in the cluster (deploy/kernel-installation.sh, #157), so ci_kube comes first;
+# with no installation the source stays unbound, as the fresh installer needs
+# it. diff and apply each read the marker: one that changed in between is
+# another document, which apply refuses by its digest. Preserve the public
+# source for cleanup even if validation fails.
 ci_uniconfig() {
-  local kernel=$fleet/deploy/bootstrap/services/kernel.yaml
+  local kernel=$fleet/deploy/bootstrap/services/kernel.yaml ns binding edit='.cluster_id = load_str(strenv(FLEET_CLUSTER_ID_FILE))'
   if [ "$1" = apply ]; then
     [[ ${RENDER_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ && ${UNI_CONFIG_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]] ||
       { echo "refused: apply requires RENDER_DIGEST and UNI_CONFIG_DIGEST from diff" >&2; return 1; }
@@ -122,9 +127,11 @@ ci_uniconfig() {
   yq --yaml-fix-merge-anchor-to-spec -o=json 'explode(.)' "$kernel" 2>/dev/null |
     jq -es 'length == 1 and (.[0] | type == "object" and (has("installation") | not))' >/dev/null 2>&1 ||
     { echo "refused: unexpected services.kernel.installation or invalid Kernel source" >&2; return 1; }
+  ns=$("$fleet/deploy/namespaces.sh" platform) && binding=$("$fleet/deploy/kernel-installation.sh" binding "$ns") || return 1
+  [ -z "$binding" ] || edit+=' | .installation = env(KERNEL_BINDING)'
   ( umask 077
-    yq '.cluster_id = load_str(strenv(FLEET_CLUSTER_ID_FILE))' "$kernel" > "$ci_tmp/kernel.yaml" 2>/dev/null
-  ) || { echo "refused: cannot stage services.kernel.cluster_id" >&2; return 1; }
+    KERNEL_BINDING=$binding yq "$edit" "$kernel" > "$ci_tmp/kernel.yaml" 2>/dev/null
+  ) || { echo "refused: cannot stage services.kernel" >&2; return 1; }
   mv "$kernel" "$ci_tmp/public-kernel.yaml" && mv "$ci_tmp/kernel.yaml" "$kernel" || return 1
   SCHEMATIC_OPERATOR_DIR="$fleet/deploy/bootstrap" "$fleet/deploy/uniconfig.sh" inputs || return 1
   source "$fleet/deploy/provider-inputs.sh" || return 1

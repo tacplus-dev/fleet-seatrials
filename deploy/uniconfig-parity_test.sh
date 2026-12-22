@@ -36,6 +36,7 @@ OK  today and UniConfig preserve the explicitly disabled trace policy  operator 
 OK  both renders disable gateway trace propagation  gateway
 OK  validate without secret_versions.crypto  operator (Jody's Q4
 SAME  version metadata leaves the workload render unchanged  operator
+SAME  the installation binding renders as the installer bound it  fleet
 DIFFERS  Secret/tac-seatrials/kernel-0-config namespace.rego loses four tenant rules  kernel
 DIFFERS  StatefulSet/tac-seatrials/kernel pod template checksum/config-0 follows config.yaml  operator
 DIFFERS  only UniConfig supplies the OAuth rollout checksum  operator

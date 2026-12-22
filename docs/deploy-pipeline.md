@@ -118,9 +118,14 @@ a trailing newline. In each fresh checkout, [`ci_uniconfig`](../ci/lib.sh) stage
 in `deploy/bootstrap/services/kernel.yaml` for `diff` and `apply`. Job cleanup restores the public file.
 The operator reads the typed field. No pod receives this variable.
 
-The logical cluster ID does not establish storage ownership. Both jobs refuse a
+The logical cluster ID does not establish storage ownership. Every job that stages it refuses a
 `services.kernel.installation` binding in the checkout: only the installer, which
-verifies the claim and volume, supplies one ([below](#the-fresh-install)).
+verifies the claim and volume, supplies one ([below](#the-fresh-install)). In an installed fleet
+`ci_uniconfig` reads its `installation_id` and `volume_id` from the marker the installer left, the ConfigMap
+`kernel-installation`, and stages them with `cluster_id`, in `diff` and again in `apply`, so the kernel
+StatefulSet keeps the claim template it was installed with. With no marker the source stays unbound, as the
+installer needs it. In any other state every such job stops before anything is assembled. A marker that appeared or
+changed after `diff` gives another document, which `apply` refuses by its digest.
 
 The `cert` job selects the certificate version and the latest enabled versions of the fleet crypto,
 CA, Google client and test IdP secrets. The deploy identity needs permission to list their versions.
@@ -248,10 +253,11 @@ another attempt. Nothing here deletes it, after a successful install either, and
 
 **Ordinary deploys after a fresh install don't work yet.** The installer leaves the release `schematic` marked
 `tacplus.dev/ownership: fleet-v1`, without the tenants' workloads, and the operator refuses to reconcile a release
-so marked. `apply` passes the check above, updates the Secret `uni-config`, installs the release
+so marked. `diff` and `apply` already bind the config to the installation, which the operator needs to take that
+release over. Until it can, and `images/pins.yaml`'s `operator_commit` is a commit that does, `apply` passes the
+check above, updates the Secret `uni-config`, installs the release
 `schematic-operator` with its Role, and then fails when the render isn't applied in time; the release `schematic` is
-left as the installer made it. The render `diff` records also lacks the installation binding (`installation_id` and `volume_id`). Both wait on
-the operator (tacplus-dev/operator#98).
+left as the installer made it. That handoff is tacplus-dev/operator#98.
 
 ### Apply goes through the operator
 
