@@ -114,7 +114,7 @@ diff, then apply, then the post-deploy checks.
 **Apply is automatic on main.** seatrials isn't production, so `apply` starts by itself once `diff` succeeds,
 and it applies the render `diff` showed, by its digest (Jody, 2026-11-02; tacplus-dev/roadmap
 `decisions/deterministic-deployments-2026-11-02.md`, addendum; #34). A production fleet keeps a manual apply
-that only Jody plays ([`PRODUCTION.md`](https://github.com/tacplus-dev/roadmap/blob/main/PRODUCTION.md)). Four
+that only Jody plays ([`PRODUCTION.md`](https://github.com/tacplus-dev/roadmap/blob/main/PRODUCTION.md)). Five
 jobs stay manual, because none approves the fleet:
 
 - `entra-federation` manages the Microsoft federated credential.
@@ -123,6 +123,8 @@ jobs stay manual, because none approves the fleet:
   credential, into Secret Manager.
 - `client-steps`: after an apply, the first-time client steps, as that root credential: the tenants and a
   ping of each (#77).
+- `install-source`: hands the fresh installer the document `diff` recorded (#157). `apply` never installs into
+  an empty fleet ([deploy pipeline](docs/deploy-pipeline.md#the-fresh-install)).
 
 **Where each secret lives** ([docs/deploy-pipeline.md](docs/deploy-pipeline.md#secrets)):
 
@@ -151,7 +153,8 @@ never restarted no longer applies: there is nothing left to restart. The first t
    credential, into Secret Manager. Nobody holds the root key: the job adds it to `fleet-root-cred-seatrials`
    and prints only its public pair, the `root_cred_pairs` entry (`root_cred_pairs:` and one `- {...}` line).
 2. A commit puts that entry in `deploy/bootstrap/operator.yaml` in place of the one in `root_cred_pairs`.
-3. The pipeline: images, generate, diff, apply (by itself, registering the root pair), test.
+3. The pipeline up to diff, then the [fresh install](docs/deploy-pipeline.md#the-fresh-install). `apply` refuses
+   until then, and the ordinary deploys after it, which step 4 needs, wait on tacplus-dev/operator#98.
 4. The manual `client-steps` job (`deploy/client-steps.sh`), as the root credential: first check all tenant IDs in
    `operator.yaml` against `tenant list /tenants`. For each existing tenant, a fresh pair `ci-<t>` is made and
    installed in place of its earlier one (`tenant cred --replace`), then `login` and `ping` with it, which the

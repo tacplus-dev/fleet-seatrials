@@ -37,6 +37,12 @@
 # operator's Role in the platform namespace added. Needs bash, jq, yq, gzip
 # and GNU tar.
 #
+# And the fresh install (#157): apply.sh changes nothing without the kernel
+# installation marker as the operator writes it, established
+# (deploy/kernel-installation.sh), on either path; and deploy/install-source.sh
+# hands that install the document diff recorded, as one immutable Secret it
+# only ever creates, printing its identity and nothing of its content.
+#
 #   deploy/apply_test.sh
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -64,6 +70,7 @@ tree=$work/tree
 mkdir -p "$tree/deploy/bootstrap/services" "$tree/deploy/bootstrap/tenants/alpha" "$tree/deploy/bootstrap/configs" \
   "$tree/bin" "$tree/images" "$work/bin"
 cp "$here/apply.sh" "$here/namespaces.sh" "$here/operator-post-render.sh" "$here/operator-role.yaml" "$here/uniconfig.sh" "$tree/deploy/"
+cp "$here/kernel-installation.sh" "$here/install-source.sh" "$tree/deploy/"
 cp "$here/../images/pins.yaml" "$tree/images/"
 printf 'deployment: seatrials\ntenants: [alpha]\ntenant_ids: {alpha: 741kqltx}\n' > "$tree/deploy/bootstrap/operator.yaml"
 echo 'pki: SEKRIT' > "$tree/deploy/bootstrap/crypto.yaml"
@@ -294,10 +301,29 @@ EOF
 # calls say SYNTHETIC_TRACE on stderr and carry on. The operator's log begins
 # with SYNTHETIC_OPERATOR_DIAGNOSTIC, a sentinel for what an operator that has
 # read the document might log.
+# The marker is the ConfigMap in the file STUB_MARKER, none when it is empty,
+# and the refusal of a kubectl that cannot read it when there is no such file.
+# `create -n NS -f - -o json` is the API server's create of the installer's source:
+# it keeps the manifest in STUB_SOURCE and answers with the stored object, as
+# STUB_ANSWER (a jq filter) alters it. STUB_SOURCE_EXISTS refuses it, and
+# STUB_SOURCE_LOST stores it but loses the answer.
 cat > "$work/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 echo "kubectl $*" >> "$STUB_LOG"
 case "$*" in
+  "get configmap kernel-installation -n tac-seatrials --ignore-not-found -o json")
+    cat "$STUB_MARKER" 2>/dev/null || { echo "SYNTHETIC_DIAGNOSTIC forbidden" >&2; exit 1; } ;;
+  "get secret -n tac-seatrials -l owner=helm,name=schematic,status=deployed -o name")
+    [ -z "${STUB_RELEASE_FORBIDDEN:-}" ] || { echo "SYNTHETIC_DIAGNOSTIC forbidden" >&2; exit 1; }
+    [ -n "${STUB_NO_RELEASE:-}" ] || echo secret/sh.helm.release.v1.schematic.v1 ;;
+  "create secret generic uni-config-install -n tac-seatrials --type=Opaque --from-file=uni-config=/dev/stdin --dry-run=client -o json")
+    [ -z "${STUB_CREATE_FAILS:-}" ] || { cat > /dev/null; echo "SYNTHETIC_DIAGNOSTIC create" >&2; exit 1; }
+    jq -Rs '{apiVersion: "v1", kind: "Secret", metadata: {name: "uni-config-install", namespace: "tac-seatrials"}, type: "Opaque", data: {"uni-config": @base64}}' ;;
+  "create -n tac-seatrials -f - -o json")
+    [ -z "${STUB_SOURCE_EXISTS:-}" ] || { cat > /dev/null; echo "SYNTHETIC_DIAGNOSTIC AlreadyExists" >&2; exit 1; }
+    cat > "$STUB_SOURCE"
+    [ -z "${STUB_SOURCE_LOST:-}" ] || { cat "$STUB_SOURCE" >&2; exit 1; }
+    jq '.metadata += {uid: "11111111-2222-4333-8444-555555555555", resourceVersion: "4242"} | '"${STUB_ANSWER:-.}" "$STUB_SOURCE" ;;
   "config current-context") echo "${STUB_CONTEXT:-gke_tacplus-dev_us-central1-a_dev}" ;;
   "create secret generic uni-config -n tac-seatrials --from-file=uni-config=/dev/stdin --dry-run=client -o yaml")
     [ -z "${STUB_KUBECTL_TRACE:-}" ] || echo "+ SYNTHETIC_TRACE create" >&2
@@ -338,13 +364,18 @@ esac
 EOF
 chmod +x "$tree/bin/"* "$tree/images/build.sh" "$work/bin/"*
 
+# The marker as the operator writes it (its pkg/bootstrap/installation.go markerDocument, validMarkerObject).
+marker='{"version":1,"phase":"established","installation_id":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee","volume_id":"99999999-8888-4777-8666-555555555555"}'
+jq -n --arg m "$marker" '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: "kernel-installation", namespace: "tac-seatrials",
+  uid: "12121212-3434-4565-8787-909090909090", resourceVersion: "17"}, data: {"marker.json": $m}}' > "$work/established.json"
+
 # applysh NAME WANT(applied|refused) MANIFEST [ENV=VALUE...]: runs apply.sh; $out, $status, the calls in $work/log.
 applysh() {
   local name=$1 want=$2 manifest=$3
   shift 3
   : > "$work/log"; rm -f "$work/state" "$work/state.old" "$work/bundle" "$work/secret" "$work/post"
   out=$(env -u RENDER_DIGEST -u UNI_CONFIG_DIGEST PATH="$work/bin:$PATH" STUB_LOG="$work/log" \
-    STUB_MANIFEST="$manifest" STUB_IMAGE="$image" STUB_POST="$work/post" \
+    STUB_MANIFEST="$manifest" STUB_IMAGE="$image" STUB_POST="$work/post" STUB_MARKER="$work/established.json" \
     STUB_STATE="$work/state" STUB_OLDER="$work/other.yaml" STUB_BUNDLE="$work/bundle" STUB_SECRET="$work/secret" \
     OPERATOR_APPLY_TIMEOUT=2 OPERATOR_APPLY_INTERVAL=0 "$@" \
     "$tree/deploy/apply.sh" 2>&1)
@@ -1010,6 +1041,136 @@ post_refuses "post-render requires the schematic-operator Deployment" Deployment
   sed 's/^  name: schematic-operator$/  name: other/' "$work/bundle.yaml")
 post_refuses "post-render refuses two schematic-operator Deployments" Deployment schematic-operator < <(
   cat "$work/bundle.yaml"; echo ---; yq "$deployment" "$work/uni.yaml")
+
+# ---- The fresh install (#157). An empty platform namespace is the installer's alone: apply.sh changes nothing until
+# the installation it made is established, its release deployed, whichever way the operator is given its config.
+# markers NAME JQ-FILTER: a marker file, the established one as the filter alters it.
+markers() { jq "$2" "$work/established.json" > "$work/marker-$1.json"; }
+raw() { markers "$1" ".data[\"marker.json\"] = $2"; }
+: > "$work/marker-absent.json"
+raw initializing '(.data["marker.json"] | sub("established"; "initializing"))'
+raw restoring '(.data["marker.json"] | sub("established"; "restoring"))'
+raw empty '""'
+raw spaced '(.data["marker.json"] | sub(":1,"; ": 1,"))'
+raw version '(.data["marker.json"] | sub(":1,"; ":2,"))'
+raw extra '(.data["marker.json"] | sub("}$"; ",\"x\":1}"))'
+raw trailing '(.data["marker.json"] + "\n")'
+raw leading '("x\n" + .data["marker.json"])'
+raw zero '(.data["marker.json"] | sub("99999999-8888-4777-8666-555555555555"; "00000000-0000-0000-0000-000000000000"))'
+raw uppercase '(.data["marker.json"] | sub("aaaaaaaa"; "AAAAAAAA"))'
+markers second-key '.data.other = "x"'
+markers no-data 'del(.data)'
+markers binary '.binaryData = {x: "eA=="}'
+markers deleting '.metadata.deletionTimestamp = "2026-12-22T00:00:00Z"'
+markers owned '.metadata.ownerReferences = [{kind: "Pod", name: "x"}]'
+markers immutable '.immutable = true'
+markers no-uid 'del(.metadata.uid)'
+markers elsewhere '.metadata.namespace = "tac-other"'
+printf 'not json' > "$work/marker-garbage.json"
+refusal="refused: no established kernel installation in tac-seatrials (ConfigMap kernel-installation, release schematic); nothing was created or changed: this pipeline never installs into an empty fleet, run the fresh install first (docs/deploy-pipeline.md, The fresh install)"
+unirun=(RENDER_DIGEST="$want" STUB_APPLIED="$work/render.yaml" UNI_CONFIG_DIGEST="$unidigest" "${unisetup[@]}")
+dirrun=(RENDER_DIGEST="$want" STUB_APPLIED="$work/render.yaml")
+for state in absent initializing restoring empty spaced version extra trailing leading zero uppercase second-key no-data \
+    binary deleting owned immutable no-uid elsewhere garbage unreadable; do
+  for path in uni dir; do
+    [ "$path" = uni ] && run=("${unirun[@]}") || run=("${dirrun[@]}")
+    applysh "refuses a marker that is $state ($path)" refused "$work/render.yaml" "${run[@]}" STUB_MARKER="$work/marker-$state.json" &&
+      check "with that one line, before any other call ($state, $path)" \
+        "$out|$(grep -vcE '^kubectl (config current-context|get configmap kernel-installation -n tac-seatrials --ignore-not-found -o json)$' "$work/log")" \
+        "$refusal|0"
+  done
+done
+for path in uni dir; do
+  [ "$path" = uni ] && run=("${unirun[@]}") || run=("${dirrun[@]}")
+  # The installer promotes the marker before it installs the release: one that stopped between leaves no release.
+  for release in STUB_NO_RELEASE STUB_RELEASE_FORBIDDEN; do
+    applysh "refuses an established marker with no deployed release ($release, $path)" refused "$work/render.yaml" "${run[@]}" "$release=1" &&
+      check "with that one line, having only read ($release, $path)" \
+        "$out|$(grep -vcE '^kubectl (config current-context|get (configmap kernel-installation|secret) -n tac-seatrials .*)$' "$work/log")" "$refusal|0"
+  done
+  applysh "goes on past an established marker ($path)" applied "$work/render.yaml" "${run[@]}"
+done
+
+# deploy/install-source.sh: the document diff recorded as the installer's Secret, only ever created.
+document64=$(UNI_CONFIG_DIGEST=$unidigest synthetic document | base64 -w0 | cut -c1-40)
+# sourcesh NAME WANT(created|refused) [ENV=VALUE...]: runs it with no marker; $out, $status, the calls in $work/log.
+sourcesh() {
+  local name=$1 want_run=$2
+  shift 2
+  : > "$work/log"; rm -f "$work/source"
+  out=$(env -u UNI_CONFIG_DIGEST_OUT -u UNI_CONFIG_CRYPTO -u FLEET_HEADS PATH="$work/bin:$PATH" STUB_LOG="$work/log" \
+    STUB_MANIFEST="$work/render.yaml" STUB_IMAGE="$image" STUB_MARKER="$work/marker-absent.json" STUB_SOURCE="$work/source" \
+    RENDER_DIGEST="$want" UNI_CONFIG_DIGEST="$unidigest" "${unisetup[@]}" "$@" "$tree/deploy/install-source.sh" 2>&1)
+  status=$?
+  if [[ "$out" == *SEKRIT* || "$out" == *SYNTHETIC_* || "$out" == *"$document64"* ]] || grep -qF -e SEKRIT -e "$document64" "$work/log" ||
+    grep -rqs SEKRIT "$work/tmp" "$conf/images.yaml"; then
+    fail "install-source.sh $name: the document or a tool's output is shown, an argument or in a file"; return 1
+  fi
+  if grep -qE '^kubectl (apply|delete|replace|patch|edit)|^helm ' "$work/log"; then
+    fail "install-source.sh $name: more than a create"; return 1
+  fi
+  case "$want_run" in
+    created) [ "$status" -eq 0 ] ;;
+    refused) [ "$status" -ne 0 ] ;;
+  esac || { fail "install-source.sh $name: status $status; out=[$out]"; return 1; }
+  ok "install-source.sh $name"
+}
+if sourcesh "creates the installer's source" created; then
+  check "it prints the Secret's UID, resourceVersion and stored SHA-256, and nothing else" "$out" \
+    "created Secret uni-config-install uid=11111111-2222-4333-8444-555555555555 resourceVersion=4242 sha256=${document_hash#sha256:}"
+  check "the Secret is Opaque and immutable, with the one key uni-config" \
+    "$(jq -c '[.kind, .metadata.namespace, .metadata.name, .type, .immutable, (.data | keys)]' "$work/source")" \
+    '["Secret","tac-seatrials","uni-config-install","Opaque",true,["uni-config"]]'
+  check "it holds the document diff recorded, byte for byte" \
+    "sha256:$(jq -r '.data["uni-config"]' "$work/source" | base64 -d | sha256sum | cut -d' ' -f1)" "$document_hash"
+  check "that document is the one rendered and checked" "$(grep '^render input ' "$work/log")" "render input $document_hash"
+  check "it is created once" "$(grep -c '^kubectl create -n tac-seatrials -f - -o json$' "$work/log")" 1
+fi
+# none NAME [ENV=VALUE...]: refused, with no create sent.
+none() {
+  local name=$1
+  shift
+  sourcesh "$name" refused "$@" && check "nothing is created ($name)" "$(grep -c '^kubectl create -n tac-seatrials -f' "$work/log")" 0
+}
+for state in established initializing garbage unreadable; do
+  file=$work/marker-$state.json
+  [ "$state" != established ] || file=$work/established.json
+  none "refuses a marker that is $state" STUB_MARKER="$file"
+  check "it names the marker ($state)" "$out" \
+    "refused: ConfigMap kernel-installation in tac-seatrials is there or cannot be read; nothing was created or changed: a fresh install needs a namespace with none (docs/deploy-pipeline.md, The fresh install)"
+done
+none "refuses another render than diff's" RENDER_DIGEST="$other"
+none "refuses another document than diff's" UNI_CONFIG_DIGEST="sha256:$(printf '%064d' 0)"
+none "refuses with no render digest" RENDER_DIGEST=
+none "refuses with no uni-config digest" UNI_CONFIG_DIGEST=
+none "refuses the heads run" FLEET_HEADS=1
+none "refuses another kube context" STUB_CONTEXT=gke_prod
+none "refuses a document that does not render" STUB_RENDER_FAIL=1
+expansion=$(sed -n 's/^expansion //p' "$work/log")
+[[ "$expansion" = /dev/shm/*/expansion.* && ! -e "$expansion" ]] &&
+  ok "the operator's expansion was in /dev/shm and is removed" || fail "the expansion: [$expansion]"
+none "refuses when kubectl makes no manifest" STUB_CREATE_FAILS=1
+# Whatever the create's answer leaves in doubt fails, with no second write.
+unconfirmed() {
+  local name=$1
+  shift
+  sourcesh "$name" refused "$@" &&
+    check "it says the create is unconfirmed, after one try ($name)" "$out|$(grep -c '^kubectl create -n tac-seatrials -f' "$work/log")" \
+      "the create of the Secret uni-config-install in tac-seatrials is not confirmed (kubectl's output is withheld): it may exist, from this run or an earlier one; inspect it read-only before anything else, never retry blindly (docs/deploy-pipeline.md, The fresh install)|1"
+}
+unconfirmed "fails on a Secret already there" STUB_SOURCE_EXISTS=1
+unconfirmed "fails on a lost answer" STUB_SOURCE_LOST=1
+unconfirmed "fails on an empty answer" STUB_ANSWER=empty
+unconfirmed "fails on two answers" STUB_ANSWER='., .'
+unconfirmed "fails on other stored bytes" STUB_ANSWER='.data["uni-config"] = "eA=="'
+unconfirmed "fails on a mutable Secret" STUB_ANSWER='del(.immutable)'
+unconfirmed "fails on another type" STUB_ANSWER='.type = "x"'
+unconfirmed "fails on a second key" STUB_ANSWER='.data.x = "eA=="'
+unconfirmed "fails on another name" STUB_ANSWER='.metadata.name = "uni-config"'
+unconfirmed "fails on another namespace" STUB_ANSWER='.metadata.namespace = "x"'
+unconfirmed "fails on no UID" STUB_ANSWER='del(.metadata.uid)'
+unconfirmed "fails on no resourceVersion" STUB_ANSWER='del(.metadata.resourceVersion)'
+unconfirmed "fails on a Secret being deleted" STUB_ANSWER='.metadata.deletionTimestamp = "2026-12-22T00:00:00Z"'
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failed"; exit 1
