@@ -51,6 +51,10 @@ mkdir "$today" "$uni"
 git -C "$here" archive HEAD:deploy/bootstrap | tar -x -C "$today"
 # Set a synthetic installation ID before copying the baseline services into the UniConfig fixture.
 yq -i '.cluster_id = "fixture-cluster"' "$today/services/kernel.yaml"
+# The regression test takes one delegate out of the committed config.
+if [ "${PARITY_MISSING_DELEGATE:-0}" = 1 ]; then
+  yq -i 'del(.delegates[] | select(.name == "tenantecho" and .tenant_namespace == "/tenants/alpha"))' "$today/services/kernel.yaml"
+fi
 # Seatrials supplies all four budgets explicitly. An operator with no runtime
 # tuning fields must not silently replace a configured deployment at cutover.
 check 'fleet supplies explicit runtime memory budgets'
@@ -83,6 +87,12 @@ check 'second generate preserves crypto.yaml'
 cp "$today/crypto.yaml" crypto.first
 "$operator" generate --output "$tmp/charts" >/dev/null
 cmp -s crypto.first "$today/crypto.yaml"
+result SAME
+
+# generate and every dry run add a delegate kernel.yaml lacks; the operator in cluster does not, so the release would
+# never be the render diff showed, and its first upgrade of an installed fleet would restart kernel (operator#98).
+check 'generate finds no delegate missing from kernel.yaml' operator
+cmp -s "$uni/services/kernel.yaml" "$today/services/kernel.yaml"
 result SAME
 
 # Distinct synthetic values make a swapped provider detectable. The test

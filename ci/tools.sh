@@ -9,6 +9,7 @@
 #                            (in the heads run, FLEET_HEADS=1, tacplus's main release, which then locks the
 #                            heads: ci/heads.sh lock, #112)
 #   bin/schematic-operator   deploy/build-operator.sh with that tacplus
+#   bin/fresh-install        the fresh installer (docs/deploy-pipeline.md), of the same build, always for linux arm64
 #   bin/seatrials            the client (client/), generated with that tacplus from the contracts of the
 #                            fleet's release lines, as fleet.lock locks them (#113), and built: the init-secrets job makes the root pair with
 #                            it, the client-steps job administers the tenants with it (#77)

@@ -17,7 +17,7 @@ deployed from a laptop or held on one (Jody, 2026-10-29; #17; tacplus-dev/roadma
 
 | Stage | Job | What it does |
 | --- | --- | --- |
-| tools | `tools` | Builds `bin/`: tacplus at `images/pins.yaml`'s `tacplus_commit`, `schematic-operator` (`deploy/build-operator.sh`), the client `seatrials` (`client/`), yq, opa, gitleaks, the security job's scanners and `lego` ([`ci/tools.sh`](../ci/tools.sh)). `bin/` is the pipeline's only artifact, and it holds no secret. |
+| tools | `tools` | Builds `bin/`: tacplus at `images/pins.yaml`'s `tacplus_commit`, `schematic-operator` and the fresh installer `fresh-install` (`deploy/build-operator.sh`), the client `seatrials` (`client/`), yq, opa, gitleaks, the security job's scanners and `lego` ([`ci/tools.sh`](../ci/tools.sh)). `bin/` is the pipeline's only artifact, and it holds no secret. |
 | checks | `checks` | Runs the script tests ([`ci/checks.sh`](../ci/checks.sh)) and the secrets scan ([`ci/secrets.sh`](../ci/secrets.sh)): gitleaks over the history and the tree at HEAD. |
 | checks | `security` | [`ci/security.sh`](../ci/security.sh): OSV-Scanner, govulncheck on the pinned binaries, gitleaks on the history and the tree, Trivy on the CI image and the images this repository deploys ([below](#the-security-job)). It fails only on what ships; CI tooling's findings are reported, never failing (#72). `images` and `generate` wait for it, so nothing is built or applied until it passes. Its JSON report, `security/report.json`, is its artifact, failed or not. |
 | releases | `releases` | [`ci/releases.sh plan`](../ci/releases.sh), as the deploy account: reads every service's main release record, `release-<repo>/main/record`, and checks it against the set deployed ([below](#dev-rolls-to-each-green-main-release-never-back)). A record it can't read, a malformed one, one older than what is deployed, or one built with another tacplus than tacplus's own main release fails it. `generate` waits for it, so dev stays where it is. |
@@ -245,19 +245,29 @@ failure is expected on `main` until the install is done.
    Play it in the pipeline of the commit to install: a pipeline of an older commit hands over that commit's document.
 2. Its log ends with the Secret's `uid`, `resourceVersion` and the `sha256` of the stored bytes. Commit them as
    `source_secret` in the installer's reviewed pins, with the name `uni-config-install`.
-3. Run the installer's job.
+3. Run the installer's job, with `bin/fresh-install` from this repository's `tools` job at that same commit. The
+   installer embeds the registry of the protos it was built with, so one built from the operator repository alone
+   doesn't know this fleet's services and must not be used here. [`deploy/build-operator.sh`](../deploy/build-operator.sh)
+   builds it for linux arm64, whatever machine it runs on, because the cluster's nodes and that job's runner are arm64,
+   and prints its SHA-256: check that the installer's job runs those bytes.
 
 `install-source` only ever creates. If the Secret is already there, or the answer to the create was lost or isn't the
 object asked for, the job fails: inspect the Secret read-only, and have a reviewed job remove it by UID before
 another attempt. Nothing here deletes it, after a successful install either, and it holds the fleet's secrets.
 
-**Ordinary deploys after a fresh install don't work yet.** The installer leaves the release `schematic` marked
-`tacplus.dev/ownership: fleet-v1`, without the tenants' workloads, and the operator refuses to reconcile a release
-so marked. `diff` and `apply` already bind the config to the installation, which the operator needs to take that
-release over. Until it can, and `images/pins.yaml`'s `operator_commit` is a commit that does, `apply` passes the
-check above, updates the Secret `uni-config`, installs the release
-`schematic-operator` with its Role, and then fails when the render isn't applied in time; the release `schematic` is
-left as the installer made it. That handoff is tacplus-dev/operator#98.
+**Ordinary deploys can follow the install; none has yet.** The takeover has been checked offline only, never on a
+cluster. The installer leaves the release `schematic` marked `tacplus.dev/ownership: fleet-v1`, without the tenants'
+workloads. `diff` and `apply` bind the config to the installation, and in the first `apply` the in-cluster operator
+takes that release over: one upgrade adds the tenants' workloads and leaves an ordinary release.
+
+- `apply` waits as [below](#apply-goes-through-the-operator). The installer's render is not the one `diff` showed, so
+  it passes only once the takeover is applied, within `OPERATOR_APPLY_TIMEOUT`.
+- The operator takes the release over only once it has read kernel's tenant records. While kernel refuses or fails that
+  read, the release stays as the installer made it and every `apply` times out: rerunning the pipeline doesn't help.
+- A takeover that is cut short is applied again after five minutes. If `apply` times out first, the operator keeps
+  trying: look at the release, then run the pipeline again.
+- There is no way back. Never `helm rollback` to the installer's revision: that deletes the tenants' workloads and
+  with them their Stratum volume claims.
 
 ### Apply goes through the operator
 

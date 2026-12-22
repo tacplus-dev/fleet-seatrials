@@ -169,11 +169,11 @@ services:
       fleet_built_by: images-source
     - name: operator
       id: 47
-      version: main-5ca0f8c5a4ab
+      version: main-066b36397210
       repo: https://github.com/tacplus-dev/operator.git
-      commit: 5ca0f8c5a4ab5b58bec7aac86af35bf9eea2bc98
+      commit: 066b363972108783e867da263b2c4960377cce53
       contract: https://github.com/tacplus-dev/operator.git
-      contract_commit: 5ca0f8c5a4ab5b58bec7aac86af35bf9eea2bc98
+      contract_commit: 066b363972108783e867da263b2c4960377cce53
       depends:
         - kernel
         - oauth
@@ -192,23 +192,3 @@ launcher:
     version: 0.1.1
     repo: https://github.com/tacplus-dev/launcher.git
     commit: 50b47a53ac6e3d1612d4a6f536fc83eca91a2dca
-gateway:
-    version: main-946b9c6fe06f
-    commit: 946b9c6fe06fa3037b59adccc716e8c2dc43852d
-    platform: linux/arm64
-    build_image: ghcr.io/tacplus-dev/tacplus/build:2.8.1@sha256:1de1cfdf7d02d44509bcb6ae48668ec28cbb86b7568006b29aa3db265c39723d
-    base_images:
-        - debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-        - ghcr.io/grpc-ecosystem/grpc-health-probe:v0.4.63@sha256:1d6cc5716f1c80cbcf97d5bc7eef3cd5bd4c7a7b942c0dc4f533dea70dcb5173
-    outputs:
-        - name: binary
-          sha256: 54ba1def07221cf0a12adbaa7ae2ff7a9fc67e2f4267cdb7d3ad25165366b216
-        - name: launcher
-          sha256: eb62f061e859e2cf5fbfd4f3207df47ad2f158065f3ba8d793dca01dcb56deff
-        - name: webapp
-          sha256: 4be228e423bc5d8a8aec39a35db09b5cf40aecbc394e3e8c1af9c08eaa6fe16d
-        - name: webapp/gateway
-          sha256: cee938efecb312f44e993d302e449c5f2a23b1f84d24cd75841bc40cbf36c3e2
-        - name: webapp/tenantecho
-          sha256: e45b75e54ee158ec51ad58d4013806f26488ca4b2467a442949eba098ace0a2e
-    image: sha256:1794ef673617eaed43455aba244b69c53c47a50472f177d88df59507c26aa310

@@ -30,6 +30,7 @@ while IFS= read -r finding; do
 done <<'FINDINGS'
 OK  fleet supplies explicit runtime memory budgets  fleet
 REFUSED  assemble with tenants/alpha  kernel
+SAME  generate finds no delegate missing from kernel.yaml  operator
 OK  validate services.kernel.trace_roles  operator (KernelSourceConfig)
 OK  today carries trace_roles into kernel-0-config  operator (KernelSourceConfig)
 OK  today and UniConfig preserve the explicitly disabled trace policy  operator (KernelSourceConfig)
@@ -87,4 +88,9 @@ run 1 1 "$tmp/edited"
 grep -Fxq 'UNEXPECTED  Secret/tac-seatrials/kernel-0-config stringData config.yaml ["configs","gateway_config","health_poll_interval_seconds"]' \
   "$tmp/edited" || fail 'extra service edit must name the unexpected kernel Secret and field path'
 grep -Fxq 'FAIL  all other manifest fields  fleet' "$tmp/edited" || fail 'unexpected difference missing from summary'
-echo 'uniconfig parity tests passed (baseline and unexpected service edit)'
+
+status=0
+PARITY_MISSING_DELEGATE=1 "$script" > "$tmp/delegate" 2>&1 || status=$?
+[[ $status = 1 ]] && grep -Fxq 'FAIL  generate finds no delegate missing from kernel.yaml  operator' "$tmp/delegate" ||
+  fail 'a delegate missing from kernel.yaml must fail'
+echo 'uniconfig parity tests passed (baseline, unexpected service edit and missing delegate)'
