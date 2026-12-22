@@ -56,8 +56,7 @@ case "\$*" in
   "logs -n $platform oauth0-r-9k -c app --tail=80") echo "app: serving since the launcher restarted me" ;;
   "logs -n $platform oauth0-r-9k -c app --previous --tail=80") echo "launcher: health: 127.0.0.1:8444 not serving for 5m0s — killing child" ;;
   "logs -n $platform kernel-0 --tail=5000") cat "$work/kernel" ;;
-  "logs -n $tenant stratum-alpha-0 --tail=5000") printf '%s\n' 'configpush: the owner admitted the stream' 'noise: kernel refused the session' ;;
-  "logs -n $platform deployment/oauth0 --tail=5000") printf '%s\n' 'noise: configpush: connected' 'callback: kernel refused the session' ;;
+  "logs -n $platform deployment/oauth0 --tail=5000") printf '%s\n' 'noise: connected' 'callback: kernel refused the session' ;;
   "logs -n $tenant kernel-0 --tail=5000"|"logs -n $tenant deployment/oauth0 --tail=5000") echo 'noise: serving' ;;
   *) echo "unexpected kubectl \$*" >&2; exit 3 ;;
 esac
@@ -93,8 +92,8 @@ jwt=eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJlc2lnbmF0dXJl
 opaque=0123456789abcdef0123456789abcdef01234567
 for i in $(seq 1 30); do
   if [ "$i" = 25 ]; then echo "$i refused the session: $jwt $opaque"
-  elif (( i % 2 )); then echo "$i configpush: refused a tenant the registry does not hold: alpha"
-  else echo "$i Refused a sign-in into /tenants/alpha: kernel holds no settings for it yet"; fi
+  elif (( i % 2 )); then echo "$i WARN refused the session: no such person"
+  else echo "$i Refused a sign-in into /tenants/alpha: it has no sign-in settings"; fi
   echo "noise: heartbeat $i"
 done > "$work/kernel"
 # kubectl describe pod as it prints one: a multi-line value goes on, indented, under its name.
@@ -144,7 +143,7 @@ run() { # [NAMESPACE...]: deploy/diagnose.sh, its output in $work/out, its kubec
 section() { # NAMESPACE: the output's section of NAMESPACE
   awk -v h="===== namespace $1" '$0 == h { f = 1; next } /^===== / { f = 0 } f' "$work/out"
 }
-signin_section() { sed -n '/^===== sign-in and settings push$/,/^=== deploy\/diagnose.sh: done in /p' "$work/out"; }
+signin_section() { sed -n '/^===== sign-in$/,/^=== deploy\/diagnose.sh: done in /p' "$work/out"; }
 
 run
 [ "$rc" = 0 ] && ok "it exits 0 though kubectl is refused a namespace (Forbidden)" || fail "exit $rc: $(cat "$work/out")"
@@ -201,10 +200,9 @@ want=$(for c in migrate app; do
   echo "--request-timeout=10s logs -n $platform oauth0-r-9k -c app --tail=80"
   echo "--request-timeout=10s logs -n $platform oauth0-r-9k -c app --previous --tail=80"
   echo "--request-timeout=10s logs -n $platform kernel-0 --tail=5000"
-  echo "--request-timeout=10s logs -n $tenant stratum-alpha-0 --tail=5000"
   echo "--request-timeout=10s logs -n $platform deployment/oauth0 --tail=5000")
 [ "$(grep ' logs ' "$work/log")" = "$want" ] &&
-  ok "only the expected logs are read: current and previous --tail=80 for each diagnosed container, --tail=5000 for kernel, Stratum and oauth0" ||
+  ok "only the expected logs are read: current and previous --tail=80 for each diagnosed container, --tail=5000 for kernel and oauth0 alone" ||
   fail "logs calls: $(grep ' logs ' "$work/log")"
 grep -q '| launcher: health: 127.0.0.1:8444 not serving for 5m0s' "$work/out" &&
   ok "the restarted pod's previous run's log is printed (why the launcher killed it)" || fail "restarted logs: $(grep -A1 'oauth0-r-9k/app (previous' "$work/out")"
@@ -216,20 +214,19 @@ grep -q '(none: .*previous terminated container "migrate"' <<<"$(grep -A1 'logs 
   ok "a container with no previous run says so, harmlessly" || fail "no previous: $(grep -A2 'migrate (previous' "$work/out")"
 
 signin=$(signin_section)
-[ "$(grep -Fxc '===== sign-in and settings push' "$work/out")" = 1 ] &&
+[ "$(grep -Fxc '===== sign-in' "$work/out")" = 1 ] &&
   [ "$(grep '^===== ' "$work/out" | tail -n2)" = "===== namespace ${namespaces[-1]}
-===== sign-in and settings push" ] && grep -q '^=== deploy/diagnose.sh: done in ' <<<"$signin" &&
+===== sign-in" ] && grep -q '^=== deploy/diagnose.sh: done in ' <<<"$signin" &&
   ok "one sign-in section follows the last namespace and precedes the done line" || fail "sign-in section order"
 kernel=$(awk '/^  --- / { k = /^  --- kernel-0 /; next } k' <<<"$signin")
 expected=$(grep -E '^(1[1-9]|2[0-9]|30) ' "$work/kernel" | sed 's/^25 .*/25 refused the session: <redacted> <redacted>/; s/^/    | /')
-grep -Fxq "  --- kernel-0 ($platform): configpush, refused sign-ins (last 20 matching lines of the last 5000)" <<<"$signin" &&
+grep -Fxq "  --- kernel-0 ($platform): refused sign-ins (last 20 matching lines of the last 5000)" <<<"$signin" &&
   [ "$kernel" = "$expected" ] && ! grep -Fq -e "$jwt" -e "$opaque" "$work/out" &&
   ok "kernel prints matches 11 through 30 in order, with the JWT and long opaque value redacted" || fail "kernel matches: $kernel"
-grep -Fxq '    | configpush: the owner admitted the stream' <<<"$(grep -A1 -F -- "--- stratum-alpha-0 ($tenant):" <<<"$signin")" &&
-  grep -Fxq '    | callback: kernel refused the session' <<<"$(grep -A1 -F -- "--- deployment/oauth0 ($platform):" <<<"$signin")" &&
+grep -Fxq '    | callback: kernel refused the session' <<<"$(grep -A1 -F -- "--- deployment/oauth0 ($platform):" <<<"$signin")" &&
   ! grep -Fq 'noise:' <<<"$signin" &&
-  ok "Stratum and oauth0 show their matching lines and omit noise" || fail "Stratum and oauth0 matches: $signin"
-! grep -Fq " logs -n $forbidden " "$work/log" && ok "no Stratum read after pod discovery was refused" || fail "logs in $forbidden"
+  ok "oauth0 shows its matching line and omits noise" || fail "oauth0 matches: $signin"
+! grep -Fq " logs -n $forbidden " "$work/log" && ok "no log read after pod discovery was refused" || fail "logs in $forbidden"
 
 asked=$(grep -iE 'secret|configmap|yaml|-o json .*-l|get all' "$work/log")
 unexpected=$(grep -Fvx -f <(echo "$want") "$work/log" | grep -vE '^--request-timeout=10s (get (rs,pods|events|pods) -n|describe pod -n) ')

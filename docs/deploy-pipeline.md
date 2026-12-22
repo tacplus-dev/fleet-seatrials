@@ -32,7 +32,7 @@ deployed from a laptop or held on one (Jody, 2026-10-29; #17; tacplus-dev/roadma
 | apply | `test-idp` | Manual, in the protected environment `test-idp`: the test IdP's seeds (the first time), its certificate, and Keycloak with its realms on the `dev` cluster ([`test-idp/apply.sh`](../test-idp/apply.sh); [below](#the-test-idp)). |
 | test | `test-idp-signin` | The same apply first (main's realms; the certificate renewed when due), then [`test-idp/signin.sh`](../test-idp/signin.sh): each realm's discovery and every test user's claim shape. `ada@alpha.test` (google) and `bo@beta.test` (microsoft) sign in at tacplus.dev and get a kernel session once a `test` job has written [both tenants' settings](#a-tenants-sign-in-settings-139); `cy@personal.test` (apple) and the removed user, whom no tenant claims, sign in there and are refused one (#87). The removed user is then refused by the IdP. Until the `test-idp` job has set the test IdP up (the environment `test-idp` has no `TEST_IDP_SEED`), it skips, saying so, without asking GCP or the cluster for anything. |
 | test | `client-steps` | Manual, after `apply`, environment `seatrials`: the README's first-time client steps as the root credential (`ci_crypto root`, as `seatrials-deploy`), [`deploy/client-steps.sh`](../deploy/client-steps.sh): each tenant made once, a fresh pipeline pair `ci-<tenant>` in place of its earlier one, and a ping that tenant's instance serves ([below](#the-root-credential-and-the-client-steps)). |
-| test | `test` | After `apply`, the job first writes [each tenant's sign-in settings](#a-tenants-sign-in-settings-139) through its API ([`deploy/tenant-settings.sh`](../deploy/tenant-settings.sh)), then runs the functional end-to-end suite, [`deploy/e2e.sh`](../deploy/e2e.sh) on [`deploy/e2e.yaml`](../deploy/e2e.yaml) ([below](#the-functional-suite)). Each item is a named test that passes, fails, or waits on the open issues it names. The report is the job's JUnit test report. When the job fails, its `after_script` prints the fleet's pods at the end of its log ([`deploy/diagnose.sh`](../deploy/diagnose.sh), #140), signed in again as `seatrials-deploy` (`ci_gcp`, `ci_kube`), read-only and never changing the job's verdict: for each namespace of `deploy/namespaces.sh`, its ReplicaSets and pods (`kubectl get rs,pods -o wide`) and its last 30 events; for each pod not Ready, and for each Ready pod one of whose containers ended a run within the last hour (a service the launcher kills and restarts every few minutes is Ready between the kills), `kubectl describe pod` with every `Environment` and `Environment Variables from` value printed `<redacted>` (the names kept), and the last 80 lines of each container's log, the current run's and the previous one's. After the namespaces, a section `sign-in and settings push` shows why a sign-in was refused: the last 20 lines, of the last 5000, of kernel-0's log that hold `configpush:`, `Refused a sign-in` or `refused the session`; of each tenant Stratum pod's (`stratum-*`) that hold `configpush:`; and of oauth0's that hold `kernel refused the session`. It filters the log text only, with any JWT-shaped or 40-character opaque value printed `<redacted>`. A namespace the deploy account may not read is named, with kubectl's refusal. It never reads a Secret, a ConfigMap or a pod's YAML or JSON into the log, and reads no key material. |
+| test | `test` | After `apply`, the job first sets [each tenant's sign-in settings](#a-tenants-sign-in-settings-139) in kernel ([`deploy/tenant-settings.sh`](../deploy/tenant-settings.sh)), then runs the functional end-to-end suite, [`deploy/e2e.sh`](../deploy/e2e.sh) on [`deploy/e2e.yaml`](../deploy/e2e.yaml) ([below](#the-functional-suite)). Each item is a named test that passes, fails, or waits on the open issues it names. The report is the job's JUnit test report. When the job fails, its `after_script` prints the fleet's pods at the end of its log ([`deploy/diagnose.sh`](../deploy/diagnose.sh), #140), signed in again as `seatrials-deploy` (`ci_gcp`, `ci_kube`), read-only and never changing the job's verdict: for each namespace of `deploy/namespaces.sh`, its ReplicaSets and pods (`kubectl get rs,pods -o wide`) and its last 30 events; for each pod not Ready, and for each Ready pod one of whose containers ended a run within the last hour (a service the launcher kills and restarts every few minutes is Ready between the kills), `kubectl describe pod` with every `Environment` and `Environment Variables from` value printed `<redacted>` (the names kept), and the last 80 lines of each container's log, the current run's and the previous one's. After the namespaces, a section `sign-in` shows why a sign-in was refused: the last 20 lines, of the last 5000, of kernel-0's log that hold `Refused a sign-in` or `refused the session`, and of oauth0's that hold `kernel refused the session`. It filters the log text only, with any JWT-shaped or 40-character opaque value printed `<redacted>`. A namespace the deploy account may not read is named, with kubectl's refusal. It never reads a Secret, a ConfigMap or a pod's YAML or JSON into the log, and reads no key material. |
 
 Every pipeline deploys: tools, checks, releases, cert, images, generate, diff, then `apply` and `test`, and `test-idp-signin` once the test IdP is set up. A `diff` that fails stops it before `apply`. A daily schedule runs the same pipeline ([below](#the-daily-schedule)), and a second one runs it on every component's head ([the heads run](#the-heads-run), with its own job `heads-report`).
 
@@ -959,7 +959,7 @@ sign-in check fails if an enabled provider is missing.
 ## The functional suite
 
 The `test` job runs every platform capability SeaBeam relies on against the deployed fleet, after every deploy.
-Before the suite, its tenant test client writes [each tenant's sign-in settings](#a-tenants-sign-in-settings-139).
+Before the suite, the job sets [each tenant's sign-in settings](#a-tenants-sign-in-settings-139).
 SeaBeam starts once the suite is green on the cluster seatrials deploys to, now `dev` (Jody, 2026-10-31, of the
 `tacplus` cluster it replaced: "I just mean everything
 works"). Each item of [`deploy/e2e.yaml`](../deploy/e2e.yaml) is a named test (`capability/test`) that says
@@ -977,7 +977,7 @@ items, and `deploy/e2e_test.sh` tests the runner.
 | Each service's public RPCs, through the gateway and S2S | `rpcs/through-gateway`, `rpcs/s2s` | Run as the `e2e-T` pairs; until then they wait on #92 |
 | Records: Get, InsertIfAbsent, ReplaceIfUnchanged, Apply across maps, Watch resume | `records/*` | Run as the `e2e-T` pairs through tenantecho's test surface (tacplus-dev/tenantecho#19: Stratum's record plane is S2S only), in each tenant, on keys new each run |
 | Two tenants' members; streams ended at token expiry | `members/two-tenants`, `streams/end-at-token-expiry` | Run as the `e2e-T` pairs. `members` writes the same key in two tenants and reads each tenant's own back (the member port itself is no client's). `streams` opens a watch with a token kernel mints for 60 s, and the server must end it `Unauthenticated` at its expiry |
-| Stratum durability levels; a kernel restart without losing data | `stratum/durability-levels`, `kernel/restart-keeps-data` | `kernel/restart-keeps-data` runs, last: a sub-tenant made as root, kernel's pods deleted, the sub-tenant listed with its tid once kernel is back. `stratum` writes at each level, has deploymentproxy kill the first tenant's Stratum pods (a `PodFault` `Kill` per pod, made in `tac-seatrials` and deleted once applied: in a tenant namespace the deploy account only reads) and reads each back. Its `ready` check waits until the cluster serves `PodFault` (deploymentproxy 0.3, tacplus-dev/deploymentproxy#10) and the deploy account may create, read, list and delete them in `tac-seatrials` (cluster's `fleet-deploy`; PROPOSALS.md) |
+| Stratum durability levels; a kernel restart without losing data, and with a tenant's Stratum down | `stratum/durability-levels`, `kernel/restart-keeps-data`, `kernel/signin-without-stratum` | `kernel/signin-without-stratum` runs last (kernel#134): every Stratum pod of alpha held down (a `PodFault` `Failure` per pod, 5 minutes at most, deleted whatever happens), kernel's pods deleted, that tenant's test user signs in with the same Stratum pods still down, and the Stratum is back before the item ends. It needs the seeds, the settings step and `PodFault`. `kernel/restart-keeps-data` runs just before it: a sub-tenant made as root, kernel's pods deleted, the sub-tenant listed with its tid once kernel is back. `stratum` writes at each level, has deploymentproxy kill the first tenant's Stratum pods (a `PodFault` `Kill` per pod, made in `tac-seatrials` and deleted once applied: in a tenant namespace the deploy account only reads) and reads each back. Its `ready` check waits until the cluster serves `PodFault` (deploymentproxy 0.3, tacplus-dev/deploymentproxy#10) and the deploy account may create, read, list and delete them in `tac-seatrials` (cluster's `fleet-deploy`; PROPOSALS.md) |
 | The event trace (tacplus-dev/tacplus#265, #132) | `trace/two-terminal`, `trace/nothing-retained` | Run as the `e2e-T` pairs of two tenants through `seatrials trace start`, `trace watch` and `--trace-token-file`, behind a `ready` check (`trace-ready`): the pairs, a trace token from kernel (`kernel.UserMint/MintTraceToken`, kernel#113), and the first tenant's pair allowed to watch it (eventbus#63; kernel's `trace_roles` must grant it a role, the requester's with `requester_may_watch` on, off by default), else they wait, saying which. `two-terminal`: a ping with the first tenant's trace attached shows on its watch as the gateway's, kernel's and tenantecho's events in that order, each with its tid; a test-IdP sign-in with `?trace_id=`, with the seeds, shows too; the same ping on the second tenant's trace shows there only as crossed-context markers, and the second's pair may not watch the first's trace; a malformed `?trace_id=`, and one naming another trace than the body, are refused 400; a body `traceId` of wrong length, invalid character or low entropy is refused 400 naming the field and the reason without repeating the value; the gateway's log holds no token or id. `nothing-retained`: a watch ends at its token's exp and one opened after it is refused; it waits while kernel's tokens live an hour (longer than an item may run) |
 
 The sign-in items use the test IdP only: there is no Entra test tenant or Google Cloud Identity account (Jody,
@@ -998,8 +998,8 @@ eventbus, gateway) in the fleet and the client generated from their contracts (`
 job's `SEATRIALS_HOME` (removed at the end), pass none as an argument, and name a trace in their output by
 kernel's audit fingerprint of its id (the first 16 hex characters of its SHA-256). Their keys are `e2e-<E2E_ID>-<item>-...`, new each run, and stay in the tenant's store:
 tenantecho has no delete. The job makes and deletes sub-tenants and deletes kernel's pods, so it runs one at a time with
-`apply` (`resource_group: seatrials`). `kernel/restart-keeps-data` runs last: sign-in is down on `dev` until
-kernel is Ready again, which it waits for. A failure names the call, what it expected, and what came back.
+`apply` (`resource_group: seatrials`). `kernel/restart-keeps-data` and `kernel/signin-without-stratum` run last: sign-in
+is down on `dev` until kernel is Ready again, which each waits for. A failure names the call, what it expected, and what came back.
 A call to a tenant's instance that the gateway answers `Unavailable` (`backend unavailable: transport error`,
 #99) also shows, under the failure, the gateway's own lines on that route and the instance's last lines. The
 gateway's health index files a tenant's instance under the route key `<svc>-<tid>`, from its SPIFFE id. A call
@@ -1033,34 +1033,39 @@ When an issue an item waits on closes, the item gets its `run`. The login-contin
 
 ### A tenant's sign-in settings (#139)
 
-Kernel refuses a sign-in into a tenant for which it holds no settings (kernel#70). Only the tenant may write
-them, through its authorized API. The deploy pipeline never supplies or seeds them. A tenant test client may
-use the same API (Jody's December 9 clarification in [the roadmap decision](https://github.com/tacplus-dev/roadmap/blob/main/decisions/tenant-settings-writer-2026-12-08.md)).
-The record is durable in the tenant's Stratum. Kernel holds the settings in memory. After a kernel restart,
-kernel refuses sign-ins until that tenant's Stratum reconnects and pushes the settings again ([kernel PROPOSALS](https://github.com/tacplus-dev/kernel/blob/main/PROPOSALS.md)).
+Kernel refuses a sign-in into a tenant for which it holds no settings (kernel#70). They are part of the tenant's
+config, `TenantConfig.kernel.settings`, which kernel keeps on its own disk (kernel#134), so a restarted kernel
+signs people in without the tenant's Stratum. `kernel.TenantAdmin.UpdateTenantConfig` alone writes them.
+This replaces the tenant writing them into its own Stratum ([the earlier decision](https://github.com/tacplus-dev/roadmap/blob/main/decisions/tenant-settings-writer-2026-12-08.md)).
 
-The `test` job runs [`deploy/tenant-settings.sh`](../deploy/tenant-settings.sh) once before the suite.
-`trace/two-terminal` needs the settings for ada's traced sign-in too. A write in an item's `ready` check
-would report a refusal as WAITING and leave the job green.
+After a fresh install, in order:
 
-1. For each tenant T, root runs `seatrials tenant admin /tenants/T admin-T`. Kernel lets an ancestor bootstrap a
-   tenant's first admin pair once (#142, Jody's option (c)), with `TenantAdmin.UpdateTenantGrants`, beyond root's own
-   grants but within the tenant's allowed ones. `admin-T` holds `KERNEL_TENANT_ADMIN_GET_TENANT_CONFIG`,
-   `KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS` and the three slice grants below. Its key is the secret
-   `fleet-admin-cred-T-seatrials` (init-secrets adds it once; `ci_crypto admins` places it in the job's
-   `SEATRIALS_HOME`, 0600, never printed). A run that finds the pair stored writes nothing. A tenant already
-   bootstrapped with another pair is refused, and a person decides.
-   Then, as `admin-T`, `seatrials tenant settings-writer --as admin-T /tenants/T settings-T` installs a fresh
-   `settings-T` pair with kernel `TenantAdmin.UpdateTenantGrants`, within the admin's own grants (kernel#35). The call writes only `kernel.cred_pairs`,
-   so concurrent edits to other tenant settings survive the rotation. The client replaces the writer's earlier
-   pair and sends every sibling back unchanged, including the tenant's admin pair. The writer holds only
-   `STRATUM_SLICE_WRITER_CREATE_TENANT_SLICE_RECORD`, `STRATUM_SLICE_WRITER_GET_TENANT_SLICE_RECORD` and `STRATUM_SLICE_WRITER_UPDATE_TENANT_SLICE_RECORD`.
-2. The client logs in as `settings-T` with `MintClientToken` and checks its tid against `operator.yaml`.
-   `seatrials tenant settings --as settings-T --tenant TID FILE` validates the settings, exchanges the token
-   for `aud=stratum` and calls `stratum.SliceWriter.CreateTenantSliceRecord` through the gateway. On
-   `ALREADY_EXISTS` it calls `GetTenantSliceRecord` for the same field and tenant, then passes the returned
-   revision to `UpdateTenantSliceRecord` as `expected_revision`. A stale revision surfaces as `ABORTED`.
-   The client does not retry. All three calls set `target_tenant` to the tid. Both writes request `LOCAL` durability. Kernel's record has `slice_field` 1 and a binary `credentials.KernelTenantSettings` value.
+1. `init-secrets` has made the root credential and each tenant's admin pair in Secret Manager, before the first
+   `generate`. `apply` installs kernel, whose config lists the tenants. They exist, with no settings, and every
+   sign-in into them is refused.
+2. The `test` job, after `apply`, runs [`deploy/tenant-settings.sh`](../deploy/tenant-settings.sh) once before the
+   suite. It signs in as root and checks that kernel lists each tenant of `operator.yaml` under its tid. Then for each:
+   - `seatrials tenant admin /tenants/T admin-T` installs the tenant's admin pair (#142), because kernel takes no
+     config without one. It holds `KERNEL_TENANT_ADMIN_GET_TENANT_CONFIG` and
+     `KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS`; a pair stored earlier keeps what it has. Its key is the secret
+     `fleet-admin-cred-T-seatrials`, and nothing in the pipeline signs in with it.
+   - `seatrials tenant settings /tenants/T FILE` reads the tenant's config, sets `kernel.settings` and writes the
+     whole config back, so everything else in it is kept.
+3. Sign-in works, and the suite proves it.
+
+Every later run finds both stored and writes nothing. The credential is the fleet's root pair,
+`fleet-root-cred-seatrials`, which the `test` job already reads for the suite (`ci_crypto root`, as
+`seatrials-deploy`, into the job's `SEATRIALS_HOME`, 0600). Setting the settings adds no secret and prints none.
+
+A failed write leaves sign-in refused, so it fails the job. The suite still runs first, for what it shows, and
+the sign-in items fail with the write's own reason. A write in an item's `ready` check would report WAITING
+and leave the job green.
+
+`UpdateTenantConfig` has no revision check. When two writers read the same config and both write it, the later
+write wins and the earlier one's change is lost, whichever part of the config it was in. The pipeline's
+writers (`test` and `client-steps`) share the resource group `seatrials`, so they never overlap. A
+person changing a tenant's config by hand must not do so while one of them runs. The next run
+sets the sign-in settings again if they were what was lost.
 
 | Sign-in setting | Value | Why |
 | --- | --- | --- |
@@ -1073,28 +1078,25 @@ alpha would suspend personal links from that domain, and nobody would verify the
 `idp` unset because the test realms stand in for public providers. Token lifetimes come from the deployment.
 
 The step leaves `tenant-settings.ok` or `tenant-settings.failed` in the job's `SEATRIALS_HOME`. With both IdP
-seeds, `signin/google-session` and `signin/microsoft-session` check `deploy/tenant-settings.sh ran` in
-`ready`. Either marker lets them run. With neither marker they report WAITING. Their `run` first checks `deploy/tenant-settings.sh written`, which
-requires both writes to have succeeded. A failed write fails both items with its recorded reason.
+seeds, `signin/google-session`, `signin/microsoft-session` and `kernel/signin-without-stratum` check
+`deploy/tenant-settings.sh ran` in `ready`. Either marker lets them run. With neither marker they report WAITING. Their `run` first checks `deploy/tenant-settings.sh written`, which
+requires both writes to have succeeded. A failed write fails them with its recorded reason.
 
 When a sign-in call answers an unexpected status, the item's failure names the gateway's refusal reason
 after the status, for example `POST https://seatrials.tacplus.dev/oauth/Auth/MintCallbackTokens: HTTP 403
-(grpc-status 7): tenant /tenants/alpha has no sign-in settings yet: kernel holds none until the tenant's Stratum
-pushes them`. `test-idp/testidp.py` reads only the JSON body's `error` or the percent-decoded `grpc-message`
+(grpc-status 7): tenant /tenants/alpha has no sign-in settings: set them with
+kernel.TenantAdmin.UpdateTenantConfig`. `test-idp/testidp.py` reads only the JSON body's `error` or the percent-decoded `grpc-message`
 header, flattened to one line and capped at 300 characters. It never prints the body. If the message looks
 like it holds a credential (`eyJ`, `Bearer`, `code=`, a cookie, a token's name, or a run of 40 or more
-token characters), it prints the status alone. When the test job fails, `deploy/diagnose.sh` shows the kernel,
-Stratum and oauth0 log lines behind such a refusal (its `sign-in and settings push` section, in the table above).
+token characters), it prints the status alone. When the test job fails, `deploy/diagnose.sh` shows the kernel
+and oauth0 log lines behind such a refusal (its `sign-in` section, in the table above).
 
 The separate `test-idp-signin` job runs [`test-idp/signin.sh`](../test-idp/signin.sh) without waiting for
 `test`. It expects a kernel session for ada and for bo, so it can pass only once a `test` job has written
 the settings into both tenants.
 
-A `PermissionDenied` names the grant the call needs. Installing the writer requires
-`KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS`. The installing token's own entitlements must cover the old and
-new entitlements of every pair added, removed, or changed (kernel#35). This includes both of the writer's
-slice grants. For a slice write, kernel's `aud=stratum` exchange keeps only grants in its compiled catalog.
-Kernel must be built on stratum `31349dc` or later, and the gateway's stratum contract must include `SliceWriter`.
+Changing the settings needs
+`KERNEL_TENANT_ADMIN_UPDATE_TENANT_CONFIG` and grant management over the tenant, which root's `KERNEL_ANY` has.
 
 ## Running it
 

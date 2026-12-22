@@ -20,6 +20,7 @@
 #   deploy/e2e-rpc.sh through-gateway    one call of each client-facing service answers through the gateway
 #   deploy/e2e-rpc.sh s2s                each tenant's PingPigeon (tenantecho to coop, S2S) answers
 #   deploy/e2e-rpc.sh kernel-restart     the configured tenants keep their IDs and creation times, seeded users their principals
+#   deploy/e2e-rpc.sh signin-without-stratum   alpha's Stratum held down, kernel restarted, its user signs in (kernel#134)
 #
 # Through tenantecho's test surface (tacplus-dev/tenantecho#19: each record call
 # is one call of stratum's record plane on the routed tenant's store, and a
@@ -65,7 +66,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 op=$here/deploy/bootstrap/operator.yaml
 die() { echo "e2e-rpc: $*" >&2; exit 1; }
 say() { echo "e2e-rpc: $*"; }
-items="pairs|tenants-list|routing|cross-tenant|through-gateway|s2s|kernel-restart|records-get|records-insert-if-absent|records-replace-if-unchanged|records-apply|records-watch-resume|members-two-tenants|stream-token-expiry|restart-ready|stratum|cross-tenant-service|personal-context|trace-disabled|trace-denied|trace-ready|trace-two-terminal|trace-expiry-ready|trace-expiry"
+items="pairs|tenants-list|routing|cross-tenant|through-gateway|s2s|kernel-restart|signin-without-stratum|records-get|records-insert-if-absent|records-replace-if-unchanged|records-apply|records-watch-resume|members-two-tenants|stream-token-expiry|restart-ready|stratum|cross-tenant-service|personal-context|trace-disabled|trace-denied|trace-ready|trace-two-terminal|trace-expiry-ready|trace-expiry"
 [[ "${1:-}" =~ ^($items)$ ]] || { echo "usage: $0 $items" >&2; exit 2; }
 
 if [ "$1" = tenants-list ] && yq -o=json '.tenants' "$op" | jq -e '. == []' >/dev/null; then
@@ -409,18 +410,9 @@ fixture_principal() {
   printf '%s' "$digest"
 }
 
-kernel_restart() {
-  local platform selector before waited=0 limit=${E2E_RESTART_WAIT:-300}
-  tenants_list
-  before=$inventory
-  local google="" microsoft="" after
-  if [ -n "${TEST_IDP_SEED:-}${TEST_IDP_CLIENT_SEED:-}" ]; then
-    [ -n "${TEST_IDP_SEED:-}" ] && [ -n "${TEST_IDP_CLIENT_SEED:-}" ] || die "incomplete test IdP seeds"
-    google=$(fixture_principal google ada@alpha.test alpha) || die "google fixture sign-in failed before restart"
-    microsoft=$(fixture_principal microsoft bo@beta.test beta) || die "microsoft fixture sign-in failed before restart"
-  else
-    say "no test IdP seeds, checking tenant records only"
-  fi
+# restart_kernel: kernel's pods deleted, and waited for until they are Ready and root signs in.
+restart_kernel() {
+  local platform selector waited=0 limit=${E2E_RESTART_WAIT:-300}
   platform=$("$here/deploy/namespaces.sh" platform) || die "no platform namespace (deploy/namespaces.sh)"
   selector=$(kubectl get statefulset kernel -n "$platform" -o json 2>/dev/null |
     jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")' 2>/dev/null) && [ -n "$selector" ] ||
@@ -434,6 +426,21 @@ kernel_restart() {
     sleep 10
   done
   say "kernel is back: its pods Ready and root signs in"
+}
+
+kernel_restart() {
+  local before
+  tenants_list
+  before=$inventory
+  local google="" microsoft="" after
+  if [ -n "${TEST_IDP_SEED:-}${TEST_IDP_CLIENT_SEED:-}" ]; then
+    [ -n "${TEST_IDP_SEED:-}" ] && [ -n "${TEST_IDP_CLIENT_SEED:-}" ] || die "incomplete test IdP seeds"
+    google=$(fixture_principal google ada@alpha.test alpha) || die "google fixture sign-in failed before restart"
+    microsoft=$(fixture_principal microsoft bo@beta.test beta) || die "microsoft fixture sign-in failed before restart"
+  else
+    say "no test IdP seeds, checking tenant records only"
+  fi
+  restart_kernel
   tenant_inventory
   [ "$before" = "$inventory" ] || die "tenant creation times changed after restart"
   say "tenant records retained their IDs and creation times"
@@ -664,19 +671,26 @@ restart_ready() {
   done
 }
 
-# restart_pods CASE PLATFORM NS POD...: deploymentproxy kills each POD in NS, one PodFault
-# (Kill) each, made in PLATFORM, the deployment's namespace: an earlier run's
-# go first; each is waited for until deploymentproxy has applied it
-# (Applied=True), then all are deleted. A refusal (Applied=False, with its
-# reason) or no answer in E2E_FAULT_WAIT (60s) ends the item, saying which.
+# restart_pods CASE PLATFORM NS POD...: deploymentproxy kills each POD in NS, then the PodFaults are deleted.
 # Each pod has 30s to stop, a pod's default grace period, as when the item
 # deleted the pods itself: a full stop, not a crash.
 restart_pods() {
-  local scenario=$1 item=${1%%/*} platform=$2 ns=$3 p name st waited made=(); shift 3
+  fault_pods Kill "duration: 30s, gracePeriodSeconds: 30" "$@"
+  unfault "$2" "${made[@]}"
+}
+# fault_pods ACTION BOUNDS CASE PLATFORM NS POD...: deploymentproxy does ACTION to each POD in NS, one PodFault
+# each, made in PLATFORM, the deployment's namespace, and named in made: an earlier run's
+# go first; each is waited for until deploymentproxy has applied it
+# (Applied=True). A refusal (Applied=False, with its
+# reason) or no answer in E2E_FAULT_WAIT (60s) ends the item, saying which.
+made=()
+fault_pods() {
+  local action=$1 bounds=$2 scenario=$3 item=${3%%/*} platform=$4 ns=$5 p name st waited; shift 5
+  made=()
   kubectl delete "$faults" -n "$platform" -l "e2e.tacplus.dev/item=$item" --ignore-not-found >/dev/null 2>&1
   for p; do
     name=e2e-$id-$item-$p
-    kubectl create -f - >/dev/null 2>"$home/kubectl.err" <<EOF || { unfault "$platform" "${made[@]}"; die "asking deploymentproxy to kill $p in $ns (PodFault $name in $platform): $(head -c 300 "$home/kubectl.err")"; }
+    kubectl create -f - >/dev/null 2>"$home/kubectl.err" <<EOF || { unfault "$platform" "${made[@]}"; die "asking deploymentproxy to ${action,,} $p in $ns (PodFault $name in $platform): $(head -c 300 "$home/kubectl.err")"; }
 apiVersion: deploymentproxy.tacplus.dev/v1
 kind: PodFault
 metadata:
@@ -684,14 +698,7 @@ metadata:
   namespace: $platform
   labels:
     e2e.tacplus.dev/item: $item
-spec:
-  tag: "e2e=$id,item=$scenario"
-  action: Kill
-  target:
-    namespace: $ns
-    pod: $p
-  duration: 30s
-  gracePeriodSeconds: 30
+spec: {tag: "e2e=$id,item=$scenario", action: $action, target: {namespace: $ns, pod: $p}, $bounds}
 EOF
     made+=("$name")
   done
@@ -703,7 +710,7 @@ EOF
       case $st in
         "True "*) break ;;
         "False Error: "* | "Unknown "* | "") ;; # retried after an API error, being applied, or not seen yet
-        *) unfault "$platform" "${made[@]}"; die "deploymentproxy refused PodFault $name in $platform (kill ${name#e2e-"$id"-$item-} in $ns): ${st#False }" ;;
+        *) unfault "$platform" "${made[@]}"; die "deploymentproxy refused PodFault $name in $platform (${action,,} ${name#e2e-"$id"-$item-} in $ns): ${st#False }" ;;
       esac
       waited=$((waited + 5))
       [ "$waited" -lt "${E2E_FAULT_WAIT:-60}" ] || {
@@ -711,7 +718,6 @@ EOF
       sleep 5
     done
   done
-  unfault "$platform" "${made[@]}"
 }
 # unfault PLATFORM NAME...: the PodFaults NAME deleted; one left is said, never fatal (the next run deletes it).
 unfault() {
@@ -765,6 +771,55 @@ stratum() {
   else
     say "memory: e2e-$id-stratum-$t-memory lost on the restart, as MEMORY may be"
   fi
+}
+
+# signin_without_stratum: every Stratum pod of alpha held down by deploymentproxy (a Failure, 5
+# minutes, its longest), kernel restarted, then alpha's Google user signs in: kernel read the tenant's
+# sign-in settings from its own disk. The same pods must be down before kernel stops and after the sign-in, within
+# the Failure's time, else it proves nothing. Then the Stratum is put back, whatever happened, and must answer again.
+signin_without_stratum() {
+  restart_ready
+  local t=alpha ns platform names before since waited=0 limit=${E2E_RESTART_WAIT:-300} hold=${E2E_FAILURE_SECONDS:-300}
+  ns=$(tns "$t")
+  platform=$("$here/deploy/namespaces.sh" platform)
+  stratum_pods "$t"; before=$(cut -d' ' -f1,2 <<<"$pods")
+  [ -n "$pods" ] && [ "$(wc -l <<<"$pods")" -eq "$(yq '.topology.stratum_members // 3' "$op")" ] && ! grep -qv ' True$' <<<"$pods" ||
+    die "expected every Stratum pod in $ns Ready before the restart: [$(paste -sd',' <<<"$pods")]"
+  names=$(cut -d' ' -f1 <<<"$before" | paste -sd' ' -)
+  # The EXIT trap outlives this function's locals.
+  held_in=$platform
+  trap 'unfault "$held_in" "${made[@]}"' EXIT
+  since=$SECONDS
+  # shellcheck disable=SC2086 # one argument a pod
+  fault_pods Failure "duration: ${hold}s" kernel/signin-without-stratum "$platform" "$ns" $names
+  until stratum_down "$t" "$before"; do
+    waited=$((waited + 5))
+    [ "$waited" -lt 90 ] || die "$t's Stratum pods are not all down 90s after their PodFaults: [$(paste -sd',' <<<"$pods")]"
+    sleep 5
+  done
+  say "$t's Stratum pods ($names) in $ns are held down by deploymentproxy (a PodFault each, in $platform)"
+  restart_kernel
+  python3 "$here/test-idp/testidp.py" tacplus "${SEATRIALS_HOST:-seatrials.tacplus.dev}" https://idp.test.tacplus.dev:8443/realms/google \
+    <(yq -o=json . "$here/test-idp/realms/google.yaml") ada@alpha.test || die "$t's Google user does not sign in after the kernel restart, $t's Stratum down"
+  [ $((SECONDS - since)) -lt "$hold" ] ||
+    die "the sign-in ended $((SECONDS - since))s after $t's PodFaults, which last ${hold}s, so it proves nothing: kernel took too long to restart"
+  stratum_down "$t" "$before" ||
+    die "$t's Stratum came back before the sign-in, so it proves nothing: [$(paste -sd',' <<<"$pods")]"
+  say "$t's Google user signed in after the kernel restart, $t's Stratum still down"
+  unfault "$platform" "${made[@]}"
+  waited=0
+  until stratum_pods "$t"; [ "$(cut -d' ' -f1 <<<"$pods" | paste -sd' ' -)" = "$names" ] && ! grep -qv ' True$' <<<"$pods" &&
+    call record get $(as "$t") --level local "e2e-$id-none"; do
+    waited=$((waited + 10))
+    [ "$waited" -lt "$limit" ] || die "$t's Stratum is not back after ${limit}s: its pods [$(paste -sd',' <<<"$pods")], or the record plane: $(why)"
+    sleep 10
+  done
+  say "$t's Stratum is back: its pods Ready, and the record plane answers"
+}
+# stratum_down T PODS: tenant T's Stratum pods are PODS (each NAME UID), none of them Ready.
+stratum_down() {
+  stratum_pods "$1"
+  [ "$(cut -d' ' -f1,2 <<<"$pods")" = "$2" ] && ! grep -q ' True$' <<<"$pods"
 }
 
 # cross_tenant_service: each tenant's tenantecho, calling another tenant's over

@@ -31,7 +31,7 @@
 #             showed, by digest, through the operator in cluster (#76): it installs the operator,
 #             which applies that render as its own account; protected environment seatrials.
 #             Never an older set than the one deployed, which it records once applied (#82)
-#   test      each tenant's sign-in settings written through its own API by the tenant test client (#139), then
+#   test      each tenant's sign-in settings set in kernel as the root credential (#139), then
 #             the functional end-to-end suite (deploy/e2e.yaml), its report as the job's JUnit report; its RPC
 #             items as the fleet's root credential (#88). When it fails, the fleet's pods at the end of its log,
 #             read-only (deploy/diagnose.sh, #140)
@@ -479,9 +479,9 @@ client-steps:
 # client as the fleet's root credential, read as client-steps reads it (ci_crypto root, as seatrials-deploy, into
 # the job's own SEATRIALS_HOME): they verify tenant IDs, install the suite's own pair in each tenant
 # (e2e-T, in place of its earlier one) and delete kernel's pods, so the job runs one at a time with apply.
-# The test job runs the tenant test client (Jody, December 9: never in generate, apply or client-steps).
-# It writes once before the suite for both tenant sign-in items and trace/two-terminal's traced sign-in of ada.
-# A refused write in a ready check would report WAITING and keep the job green; the sign-in items fail with its reason.
+# The test job also sets each tenant's sign-in settings, as root (Jody, December 9: never in generate, apply or
+# client-steps), once before the suite: both tenant sign-in items and trace/two-terminal's traced sign-in of ada
+# need them. After a failed write the suite still runs, the sign-in items failing with its reason, and the job ends red.
 test:
   stage: test
   needs: [tools, cert, apply]
@@ -495,8 +495,9 @@ test:
       export SCHEMATIC_LOCAL_IMAGES=$REGISTRY
       bin/schematic-operator generate >/dev/null
       ci_crypto admins || true
-      deploy/tenant-settings.sh || echo "tenant-settings: failed; the sign-in items fail with its reason"
+      settings=0; deploy/tenant-settings.sh || settings=$?
       E2E_CONFIGS=$PWD/deploy/bootstrap/configs E2E_JUNIT=$CI_PROJECT_DIR/e2e.xml E2E_RESULTS=$CI_PROJECT_DIR/e2e.json deploy/e2e.sh || exit
+      [ "$settings" = 0 ] || { echo "tenant-settings: failed before the suite (above): sign-in stays refused until a run writes the settings" >&2; exit 1; }
       deploy/release.sh "$CI_PROJECT_DIR/e2e.json"
   # When the job failed, the fleet's pods as the cluster sees them, at the end of its log (#140,
   # deploy/diagnose.sh): nobody else can see the cluster. Read-only, as the deploy account; no key material.

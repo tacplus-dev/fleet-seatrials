@@ -15,8 +15,8 @@
 #     its previous run's log says why), kubectl describe pod, with every Environment and Environment
 #     Variables from value printed as <redacted> (the names kept), and the last 80 lines of each of its
 #     containers' logs, the current run's and the previous one's;
-#   - after the namespaces, the last 20 matching lines about settings pushes and refused sign-ins from the
-#     kernel, each tenant's Stratum pods and oauth0, with tokens redacted.
+#   - after the namespaces, the last 20 matching lines about refused sign-ins from the kernel and
+#     oauth0, with tokens redacted.
 #
 # Nothing else: no Secret, no ConfigMap (a tenant's config holds credentials), no pod as YAML or JSON (its
 # env values). Where the deploy account is refused (a tenant namespace before deploymentproxy binds it
@@ -29,7 +29,6 @@ started=$SECONDS
 tail_lines=80
 signin_window=5000
 signin_lines=20
-stratums=()
 events=30
 restart_window=3600 # seconds: a Ready pod whose container ended a run this recently is described too
 
@@ -149,10 +148,6 @@ diagnose() { # NAMESPACE
     refused "$ns" "its pods" "$(cat "$err")"; rm -f "$err"; return
   fi
   rm -f "$err"
-  if [ "$ns" != "$platform" ]; then
-    while read -r pod; do stratums+=("$ns/$pod"); done < <(
-      jq -r '.items[].metadata.name | select(startswith("stratum-"))' <<<"$json")
-  fi
   while read -r why restarts pod containers; do
     [ -n "$pod" ] || continue
     if [ "$why" = restarted ]; then
@@ -182,9 +177,8 @@ platform=${namespaces%%$'\n'*} # deploy/namespaces.sh prints the platform first
 for ns in $namespaces; do diagnose "$ns"; done
 if [ -n "$platform" ]; then
   echo
-  echo "===== sign-in and settings push"
-  signin_log "$platform" kernel-0 "configpush, refused sign-ins" -e 'configpush:' -e 'Refused a sign-in' -e 'refused the session'
-  for target in "${stratums[@]}"; do signin_log "${target%/*}" "${target#*/}" configpush -e 'configpush:'; done
+  echo "===== sign-in"
+  signin_log "$platform" kernel-0 "refused sign-ins" -e 'Refused a sign-in' -e 'refused the session'
   signin_log "$platform" deployment/oauth0 "kernel refused the session" -e 'kernel refused the session'
 fi
 echo

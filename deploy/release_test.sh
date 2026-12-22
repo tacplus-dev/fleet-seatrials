@@ -37,7 +37,7 @@ for status in failed skipped; do
     echo "accepted $status release/trace-disabled"; exit 1
   fi
 done
-for item in stratum/durability-levels doppelganger/personal-context release/trace-disabled signin/google-session signin/microsoft-session; do
+for item in stratum/durability-levels doppelganger/personal-context release/trace-disabled signin/google-session signin/microsoft-session kernel/signin-without-stratum; do
   jq --arg item "$item" 'map(if .name==$item then .status="waiting" else . end)' "$report" |
     if deploy/release.sh -; then echo "accepted waiting $item"; exit 1; fi
 done

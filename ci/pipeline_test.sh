@@ -68,11 +68,31 @@ check "test runs the functional suite, deploy/e2e.sh (#17)" '.test.script | join
 check "test requires the 3.0 release report" '.test.script | join("\n") | test("deploy/release.sh")'
 check "test runs deploy/tenant-settings.sh before deploy/e2e.sh" \
   '.test.script | join("\n") | split("\n") |
-   (map(test("^ *deploy/tenant-settings\\.sh( |$)")) | index(true)) as $write |
+   (map(test("^ *settings=0; deploy/tenant-settings\\.sh( |$)")) | index(true)) as $write |
    (map(test("(^| )deploy/e2e\\.sh( |$)")) | index(true)) as $suite |
    $write != null and $suite != null and $write < $suite'
 check "test reads the admin secrets and reaches tenant-settings even if a read fails" \
-  '.test.script | join("\n") | test("ci_crypto admins \\|\\| true\n *deploy/tenant-settings\\.sh \\|\\| echo")'
+  '.test.script | join("\n") | test("ci_crypto admins \\|\\| true\n *settings=0; deploy/tenant-settings\\.sh ")'
+# The end of test's script, each step a stub that exits as told: a failed settings write must not stop the
+# suite, and must fail the job.
+script=$(job test '.script | join("\n")' | jq -r . | sed -n '/deploy\/tenant-settings.sh/,$p' | sed -E 's#deploy/([a-z0-9-]+)\.sh#stub \1#')
+# ends STATUS STEPS NAME [FAILING STATUS]...: the script exits STATUS after STEPS when each step FAILING exits its STATUS.
+ends() {
+  local want=$1 ran=$2 name=$3 out rc=0; shift 3
+  out=$(CI_PROJECT_DIR=/none bash -eo pipefail -c '
+    declare -A status=(); while [ $# -gt 0 ]; do status[$1]=$2; shift 2; done
+    stub() { echo "$1"; return "${status[$1]:-0}"; }
+    '"$script" ends "$@" 2>/dev/null) || rc=$?
+  [ "$rc" = "$want" ] && [ "$(echo $out)" = "$ran" ] && ok "$name" || fail "$name: exited $rc after [$(echo $out)]"
+}
+ends 0 "tenant-settings e2e release" "test passes when the settings write, the suite and the release report do"
+ends 1 "tenant-settings e2e" "a failed settings write still runs the suite, then fails test" tenant-settings 5
+why=$(CI_PROJECT_DIR=/none bash -c 'stub() { [ "$1" != tenant-settings ]; }; '"$script" 2>&1)
+grep -Fq 'tenant-settings: failed before the suite' <<<"$why" &&
+  ok "a passing suite after a failed settings write: the log ends with why test is red" || fail "test does not say why a failed settings write ends it red"
+ends 3 "tenant-settings e2e" "a failed suite fails test" e2e 3
+ends 3 "tenant-settings e2e" "a failed settings write and a failed suite fail test" tenant-settings 5 e2e 3
+ends 4 "tenant-settings e2e release" "a failed release report fails test" release 4
 check "no job but test runs deploy/tenant-settings.sh" \
   '[to_entries[] | select([.value.before_script[]?, .value.script[]?, .value.after_script[]?] |
     join("\n") | contains("deploy/tenant-settings.sh")) | .key] == ["test"]'

@@ -11,9 +11,8 @@
 //	seatrials context push DIR [--as NAME] [--tenant]                     # replace a doppelganger context with DIR's Markdown
 //	seatrials ask QUESTION [--as NAME] [--session ID] [--context TEXT]... # ask; --session continues an earlier one
 //	seatrials tenant cred [--as root] [--replace] NAMESPACE CREDNAME       # installs CREDNAME's pair under the tenant
-//	seatrials tenant admin [--as root] /tenants/NAME CREDNAME              # bootstraps the first admin pair once
-//	seatrials tenant settings-writer [--as NAME] /tenants/NAME CREDNAME    # rotates the tenant's settings-write pair
-//	seatrials tenant settings [--as NAME] [--tenant TID] FILE              # writes the kernel sign-in settings in FILE
+//	seatrials tenant admin [--as root] /tenants/NAME CREDNAME              # installs the tenant's admin pair once
+//	seatrials tenant settings [--as root] /tenants/NAME FILE               # sets the tenant's sign-in settings to FILE's
 //	seatrials tenant delete [--as root] NAMESPACE
 //	seatrials tenant list [--as root] PARENT                               # PARENT's immediate child tenants ("/tenants" for the fleet)
 //	seatrials ping MESSAGE [--as NAME] [--tenant TID]                      # --tenant: the route field, whose instance answers (default: its own tenant's tid)
@@ -96,14 +95,11 @@ var tenantAdminGrants = []string{
 	"DOPPELGANGER_DOPPELGANGER_UPDATE_TENANT_CONTEXT",
 }
 
-// tenantFirstAdminGrants lets the first admin read the tenant's pairs and
-// delegate the three exact slice grants to settings-T with UpdateTenantGrants.
+// tenantFirstAdminGrants makes the pair root installs in a new tenant an
+// administrator of it: kernel takes no tenant config without one.
 var tenantFirstAdminGrants = []string{
 	"KERNEL_TENANT_ADMIN_GET_TENANT_CONFIG",
 	"KERNEL_TENANT_ADMIN_UPDATE_TENANT_GRANTS",
-	createSliceGrant,
-	getSliceGrant,
-	updateSliceGrant,
 }
 
 func main() {
@@ -138,15 +134,13 @@ func run(args []string) error {
 		return login(args[1:])
 	case "tenant":
 		if len(args) < 2 {
-			return errors.New("usage: seatrials tenant delete|cred|admin|list|settings-writer|settings ...")
+			return errors.New("usage: seatrials tenant delete|cred|admin|list|settings ...")
 		}
 		switch args[1] {
 		case "cred":
 			return tenantCred(args[2:])
 		case "admin":
 			return tenantAdmin(args[2:])
-		case "settings-writer":
-			return tenantSettingsWriter(args[2:])
 		case "settings":
 			return tenantSettings(args[2:])
 		case "delete":
@@ -635,8 +629,8 @@ type tenantConfigAdmin interface {
 	UpdateTenantConfig(context.Context, *kernel_pb.SetTenantConfigRequest, ...grpc.CallOption) (*tenant_config_pb.TenantConfig, error)
 }
 
-// Both credential commands read the current pairs. The bootstrap command
-// also needs the rest of the config for UpdateTenantConfig.
+// The tenant commands read the config first: UpdateTenantGrants replaces every
+// pair, and UpdateTenantConfig the whole config.
 func tenantConfigForPair(ctx context.Context, admin tenantConfigReader, ns string) (*tenant_config_pb.TenantConfig, error) {
 	cfg, err := admin.GetTenantConfig(ctx, &kernel_pb.GetTenantConfigRequest{TenantNamespace: ns})
 	if status.Code(err) == codes.NotFound {

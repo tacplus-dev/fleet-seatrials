@@ -75,8 +75,7 @@ tests:
     owner: tacplus-dev/fleet-seatrials
     run: deploy/google-client.sh client
   # Kernel refuses a sign-in into a tenant it holds no sign-in settings for (kernel#70). Before the suite the
-  # test job's tenant test client (deploy/tenant-settings.sh) writes them through the tenant's own API,
-  # stratum.SliceWriter (#139, tacplus-dev/roadmap decisions/tenant-settings-writer-2026-12-08.md).
+  # test job sets them with kernel.TenantAdmin.UpdateTenantConfig (deploy/tenant-settings.sh, #139, kernel#134).
   # With the test IdP's seeds the items wait only while the step has not run in this job; a refused write fails them.
   - name: signin/google-session
     what: a Google-shaped user signs in through the gateway (test IdP) and gets a kernel session whose access token verifies with the host's JWKS
@@ -244,8 +243,18 @@ tests:
     ready: deploy/e2e-rpc.sh trace-expiry-ready
     run: deploy/e2e-rpc.sh trace-expiry
 
-  # Last: it deletes kernel's pods, so sign-in is down on the fleet until kernel is Ready again, which it waits for.
+  # The last two delete kernel's pods, so sign-in is down on the fleet until kernel is Ready again, which each waits for.
   - name: kernel/restart-keeps-data
     what: configured tenants retain their IDs and original creation times across a kernel restart
     owner: tacplus-dev/kernel
     run: deploy/e2e-rpc.sh kernel-restart
+  # As stratum/durability-levels, the item asks deploymentproxy to hold alpha's Stratum down.
+  - name: kernel/signin-without-stratum
+    what: with a tenant's Stratum down, a restarted kernel still signs that tenant's user in, from the settings on its own disk
+    owner: tacplus-dev/kernel
+    waits_on: ["#27", tacplus-dev/deploymentproxy#10]
+    ready: |
+      [ -n "${TEST_IDP_SEED:-}" ] && [ -n "${TEST_IDP_CLIENT_SEED:-}" ] ||
+        { echo "the test IdP's seeds are not in this job's environment (the secret test-idp-seeds; docs/deploy-pipeline.md, the test IdP)"; exit 1; }
+      deploy/tenant-settings.sh ran && deploy/e2e-rpc.sh restart-ready
+    run: deploy/tenant-settings.sh written && deploy/e2e-rpc.sh signin-without-stratum
