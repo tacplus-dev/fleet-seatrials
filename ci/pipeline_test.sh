@@ -14,7 +14,8 @@
 # `init-secrets` (#17: a deployment's generated key material, in its own
 # environment, written to Secret Manager as seatrials-init-secrets through WIF,
 # #44; and its root credential, #77) and `client-steps` (#77: the tenants, after
-# apply, as that root credential, read as seatrials-deploy). No GitLab variable holds the CA or the crypto file: every job that
+# apply, as that root credential, read as seatrials-deploy) and `install-source`
+# (#157: the fresh installer's source, handed over and never applied here). No GitLab variable holds the CA or the crypto file: every job that
 # renders reads them from Secret Manager (ci_crypto, after ci_gcp), and no
 # script reads FLEET_CRYPTO_YAML, FLEET_CA_PEM or FLEET_INIT_TOKEN.
 # The pipeline owns the certificate (#35): `cert` (ci/cert.sh) runs before
@@ -112,6 +113,9 @@ apply_lines=$(job apply '.script | join("\n")' | jq -r . | sed 's/^ *//')
 guard_at=$(grep -nx 'ci/releases.sh guard' <<<"$apply_lines" | cut -d: -f1)
 record_at=$(grep -nx 'ci/releases.sh record' <<<"$apply_lines" | cut -d: -f1)
 apply_at=$(grep -n ' deploy/apply.sh$' <<<"$apply_lines" | cut -d: -f1)
+[ "$(sed -n 2p <<<"$apply_lines")" = 'deploy/kernel-installation.sh established "$(deploy/namespaces.sh platform)"' ] &&
+  ok "apply requires an installed fleet before anything else (deploy/kernel-installation.sh, #157)" ||
+  fail "apply does not start with deploy/kernel-installation.sh established"
 [ -n "$guard_at" ] && [ -n "$apply_at" ] && [ "$guard_at" -lt "$apply_at" ] &&
   ok "apply refuses a set older than the deployed one before it applies (ci/releases.sh guard)" ||
   fail "apply does not run ci/releases.sh guard before deploy/apply.sh"
@@ -119,11 +123,23 @@ apply_at=$(grep -n ' deploy/apply.sh$' <<<"$apply_lines" | cut -d: -f1)
   ok "apply records the set it applied once applied (ci/releases.sh record)" ||
   fail "apply does not run ci/releases.sh record after deploy/apply.sh"
 
-for j in test-idp entra-federation init-secrets client-steps; do
+for j in test-idp entra-federation init-secrets client-steps install-source; do
   check "$j stays manual" ".[\"$j\"].when == \"manual\""
 done
 check "no other job is manual" \
-  '[to_entries[] | select(.value.when == "manual") | .key] | sort == ["client-steps", "entra-federation", "init-secrets", "test-idp"]'
+  '[to_entries[] | select(.value.when == "manual") | .key] | sort == ["client-steps", "entra-federation", "init-secrets", "install-source", "test-idp"]'
+# The fresh installer's source (#157): the document diff recorded, assembled again from the same pinned inputs.
+check "install-source waits for diff and takes its digests, cert's versions and the tools" \
+  '."install-source".needs | sort == ["cert", "diff", "tools"]'
+check "install-source assembles as apply does, then runs deploy/install-source.sh and nothing else" \
+  '."install-source".script | join("\n") | split("\n") | map(select(test("^ *(#|$)") | not)) ==
+   ["cd src && source ci/lib.sh && ci_gcp && ci_crypto pinned && ci_cert && ci_uniconfig apply && ci_kube || exit",
+    "UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON=\"$provider_secrets\" deploy/install-source.sh"]'
+check "install-source runs in the environment seatrials, one at a time with apply, holding nothing up" \
+  '."install-source" | .environment == {name:"seatrials", action:"start"} and .resource_group == "seatrials" and .allow_failure == true'
+check "install-source keeps no artifact" '."install-source" | has("artifacts") | not'
+check "no other job runs deploy/install-source.sh" \
+  '[to_entries[] | select([.value.script[]?, .value.after_script[]?] | join("\n") | contains("deploy/install-source.sh")) | .key] == ["install-source"]'
 check "entra-federation requests an ID token for Entra" \
   '."entra-federation".id_tokens.ENTRA_ID_TOKEN.aud == "api://AzureADTokenExchange"'
 check "entra-federation keeps the GCP reader token" \

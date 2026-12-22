@@ -47,7 +47,8 @@
 # entra-federation (oauth's Microsoft federated credential),
 # test-idp (the test IdP's one-time setup), init-secrets (a deployment's first run: its key
 # material and root credential generated into Secret Manager), client-steps (after apply:
-# the tenants, as that root credential, #77).
+# the tenants, as that root credential, #77), install-source (the document diff recorded, handed
+# to the fresh installer, #157).
 #
 # A daily pipeline schedule on main runs all of it (docs/deploy-pipeline.md, the
 # schedule): when cert renews the certificate, the new version is rendered,
@@ -370,6 +371,8 @@ diff:
 # after a newer one, ci/releases.sh guard refuses a set older than the one
 # deployed, service by service, and once applied, ci/releases.sh record makes
 # this set the deployed one (#82).
+# Nothing of it runs in a fleet that is not installed (deploy/kernel-installation.sh, #157), the
+# volume repair included; deploy/apply.sh checks that again itself.
 # Only after the repeat diff verifies both digests can volume repair replace
 # a failed claim or pod. Repeat after apply for newly created StatefulSets.
 apply:
@@ -380,12 +383,30 @@ apply:
   script:
     - |
       cd src && source ci/lib.sh && ci_heads && ci_github && ci_gcp && ci_crypto pinned && ci_cert && ci_uniconfig apply && ci_kube || exit
+      deploy/kernel-installation.sh established "$(deploy/namespaces.sh platform)"
       ci/releases.sh guard
       UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON="$provider_secrets" deploy/diff.sh
       deploy/unattachable-volumes.sh
       UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON="$provider_secrets" deploy/apply.sh
       ci/releases.sh record
       deploy/unattachable-volumes.sh
+
+# The fresh installer's source (#157; docs/deploy-pipeline.md, The fresh install): in a platform
+# namespace with no kernel installation, which apply refuses, the document diff recorded, assembled
+# again from the same pinned inputs and checked against both digests, created once as the immutable
+# Secret uni-config-install. Its log has that Secret's UID, resourceVersion and SHA-256 for the
+# installer's reviewed pins, and nothing of the document. It never updates or deletes one.
+install-source:
+  stage: apply
+  needs: [tools, cert, diff]
+  environment: { name: seatrials, action: start }
+  resource_group: seatrials
+  when: manual
+  allow_failure: true
+  script:
+    - |
+      cd src && source ci/lib.sh && ci_gcp && ci_crypto pinned && ci_cert && ci_uniconfig apply && ci_kube || exit
+      UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON="$provider_secrets" deploy/install-source.sh
 
 # GitLab OIDC signs the pipeline in to Graph without a stored secret. Once the
 # owner registers the pipeline app, this reconciles seatrials-oauth so Entra

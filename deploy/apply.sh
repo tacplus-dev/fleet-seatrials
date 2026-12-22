@@ -24,6 +24,11 @@
 # and the operator's Role in the platform namespace added by
 # deploy/operator-post-render.sh.
 #
+# Before anything else, with either kind of config, it requires an established
+# kernel installation (deploy/kernel-installation.sh, #157):
+# an empty or half-installed platform namespace is the fresh installer's alone,
+# so this script can upgrade a fleet and never install one.
+#
 #   RENDER_DIGEST=sha256:<hex> deploy/apply.sh
 #   OPERATOR_APPLY_TIMEOUT=900   # seconds to wait for the operator's release to be that render
 #
@@ -236,6 +241,7 @@ want_ctx=gke_${GCP_PROJECT:-tacplus-dev}_${ZONE:-us-central1-a}_${CLUSTER:-dev}
 [ "$ctx" = "$want_ctx" ] || { echo "kube context is $ctx, not $want_ctx, the cluster seatrials deploys to" >&2; exit 1; }
 cd "$here"
 ns=$(deploy/namespaces.sh platform)
+deploy/kernel-installation.sh established "$ns"
 deployment=$(yq '.deployment // ""' deploy/bootstrap/operator.yaml)
 [ -n "$deployment" ] || { echo "deploy/bootstrap/operator.yaml names no deployment: the operator is installed only in a deployment's namespace" >&2; exit 1; }
 [ -n "${UNI_CONFIG_DIGEST:-}" ] || bin/schematic-operator generate

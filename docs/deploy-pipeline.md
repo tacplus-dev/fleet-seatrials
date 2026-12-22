@@ -25,7 +25,8 @@ deployed from a laptop or held on one (Jody, 2026-10-29; #17; tacplus-dev/roadma
 | images | `images` | Runs `WAIT=1 images/build.sh changed` on Cloud Build and waits for every build it submitted. The job fails if any build fails, and prints the last 80 lines of each failed build's log, each line prefixed `<service>| ` (#67), read from the build bucket. Each image is built for `images/pins.yaml`'s `platforms` (`[arm64]`). When it builds a new build image (`ci/tacplus-build`: tacplus's build image of the fleet's line, with the fleet's `tacplus` and the launcher built in it from `images/pins.yaml`'s commits; tacplus has published no tacplus image since 2.4, #65), it also builds the first service of each language (Go, Rust, Java) in it, changed or not, so a build image that can't build one fails this job (#56). The build image's steps run as its unprivileged user `build`, and each service build's first step gives it `/workspace` and `$HOME`. It builds the fleet's operator image too, `schematic/operator`, which `apply` runs ([below](#apply-goes-through-the-operator)). |
 | generate | `generate` | Runs `schematic-operator generate` with `deploy/bootstrap/crypto.yaml` and `ca.pem` taken from the Secret Manager secrets `fleet-crypto-seatrials` and `fleet-ca-seatrials`, and the certificate version `cert` passed on installed as the gateway's, then the routing check: `deploy/checks.sh opa` (`opa eval`) on the rendered `tenants/namespace.rego`. Each tenant's claim matcher must route to that tenant, and a different claim value to none. |
 | diff | `diff` | [`deploy/diff.sh`](../deploy/diff.sh): `kubectl diff` of the render (`schematic-operator apply --dry-run`) against seatrials, of the objects outside the tenant namespaces: those in `tac-seatrials-<tid>` are deploymentproxy's, where the deploy account cannot read, so it names them instead (#75). It shows object **names** only and passes two digests to `apply` ([below](#the-render-diff-showed-is-the-one-applied)). |
-| apply | `apply` | **Automatic** once `diff` succeeds, in the protected environment `seatrials` ([below](#apply-is-automatic-seatrials-isnt-production)). Refuses a set older than the one deployed (`ci/releases.sh guard`), repeats `diff` with the same certificate version and checks both digests before volume repair, then runs `deploy/apply.sh` and records the deployed set with `ci/releases.sh record`. |
+| apply | `apply` | **Automatic** once `diff` succeeds, in the protected environment `seatrials` ([below](#apply-is-automatic-seatrials-isnt-production)). Refuses a fleet that has not been installed ([below](#the-fresh-install)) and a set older than the one deployed (`ci/releases.sh guard`), repeats `diff` with the same certificate version and checks both digests before volume repair, then runs `deploy/apply.sh` and records the deployed set with `ci/releases.sh record`. |
+| apply | `install-source` | Manual, after `diff`, environment `seatrials`: hands the fresh installer the document `diff` recorded, as the Secret `uni-config-install` ([`deploy/install-source.sh`](../deploy/install-source.sh); [below](#the-fresh-install)). |
 | apply | `entra-federation` | Manual, environment `seatrials`. Once the pipeline app is registered, manages the federated credential for Microsoft sign-in. [Account setup and rollback](#the-microsoft-federated-credential-by-the-pipeline). |
 | generate | `init-secrets` | Manual, in the protected environment `init-secrets`. A deployment's first run: generates the fleet's crypto file and CA and adds a version to `fleet-crypto-seatrials` and `fleet-ca-seatrials` in Secret Manager, and the root credential into `fleet-root-cred-seatrials`, printing its public pair, as `seatrials-init-secrets` through WIF ([below](#generated-secrets-the-init-secrets-job)). |
 | apply | `test-idp` | Manual, in the protected environment `test-idp`: the test IdP's seeds (the first time), its certificate, and Keycloak with its realms on the `dev` cluster ([`test-idp/apply.sh`](../test-idp/apply.sh); [below](#the-test-idp)). |
@@ -97,12 +98,13 @@ and seatrials isn't production (Jody, 2026-11-02; tacplus-dev/roadmap
 `decisions/deterministic-deployments-2026-11-02.md`, addendum; #34). A production fleet keeps a manual apply
 that only Jody plays: [tacplus-dev/roadmap `PRODUCTION.md`](https://github.com/tacplus-dev/roadmap/blob/main/PRODUCTION.md).
 
-Four jobs run manually and independently of fleet approval.
+Five jobs run manually and independently of fleet approval.
 
 - `entra-federation` manages oauth's federated credential on the Microsoft sign-in app.
 - `test-idp`: the test IdP's one-time setup. It generates and stores its seeds, so it runs on purpose.
 - `init-secrets` generates the deployment's key material and root credential.
 - `client-steps` sets up the tenants and their client credentials after apply.
+- `install-source` hands the fresh installer its source document. It deploys nothing.
 
 [`ci/pipeline_test.sh`](../ci/pipeline_test.sh), run by `checks`, renders the pipeline as GitLab does (anchors
 expanded, `default` and `extends` merged). It checks that `apply` isn't manual on `main` and fails the
@@ -117,10 +119,8 @@ in `deploy/bootstrap/services/kernel.yaml` for `diff` and `apply`. Job cleanup r
 The operator reads the typed field. No pod receives this variable.
 
 The logical cluster ID does not establish storage ownership. Both jobs refuse a
-`services.kernel.installation` binding in the checkout. A fresh install requires the
-installer to independently verify the claim and volume, pin the bound document before
-diff, and complete offline marker establishment before startup. This pipeline does
-not yet perform that handoff.
+`services.kernel.installation` binding in the checkout: only the installer, which
+verifies the claim and volume, supplies one ([below](#the-fresh-install)).
 
 The `cert` job selects the certificate version and the latest enabled versions of the fleet crypto,
 CA, Google client and test IdP secrets. The deploy identity needs permission to list their versions.
@@ -221,6 +221,37 @@ then move `tacplus_commit` and `operator_commit` with them when they move, rebui
 (`deploy/build-operator.sh`), run `generate` against `deploy/bootstrap`, and commit `releases.yaml`, `fleet.lock`,
 `build/proto` and any rewritten `deploy/bootstrap/services/*.yaml`. `ci/fleet_lock_test.sh` holds the lock to
 `releases.yaml` and the compiler to its stamp; `ci/closure_test.sh` holds every Go service to `build/proto`.
+
+### The fresh install
+
+An empty platform namespace is installed once, by the operator's `cmd/fresh-install` in a protected job of the cloud
+pipeline, never by this pipeline (#157). [`deploy/apply.sh`](../deploy/apply.sh) enforces that permanently: before
+it changes anything it requires the ConfigMap `kernel-installation` in `tac-seatrials` to be the marker that install
+leaves, `established`, exactly as the operator writes it
+([`deploy/kernel-installation.sh`](../deploy/kernel-installation.sh)), and the release `schematic` to have a deployed
+revision, since the installer promotes the marker before it installs the release. Otherwise (no marker, one that is
+initializing, malformed or unreadable, or no release) `apply` fails on one line that names this section. That
+failure is expected on `main` until the install is done.
+
+1. In a `main` pipeline whose `diff` passed, play `install-source`. It assembles the document `diff` recorded from
+   the same pinned inputs, checks both digests, and creates the Secret `uni-config-install` (one key, `uni-config`;
+   `Opaque`; immutable). It refuses when a `kernel-installation` marker exists or cannot be read, and in the heads
+   run. The ordinary Secret `uni-config` stays `apply`'s and is not touched.
+   Play it in the pipeline of the commit to install: a pipeline of an older commit hands over that commit's document.
+2. Its log ends with the Secret's `uid`, `resourceVersion` and the `sha256` of the stored bytes. Commit them as
+   `source_secret` in the installer's reviewed pins, with the name `uni-config-install`.
+3. Run the installer's job.
+
+`install-source` only ever creates. If the Secret is already there, or the answer to the create was lost or isn't the
+object asked for, the job fails: inspect the Secret read-only, and have a reviewed job remove it by UID before
+another attempt. Nothing here deletes it, after a successful install either, and it holds the fleet's secrets.
+
+**Ordinary deploys after a fresh install don't work yet.** The installer leaves the release `schematic` marked
+`tacplus.dev/ownership: fleet-v1`, without the tenants' workloads, and the operator refuses to reconcile a release
+so marked. `apply` passes the check above, updates the Secret `uni-config`, installs the release
+`schematic-operator` with its Role, and then fails when the render isn't applied in time; the release `schematic` is
+left as the installer made it. The render `diff` records also lacks the installation binding (`installation_id` and `volume_id`). Both wait on
+the operator (tacplus-dev/operator#98).
 
 ### Apply goes through the operator
 

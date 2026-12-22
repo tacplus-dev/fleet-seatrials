@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copyright (c) 2026 Jody Scott
 # SPDX-License-Identifier: Apache-2.0
-# Run the two deployment jobs with synthetic inputs and no cluster.
+# Run diff, apply and install-source with synthetic inputs and no cluster.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -75,8 +75,10 @@ cat >src/deploy/apply.sh <<'STUB'
 set -eu
 [[ $UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON == *fixture-private* ]]
 [[ $RENDER_DIGEST == "$render" && $UNI_CONFIG_DIGEST == "$expected_uni" ]]
-echo applied >> ../events
+echo "${0##*/}" | sed 's/^apply.sh$/applied/' >> ../events
 STUB
+cp src/deploy/apply.sh src/deploy/install-source.sh
+printf '#!/bin/bash\n[ "$*" = "established platform" ] && [ -z "${uninstalled:-}" ]\n' > src/deploy/kernel-installation.sh
 chmod +x src/{deploy,ci,images}/*.sh src/bin/kubectl
 render=sha256:$(echo 'kind: ConfigMap' | sha256sum | cut -d' ' -f1)
 expected_uni=sha256:$(printf '%064d' 2)
@@ -137,6 +139,8 @@ echo synthetic > crypto
 refuse "apply requires RENDER_DIGEST and UNI_CONFIG_DIGEST" apply "RENDER_DIGEST=$render"
 refuse "apply requires RENDER_DIGEST and UNI_CONFIG_DIGEST" apply "UNI_CONFIG_DIGEST=$expected_uni"
 refuse "apply requires RENDER_DIGEST and UNI_CONFIG_DIGEST" apply "RENDER_DIGEST=$render" UNI_CONFIG_DIGEST=bad
+refuse "apply requires RENDER_DIGEST and UNI_CONFIG_DIGEST" install-source
+refuse "missing or invalid pinned" install-source "${both[@]}" FLEET_CA_REF=
 for mismatch in render uni-config; do
   : > events
   if [ "$mismatch" = render ]; then bad="RENDER_DIGEST=$expected_uni"; else bad="UNI_CONFIG_DIGEST=$render"; fi
@@ -156,4 +160,12 @@ if grep -Fq fixture-private render.env cert.env; then echo "FAIL: private ID in 
 grep -E 'unattachable-volumes|^diff$|^applied$' events | sed 's|.*/||' | diff - <(
   printf '%s\n' diff diff unattachable-volumes.sh applied unattachable-volumes.sh
 )
+# In a fleet that is not installed the apply job stops there: no release guard, repeat diff, volume repair or apply.
+: > events
+if job apply "${recorded[@]}" uninstalled=1 >log 2>&1; then echo "FAIL: apply ran in a fleet that is not installed" >&2; exit 1; fi
+echo kube | diff - events
+# The installer's source is assembled from what diff recorded, and that job repairs and applies nothing.
+: > events
+job install-source "${recorded[@]}"
+printf '%s\n' kube install-source.sh | diff - events
 echo 'all passed'
