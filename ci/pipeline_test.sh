@@ -15,7 +15,8 @@
 # environment, written to Secret Manager as seatrials-init-secrets through WIF,
 # #44; and its root credential, #77) and `client-steps` (#77: the tenants, after
 # apply, as that root credential, read as seatrials-deploy) and `install-source`
-# (#157: the fresh installer's source, handed over and never applied here). No GitLab variable holds the CA or the crypto file: every job that
+# (#157: the fresh installer's source, handed over and never applied here) and
+# `repair-kernel` (tacplus-dev/operator#98: a kernel image that cannot start). No GitLab variable holds the CA or the crypto file: every job that
 # renders reads them from Secret Manager (ci_crypto, after ci_gcp), and no
 # script reads FLEET_CRYPTO_YAML, FLEET_CA_PEM or FLEET_INIT_TOKEN.
 # The pipeline owns the certificate (#35): `cert` (ci/cert.sh) runs before
@@ -135,13 +136,14 @@ record_at=$(grep -nx 'ci/releases.sh record' <<<"$apply_lines" | cut -d: -f1)
 apply_at=$(grep -n ' deploy/apply.sh$' <<<"$apply_lines" | cut -d: -f1)
 # The staged Kernel source takes the installation's binding from the cluster (ci_uniconfig), so each job that stages it
 # has kubectl first. apply requires the installation before that, so one finished in between is never deployed unbound.
-[[ "$(head -n1 <<<"$apply_lines")" == *' && ci_cert && ci_kube && deploy/kernel-installation.sh established "$(deploy/namespaces.sh platform)" && ci_uniconfig apply || exit' ]] &&
-  ok "apply requires an installed fleet before anything is assembled (deploy/kernel-installation.sh, #157)" ||
-  fail "apply does not check deploy/kernel-installation.sh established between ci_kube and ci_uniconfig"
-check "only diff, apply and install-source stage the Kernel source, once each, with kubectl set up" \
+[[ "$(head -n1 <<<"$apply_lines")" == *' && ci_cert && ci_kube && deploy/repair-kernel.sh idle && deploy/kernel-installation.sh established "$(deploy/namespaces.sh platform)" && ci_uniconfig apply || exit' ]] &&
+  ok "apply requires an empty pins_sha256 and an installed fleet before anything is assembled (operator#98, #157)" ||
+  fail "apply does not check deploy/repair-kernel.sh idle and deploy/kernel-installation.sh established between ci_kube and ci_uniconfig"
+check "only diff, apply, install-source and repair-kernel stage the Kernel source, once each, with kubectl set up" \
   '[to_entries[] | .key as $j | [.value.script[]?, .value.after_script[]?] | join("\n") | select(contains("ci_uniconfig")) |
     {job: $j, uses: ([scan("ci_uniconfig")] | length), kube: test("ci_kube && ([^\n]* && )?ci_uniconfig (diff|apply) \\|\\| exit")}] | sort_by(.job) ==
-   [{job: "apply", uses: 1, kube: true}, {job: "diff", uses: 1, kube: true}, {job: "install-source", uses: 1, kube: true}]'
+   [{job: "apply", uses: 1, kube: true}, {job: "diff", uses: 1, kube: true}, {job: "install-source", uses: 1, kube: true},
+    {job: "repair-kernel", uses: 1, kube: true}]'
 [ -n "$guard_at" ] && [ -n "$apply_at" ] && [ "$guard_at" -lt "$apply_at" ] &&
   ok "apply refuses a set older than the deployed one before it applies (ci/releases.sh guard)" ||
   fail "apply does not run ci/releases.sh guard before deploy/apply.sh"
@@ -149,11 +151,11 @@ check "only diff, apply and install-source stage the Kernel source, once each, w
   ok "apply records the set it applied once applied (ci/releases.sh record)" ||
   fail "apply does not run ci/releases.sh record after deploy/apply.sh"
 
-for j in test-idp entra-federation init-secrets client-steps install-source; do
+for j in test-idp entra-federation init-secrets client-steps install-source repair-kernel; do
   check "$j stays manual" ".[\"$j\"].when == \"manual\""
 done
 check "no other job is manual" \
-  '[to_entries[] | select(.value.when == "manual") | .key] | sort == ["client-steps", "entra-federation", "init-secrets", "install-source", "test-idp"]'
+  '[to_entries[] | select(.value.when == "manual") | .key] | sort == ["client-steps", "entra-federation", "init-secrets", "install-source", "repair-kernel", "test-idp"]'
 # The fresh installer's source (#157): the document diff recorded, assembled again from the same pinned inputs.
 check "install-source waits for diff and takes its digests, cert's versions and the tools" \
   '."install-source".needs | sort == ["cert", "diff", "tools"]'
@@ -166,6 +168,20 @@ check "install-source runs in the environment seatrials, one at a time with appl
 check "install-source keeps no artifact" '."install-source" | has("artifacts") | not'
 check "no other job runs deploy/install-source.sh" \
   '[to_entries[] | select([.value.script[]?, .value.after_script[]?] | join("\n") | contains("deploy/install-source.sh")) | .key] == ["install-source"]'
+# The kernel image repair (operator#98).
+check "repair-kernel waits for diff and takes its digests, cert's versions and the tools" \
+  '."repair-kernel".needs | sort == ["cert", "diff", "tools"]'
+check "repair-kernel assembles as install-source does, then runs deploy/repair-kernel.sh repair and nothing else" \
+  '."repair-kernel".script | join("\n") | split("\n") | map(select(test("^ *(#|$)") | not)) ==
+   ["cd src && source ci/lib.sh && ci_gcp && ci_crypto pinned && ci_cert && ci_kube && ci_uniconfig apply || exit",
+    "UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON=\"$provider_secrets\" deploy/repair-kernel.sh repair"]'
+check "repair-kernel shares the environment and the resource group of apply, test and client-steps, holding nothing up" \
+  '."repair-kernel".environment == {name:"seatrials", action:"start"} and ."repair-kernel".allow_failure == true and
+   ([."repair-kernel", .apply, .test, ."client-steps" | .resource_group] | unique == ["seatrials"])'
+check "repair-kernel has an hour: its waits after the pins' deadline count against it" '."repair-kernel".timeout == "1h"'
+check "repair-kernel keeps no artifact" '."repair-kernel" | has("artifacts") | not'
+check "no other job runs the repair" \
+  '[to_entries[] | select([.value.script[]?, .value.after_script[]?] | join("\n") | test("repair-kernel\\.sh repair")) | .key] == ["repair-kernel"]'
 check "entra-federation requests an ID token for Entra" \
   '."entra-federation".id_tokens.ENTRA_ID_TOKEN.aud == "api://AzureADTokenExchange"'
 check "entra-federation keeps the GCP reader token" \

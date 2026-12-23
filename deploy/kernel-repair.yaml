@@ -1,0 +1,10 @@
+# Copyright (c) 2026 Jody Scott
+# SPDX-License-Identifier: Apache-2.0
+#
+# The approval of one kernel image repair, which the manual job repair-kernel runs (deploy/repair-kernel.sh;
+# docs/deploy-pipeline.md, Repairing a failed kernel image). Empty: none is approved, and that job refuses.
+# Sixty-four zeros hold apply while the image is built and approve no pins.
+# Otherwise the SHA-256, 64 hex digits, of the reviewed pins in the project's file variable KERNEL_REPAIR_PINS,
+# as `jq -cS . pins.json | sha256sum` gives it. This repository is public, so the pins themselves never go in it.
+# While it is set, apply refuses: clear it once the repair has passed.
+pins_sha256: ""

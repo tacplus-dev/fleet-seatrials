@@ -27,6 +27,7 @@ deployed from a laptop or held on one (Jody, 2026-10-29; #17; tacplus-dev/roadma
 | diff | `diff` | [`deploy/diff.sh`](../deploy/diff.sh): `kubectl diff` of the render (`schematic-operator apply --dry-run`) against seatrials, of the objects outside the tenant namespaces: those in `tac-seatrials-<tid>` are deploymentproxy's, where the deploy account cannot read, so it names them instead (#75). It shows object **names** only and passes two digests to `apply` ([below](#the-render-diff-showed-is-the-one-applied)). |
 | apply | `apply` | **Automatic** once `diff` succeeds, in the protected environment `seatrials` ([below](#apply-is-automatic-seatrials-isnt-production)). Refuses a fleet that has not been installed ([below](#the-fresh-install)) and a set older than the one deployed (`ci/releases.sh guard`), repeats `diff` with the same certificate version and checks both digests before volume repair, then runs `deploy/apply.sh` and records the deployed set with `ci/releases.sh record`. |
 | apply | `install-source` | Manual, after `diff`, environment `seatrials`: hands the fresh installer the document `diff` recorded, as the Secret `uni-config-install` ([`deploy/install-source.sh`](../deploy/install-source.sh); [below](#the-fresh-install)). |
+| apply | `repair-kernel` | Manual, after `diff`, environment `seatrials`: replaces an installed kernel image that cannot start with the approved one ([`deploy/repair-kernel.sh`](../deploy/repair-kernel.sh); [below](#repairing-a-failed-kernel-image)). It refuses unless the commit approves the repair, and while it does, `apply` refuses. |
 | apply | `entra-federation` | Manual, environment `seatrials`. Once the pipeline app is registered, manages the federated credential for Microsoft sign-in. [Account setup and rollback](#the-microsoft-federated-credential-by-the-pipeline). |
 | generate | `init-secrets` | Manual, in the protected environment `init-secrets`. A deployment's first run: generates the fleet's crypto file and CA and adds a version to `fleet-crypto-seatrials` and `fleet-ca-seatrials` in Secret Manager, and the root credential into `fleet-root-cred-seatrials`, printing its public pair, as `seatrials-init-secrets` through WIF ([below](#generated-secrets-the-init-secrets-job)). |
 | apply | `test-idp` | Manual, in the protected environment `test-idp`: the test IdP's seeds (the first time), its certificate, and Keycloak with its realms on the `dev` cluster ([`test-idp/apply.sh`](../test-idp/apply.sh); [below](#the-test-idp)). |
@@ -98,17 +99,18 @@ and seatrials isn't production (Jody, 2026-11-02; tacplus-dev/roadmap
 `decisions/deterministic-deployments-2026-11-02.md`, addendum; #34). A production fleet keeps a manual apply
 that only Jody plays: [tacplus-dev/roadmap `PRODUCTION.md`](https://github.com/tacplus-dev/roadmap/blob/main/PRODUCTION.md).
 
-Five jobs run manually and independently of fleet approval.
+Six jobs run manually and independently of fleet approval.
 
 - `entra-federation` manages oauth's federated credential on the Microsoft sign-in app.
 - `test-idp`: the test IdP's one-time setup. It generates and stores its seeds, so it runs on purpose.
 - `init-secrets` generates the deployment's key material and root credential.
 - `client-steps` sets up the tenants and their client credentials after apply.
 - `install-source` hands the fresh installer its source document. It deploys nothing.
+- `repair-kernel` replaces a kernel image that cannot start, with an approval of its own.
 
 [`ci/pipeline_test.sh`](../ci/pipeline_test.sh), run by `checks`, renders the pipeline as GitLab does (anchors
 expanded, `default` and `extends` merged). It checks that `apply` isn't manual on `main` and fails the
-pipeline when it fails, and that these five are the only manual jobs.
+pipeline when it fails, and that these six are the only manual jobs.
 
 ### The render diff showed is the one applied
 
@@ -268,6 +270,121 @@ takes that release over: one upgrade adds the tenants' workloads and leaves an o
   trying: look at the release, then run the pipeline again.
 - There is no way back. Never `helm rollback` to the installer's revision: that deletes the tenants' workloads and
   with them their Stratum volume claims.
+
+### Repairing a failed kernel image
+
+When the installed kernel image cannot start, `apply` cannot replace it: the operator changes the release only once
+kernel answers. The manual job `repair-kernel` ([`deploy/repair-kernel.sh`](../deploy/repair-kernel.sh);
+tacplus-dev/operator#98) replaces it without kernel, in the order of the operator's `docs/uni-config.md`,
+Correcting a failed kernel image: it stops the operator (the Deployment `schematic-operator`), applies the Secret
+`uni-config` with the approved digest, runs `bin/fresh-install repair`, waits for `kernel-0` to be Ready on that
+digest, and starts the operator. A fleet that has no in-cluster operator yet is repaired the same way, and none is
+started.
+
+**Pending live verification.** The operator pinned in `images/pins.yaml` includes the installer's
+`repair` command. Before the first cluster rehearsal, verify the deploy account has the
+[three required read permissions](#the-rights-the-repair-needs).
+
+**The pins** are reviewed input. The job never takes them from the cluster.
+
+- They are the JSON of the installer's `repairPins` (operator `cmd/fresh-install/repair.go`) without `pipeline_id`,
+  which the job sets to its own pipeline. `project_id` is this GitLab project's. The installation's values,
+  `install_project_id` and `install_pipeline_id` among them, come from the reviewed record of the install;
+  `helm_revision` and `current_image` are the release's last deployed revision and its kernel.
+- They hold cluster identifiers and this repository is public, so they live in the project's protected **file
+  variable `KERNEL_REPAIR_PINS`**, scoped to `seatrials*`. The job's log names a few of them: the receipt's UID, the
+  revision, the images and, in a refusal, a namespace.
+- A reviewed commit approves them by their SHA-256, in [`deploy/kernel-repair.yaml`](../deploy/kernel-repair.yaml):
+  `jq -cS . pins.json | sha256sum`. The reviewer reads the pins and computes it from them. With any other content
+  in the variable the job refuses.
+- `approved_image` must be the kernel this commit's document runs, by digest: relock kernel to the corrected commit
+  first, so the `images` job builds it and `diff` renders it.
+- `deadline_seconds` covers the job from its start to the end of the repair: well over five minutes, since an
+  attempt that was cut short is waited for that long, and at most 2640 of the job's hour. 1800 is a good value.
+  Immediately before stopping the operator, more than the full stop timeout (300 seconds by default)
+  plus five minutes must remain. Setup time counts against the deadline.
+
+**To repair:**
+
+1. Merge the kernel relock, with 64 zeros as `pins_sha256`. Its pipeline builds the image. While `pins_sha256` is
+   set `apply` refuses in every pipeline of such a commit, and zeros approve no pins. Cancel every older pipeline's
+   waiting `apply`, which doesn't know this, run none of them again, and merge nothing else until the repair has
+   passed.
+2. Set `KERNEL_REPAIR_PINS`, with the digest that `images` built, and merge a commit with its `pins_sha256`.
+3. In that commit's pipeline, once `diff` has passed, play `repair-kernel`.
+4. Once it has passed, delete `KERNEL_REPAIR_PINS` and merge a commit that empties `pins_sha256`. The next `apply`
+   and `test` run as usual. Without the variable the old job, which stays playable, refuses; it also refuses once a
+   newer set is deployed.
+
+**When it fails.** What the job can check it checks first; such a refusal says `nothing was changed by this run`,
+and an operator that an earlier attempt stopped is still stopped. From the stop on, a failure does not start the
+operator, because a running one rolls an interrupted repair back, and the log ends with one of these. In each, let
+no `apply` run and retry the job **in the same pipeline**, with the same pins:
+
+- `NOT REPAIRED`, the operator stays stopped. A repair that was cut short is applied again once it is five minutes
+  old, and one that had finished passes at once.
+- `NOT REPAIRED`, the operator was not seen to stop: it may still run, and the release was not changed by this run.
+- `NOT REPAIRED`, there is no in-cluster operator, and none was started.
+- `NOT FINISHED`: kernel is repaired, but the operator was not started. The retry starts it.
+
+If the operator was started but does not come up, the job fails and says not to repair again: look at its pod. A
+job killed outright may print nothing; retry it the same way. The tools (`bin/`) are kept for a day. After that,
+run a new pipeline on the same commit and play the job there: the job sets the pipeline in the pins, and the
+installer knows an interrupted repair by its release and image, not by its pipeline.
+
+- One revision allows nine attempts. After that the repair refuses for good.
+- If the approved image does not become Ready either, it needs a new relock and new pins, with the repair's own
+  revision and image as `helm_revision` and `current_image`. The operator stays stopped until then.
+- To give a repair up, merge a commit that empties `pins_sha256`: its `apply` starts the operator again.
+- Helm records the old revision as superseded just before the new one as deployed. A job killed between those two
+  writes leaves no deployed revision, and this pipeline's jobs then refuse the fleet
+  ([`deploy/kernel-installation.sh`](../deploy/kernel-installation.sh)). That needs a reviewed fix by hand.
+
+#### The rights the repair needs
+
+`seatrials-deploy`'s Role `fleet-deploy` in `tac-seatrials` (tacplus-dev/cluster `deployments.yaml`) already covers
+everything the job does there: Secrets (Helm's records, `uni-config`), the kernel StatefulSet, `kernel-0`, and the
+operator's Deployment, which the job patches because the Role has no `deployments/scale`. Three reads are missing.
+The first two are checked before anything is changed; the third is not, so grant all three first:
+
+| Missing | Where | Why |
+| --- | --- | --- |
+| `get` on `configmaps`, resource name `kernel-installation-receipt` | the installer's owner namespace, a Role and RoleBinding | the installation's receipt |
+| `get` on `persistentvolumes` | cluster-scoped, a ClusterRole and ClusterRoleBinding | kernel's volume is the one the receipt names |
+| `storage.objects.get` | the installer's receipt bucket, on the receipt prefix | the retained copy of the receipt |
+
+The first two are tacplus-dev/cluster's to give and the third tacplus-dev/cloud's. The account needs no write to
+either, and no `list`. This list is read from the code and those repositories' files; no cluster has confirmed it.
+
+#### Proving it on a cluster
+
+tacplus-dev/operator#98 stays open until each of these has passed on a disposable installation. The pins, the job's
+log and the listed state are the evidence.
+
+**The bad image.** Two kernel commits on top of the deployed one: one whose `Main` exits when the installation's
+marker is `established`, then its revert. Relock to each by hand, the revert as in step 1 above. The marker
+matters: the installer runs the document's kernel image to initialize and verify the disk before Helm, so an image
+that starts nowhere fails the install itself and leaves nothing to repair. The revert comes second because
+`ci/releases.sh guard` never goes back to an older commit.
+
+1. **Without the operator.** Install fresh from the bad commit and let no `apply` run. `kernel-0` never becomes
+   Ready. Relock to the revert, approve and play `repair-kernel`. Expect: the job passes, says there is no
+   operator, `kernel-0` is Ready on the approved digest, the claim `data-kernel-0` and its volume keep their UIDs,
+   and besides kernel only the Secret `uni-config` and Helm's records changed. Then clear the approval: `apply`
+   installs the operator, which takes the release over, and `test` passes.
+2. **With the operator.** On that fleet, relock to a second such pair and let `apply` roll the bad commit out. The
+   operator runs, kernel is down. Approve and repair as above. Expect the same, and also: the operator's pods are
+   gone before the release changes, no object in a tenant namespace changes (compare the UID and `generation` of
+   each), and the operator, once back, leaves the kernel StatefulSet as it is.
+3. **Killed between Helm's record and the StatefulSet write.** With a third such pair, hold that write open: a
+   reviewed job of the cluster pipeline adds a `ValidatingWebhookConfiguration` for updates of StatefulSets in
+   `tac-seatrials` that points at an address that does not answer (`192.0.2.1`), with `timeoutSeconds: 30` and
+   `failurePolicy: Fail`. Play `repair-kernel`; when the release has a new revision `pending-upgrade`, delete the
+   job's pod with no grace period within those 30 seconds, then remove the webhook. Cancelling the job does not
+   prove this: the installer ends itself in order. Expect: the job fails, the operator has no pods, the StatefulSet
+   still has the bad image and the revision is still `pending-upgrade`. Retry in the same pipeline: it waits until
+   the revision is five minutes old, adds one more, and passes as in 2. Run this once more with no operator, as in
+   1.
 
 ### Apply goes through the operator
 
@@ -481,6 +598,7 @@ The project's variables:
 | `GCP_WIF_PROVIDER` | plain, protected | all | `projects/1038314073791/locations/global/workloadIdentityPools/gitlab-com/providers/tacplus-dev-fleet-seatrials`, tacplus-dev/cloud's provider for this project's protected `main` ([below](#gcp-workload-identity-federation-no-key-files)). |
 | `FLEET_MICROSOFT_CLIENT_SECRET` | masked | `seatrials*` | The Entra client secret **value** of `seatrials-web` (`deploy/provider-inputs.sh` refuses a Secret ID). |
 | `FLEET_APPLE_KEY_P8` | file | `seatrials*` | The Sign in with Apple key `AuthKey_79HZUJ4VGR.p8` (key "tacplus seatrials siwa 2", 2026-11-28). |
+| `KERNEL_REPAIR_PINS` | file, protected | `seatrials*` | Only for a kernel image repair: its reviewed pins ([above](#repairing-a-failed-kernel-image)). |
 | `FLEET_DEPLOY_COMMIT` | plain | optional | A full commit hash to deploy instead of main's head. |
 
 The `seatrials*` scope reaches the environment `seatrials`. The test IdP's seeds are not variables: they are
@@ -1105,6 +1223,7 @@ Changing the settings needs
 - **The certificate:** `cert`'s log says the version and its state, and whether lego renewed. To replace it
   now (a key compromise, a hostname change), disable the secret's enabled versions in Secret Manager and run
   the pipeline: `cert` finds none and obtains a new one.
+- **A kernel image that cannot start:** [the repair](#repairing-a-failed-kernel-image).
 - **A failed test:** the job's report names the failing item and its output. `deploy/checks.sh <check>` runs one check alone,
   in a job with the same setup.
 

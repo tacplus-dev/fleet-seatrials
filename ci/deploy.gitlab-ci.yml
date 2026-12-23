@@ -48,7 +48,8 @@
 # test-idp (the test IdP's one-time setup), init-secrets (a deployment's first run: its key
 # material and root credential generated into Secret Manager), client-steps (after apply:
 # the tenants, as that root credential, #77), install-source (the document diff recorded, handed
-# to the fresh installer, #157).
+# to the fresh installer, #157), repair-kernel (an installed kernel image that cannot start,
+# replaced by the reviewed one, tacplus-dev/operator#98).
 #
 # A daily pipeline schedule on main runs all of it (docs/deploy-pipeline.md, the
 # schedule): when cert renews the certificate, the new version is rendered,
@@ -374,6 +375,8 @@ diff:
 # Nothing of it runs in a fleet that is not installed (deploy/kernel-installation.sh, #157), the
 # volume repair included; deploy/apply.sh checks that again itself. The check comes before ci_uniconfig,
 # which binds the config to that installation: one finished in between is never deployed unbound.
+# Nor while pins_sha256 is set for a kernel image repair (deploy/repair-kernel.sh idle): it would start the
+# operator, which has to stay stopped until that repair has passed.
 # Only after the repeat diff verifies both digests can volume repair replace
 # a failed claim or pod. Repeat after apply for newly created StatefulSets.
 apply:
@@ -383,7 +386,7 @@ apply:
   resource_group: seatrials
   script:
     - |
-      cd src && source ci/lib.sh && ci_heads && ci_github && ci_gcp && ci_crypto pinned && ci_cert && ci_kube && deploy/kernel-installation.sh established "$(deploy/namespaces.sh platform)" && ci_uniconfig apply || exit
+      cd src && source ci/lib.sh && ci_heads && ci_github && ci_gcp && ci_crypto pinned && ci_cert && ci_kube && deploy/repair-kernel.sh idle && deploy/kernel-installation.sh established "$(deploy/namespaces.sh platform)" && ci_uniconfig apply || exit
       ci/releases.sh guard
       UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON="$provider_secrets" deploy/diff.sh
       deploy/unattachable-volumes.sh
@@ -407,6 +410,25 @@ install-source:
     - |
       cd src && source ci/lib.sh && ci_gcp && ci_crypto pinned && ci_cert && ci_kube && ci_uniconfig apply || exit
       UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON="$provider_secrets" deploy/install-source.sh
+
+# The kernel image repair (tacplus-dev/operator#98; docs/deploy-pipeline.md, Repairing a failed kernel image):
+# when the installed kernel image cannot start, stops the in-cluster operator, applies the document diff
+# recorded, whose kernel digest must be the approved one, runs the installer's repair, waits for kernel-0 to be
+# Ready on it and starts the operator. It refuses unless this commit approves the reviewed pins in the file
+# variable KERNEL_REPAIR_PINS (deploy/kernel-repair.yaml). A failure between stop and start leaves the
+# operator stopped. The log says how to retry in this pipeline. The timeout covers the pins' deadline and the two waits after it.
+repair-kernel:
+  stage: apply
+  needs: [tools, cert, diff]
+  environment: { name: seatrials, action: start }
+  resource_group: seatrials
+  when: manual
+  allow_failure: true
+  timeout: 1h
+  script:
+    - |
+      cd src && source ci/lib.sh && ci_gcp && ci_crypto pinned && ci_cert && ci_kube && ci_uniconfig apply || exit
+      UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON="$provider_secrets" deploy/repair-kernel.sh repair
 
 # GitLab OIDC signs the pipeline in to Graph without a stored secret. Once the
 # owner registers the pipeline app, this reconciles seatrials-oauth so Entra
