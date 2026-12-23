@@ -87,7 +87,14 @@ quote() { echo "SEKRIT diagnostic" >&2; exit 1; }
 case "$*" in
   "config current-context") echo "${STUB_CONTEXT:-gke_tacplus-dev_us-central1-a_dev}" ;;
   "auth can-i get configmaps/kernel-installation-receipt -n owner-example") [ -z "${STUB_NO_RECEIPT:-}" ] || { echo no; exit 1; } ;;
-  "auth can-i get persistentvolumes") [ -z "${STUB_NO_VOLUMES:-}" ] || { echo no; exit 1; } ;;
+  "get configmap kernel-installation-receipt -n owner-example -o json")
+    [ -z "${STUB_RECEIPT_FAILS:-}" ] || quote
+    jq -n --arg uid "${STUB_RECEIPT_UID:-PINNED-IDENTITY}" --arg pv "${STUB_PV-pvc-test}" --argjson immutable "${STUB_IMMUTABLE:-true}" \
+      '{metadata: {uid: $uid}, immutable: $immutable, data: {namespace: "tac-seatrials", installation_id: "PINNED-IDENTITY", claim_name: "data-kernel-0", claim_uid: "test-claim", volume_name: $pv}}' ;;
+  "get pvc data-kernel-0 -n tac-seatrials -o json")
+    jq -n --arg uid "${STUB_CLAIM_UID:-test-claim}" --arg pv "${STUB_CLAIM_PV:-pvc-test}" \
+      '{metadata: {uid: $uid}, status: {phase: "Bound"}, spec: {volumeName: $pv}}' ;;
+  "auth can-i get persistentvolumes/pvc-test"|"auth can-i get persistentvolumes/pvc-fresh") [ -z "${STUB_NO_VOLUMES:-}" ] || { echo no; exit 1; } ;;
   "create secret generic uni-config -n tac-seatrials --from-file=uni-config=/dev/stdin --dry-run=client -o yaml")
     [ -z "${STUB_CREATE_FAILS:-}" ] || quote
     jq -Rs '{kind: "Secret", metadata: {name: "uni-config", namespace: "tac-seatrials"}, data: {"uni-config": @base64}}' ;;
@@ -154,11 +161,13 @@ fresh running
 repair STUB_POD_LOOKS=2 STUB_READY_LOOKS=2
 check "a failed kernel is repaired in the documented order, waiting for the operator's pods and for kernel-0" \
   "$status $(writes) $(cat "$work/state/kernel")" "0 scale 0 apply repair ready scale 1 $good"
+check "only the named volume is checked" "$(grep 'auth can-i get persistentvolumes' "$work/state/log")" "kubectl auth can-i get persistentvolumes/pvc-test"
 check "the document diff recorded is applied as the Secret uni-config" "$(cat "$work/state/uni-config")" "tac-seatrials/uni-config document: SEKRIT"
 [[ "$out" == *"kernel-0 is Ready on $good"*"repaired: the operator runs again"* && "$out" != *"NOT REPAIRED"* ]] && ok "it says so" || fail "it does not say so: [$out]"
 
 fresh none
-repair
+repair STUB_PV=pvc-fresh STUB_CLAIM_PV=pvc-fresh
+check "the fresh claim selects its own volume" "$(grep 'auth can-i get persistentvolumes' "$work/state/log")" "kubectl auth can-i get persistentvolumes/pvc-fresh"
 check "with no in-cluster operator the same repair starts none" "$status $(writes) $(replicas)" "0 apply repair ready none"
 [[ "$out" == *"no operator to start: the next apply installs it"* ]] && ok "it says that the next apply installs it" || fail "no operator: [$out]"
 fresh none
@@ -209,7 +218,14 @@ refuses "a deadline that leaves no time for the waits" "deadline_seconds must be
 refuses "a nearly spent deadline" "too little time" CI_JOB_STARTED_AT="$(date -u -d '20 minutes ago' +%FT%TZ)"
 refuses "an unreadable job start" "invalid CI_JOB_STARTED_AT" CI_JOB_STARTED_AT=bad
 refuses "an account that may not read the receipt" "this account may not read" STUB_NO_RECEIPT=1
-refuses "an account that may not read volumes" "this account may not read" STUB_NO_VOLUMES=1
+refuses "an unreadable receipt" "cannot confirm" STUB_RECEIPT_FAILS=1
+refuses "a replaced receipt" "cannot confirm" STUB_RECEIPT_UID=replaced
+refuses "a mutable receipt" "cannot confirm" STUB_IMMUTABLE=false
+refuses "a replaced claim" "cannot confirm" STUB_CLAIM_UID=replaced
+refuses "a claim bound to another volume" "cannot confirm" STUB_CLAIM_PV=pvc-other
+refuses "an unnamed volume" "cannot confirm" STUB_PV=
+refuses "an invalid volume name" "cannot confirm" STUB_PV='*' STUB_CLAIM_PV='*'
+refuses "an account that may not read the named volume" "this account may not read" STUB_NO_VOLUMES=1
 refuses "a set older than the deployed one" "this commit's set may not replace the deployed one" STUB_OLDER_SET=1
 refuses "another document than diff's" "no uni-config" STUB_NO_DOCUMENT=1
 refuses "a document that does not render" "the verified uni-config did not render" STUB_RENDER_FAIL=1

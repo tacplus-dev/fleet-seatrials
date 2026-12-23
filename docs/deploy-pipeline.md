@@ -350,7 +350,7 @@ The first two are checked before anything is changed; the third is not, so grant
 | Missing | Where | Why |
 | --- | --- | --- |
 | `get` on `configmaps`, resource name `kernel-installation-receipt` | the installer's owner namespace, a Role and RoleBinding | the installation's receipt |
-| `get` on `persistentvolumes` | cluster-scoped, a ClusterRole and ClusterRoleBinding | kernel's volume is the one the receipt names |
+| `get` on `persistentvolumes`, restricted by `resourceNames` to the volume named in the immutable receipt and bound to `data-kernel-0` | a ClusterRole and ClusterRoleBinding | the installer verifies the volume identity |
 | `storage.objects.get` | the installer's receipt bucket, on the receipt prefix | the retained copy of the receipt |
 
 The first two are tacplus-dev/cluster's to give and the third tacplus-dev/cloud's. The account needs no write to

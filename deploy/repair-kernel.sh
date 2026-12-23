@@ -105,10 +105,23 @@ checked=$(env -u KUBECONFIG bin/fresh-install repair "$private/pins.json" 2>&1 >
 left=$((CI_JOB_TIMEOUT - ready_timeout - start_timeout - 60))
 jq -e --argjson left "$left" '.deadline_seconds | . > 0 and . <= $left' <<<"$pins" >/dev/null 2>&1 ||
   refuse "deadline_seconds must be a number from 1 to $left, so the job can finish after it"
-# The two reads this account has no other use for: without them the repair would refuse with the operator stopped.
-kubectl auth can-i get configmaps/kernel-installation-receipt -n "$owner" >/dev/null 2>&1 &&
-  kubectl auth can-i get persistentvolumes >/dev/null 2>&1 ||
-  refuse "this account may not read the installation's receipt in $owner and the persistent volumes"
+# Check the exact read grants before stopping the operator. The installer still
+# verifies the receipt, retained record, claim and volume at repair time.
+kubectl auth can-i get configmaps/kernel-installation-receipt -n "$owner" >/dev/null 2>&1 ||
+  refuse "this account may not read the installation's receipt in $owner"
+kubectl get configmap kernel-installation-receipt -n "$owner" -o json > "$private/receipt.json" 2>/dev/null ||
+  refuse "cannot confirm the installation's receipt"
+volume=$(kubectl get pvc data-kernel-0 -n "$ns" -o json 2>/dev/null |
+  jq -ers --slurpfile pins "$private/pins.json" --slurpfile receipt "$private/receipt.json" '
+    select(length == 1 and ($receipt | length) == 1) | .[0] as $claim | $receipt[0] |
+    select(.immutable == true and .metadata.deletionTimestamp == null and .metadata.uid == $pins[0].receipt_uid) |
+    .data | select(.namespace == $pins[0].namespace and .installation_id == $pins[0].installation_id and
+      .claim_name == "data-kernel-0" and (.claim_uid | strings | length > 0) and .claim_uid == $claim.metadata.uid and
+      $claim.metadata.deletionTimestamp == null and $claim.status.phase == "Bound" and .volume_name == $claim.spec.volumeName) |
+    .volume_name | strings | select(length <= 253 and test("^[a-z0-9]([-a-z0-9.]*[a-z0-9])?\\z"))' 2>/dev/null) ||
+  refuse "cannot confirm the installation's bound kernel volume"
+kubectl auth can-i get "persistentvolumes/$volume" >/dev/null 2>&1 ||
+  refuse "this account may not read the installation's kernel volume"
 
 # As apply: an approving pipeline's job stays playable, and must not take a newer fleet back. The
 # services' repositories it reads are public.
