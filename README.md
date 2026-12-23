@@ -113,7 +113,7 @@ diff, then apply, then the post-deploy checks.
 **Apply is automatic on main.** seatrials isn't production, so `apply` starts by itself once `diff` succeeds,
 and it applies the render `diff` showed, by its digest (Jody, 2026-11-02; tacplus-dev/roadmap
 `decisions/deterministic-deployments-2026-11-02.md`, addendum; #34). A production fleet keeps a manual apply
-that only Jody plays ([`PRODUCTION.md`](https://github.com/tacplus-dev/roadmap/blob/main/PRODUCTION.md)). Five
+that only Jody plays ([`PRODUCTION.md`](https://github.com/tacplus-dev/roadmap/blob/main/PRODUCTION.md)). Six
 jobs stay manual, because none approves the fleet:
 
 - `entra-federation` manages the Microsoft federated credential.
@@ -124,6 +124,8 @@ jobs stay manual, because none approves the fleet:
   ping of each (#77).
 - `install-source`: hands the fresh installer the document `diff` recorded (#157). `apply` never installs into
   an empty fleet ([deploy pipeline](docs/deploy-pipeline.md#the-fresh-install)).
+- `repair-kernel`: replaces an installed kernel image that cannot start with the one a reviewed commit approves
+  (tacplus-dev/operator#98; [deploy pipeline](docs/deploy-pipeline.md#repairing-a-failed-kernel-image)).
 
 **Where each secret lives** ([docs/deploy-pipeline.md](docs/deploy-pipeline.md#secrets)):
 

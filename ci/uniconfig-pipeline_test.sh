@@ -9,7 +9,8 @@ trap 'rm -rf "$work"' EXIT
 cd "$work"
 mkdir -p src/bin src/images src/ci src/deploy/bootstrap/services
 cp "$here/ci/lib.sh" src/ci/
-cp "$here/deploy/diff.sh" "$here/deploy/kernel-installation.sh" src/deploy/
+cp "$here/deploy/diff.sh" "$here/deploy/kernel-installation.sh" "$here/deploy/repair-kernel.sh" src/deploy/
+echo 'pins_sha256: ""' > src/deploy/kernel-repair.yaml
 cp "$here/deploy/uniconfig.sh" src/deploy/inputs.sh
 cat >>src/ci/lib.sh <<'STUB'
 ci_gcp() { :; }
@@ -215,6 +216,10 @@ marker=established
 refuse "the kernel installation in platform is neither established nor absent" diff no_release=1
 refuse "no established kernel installation in platform" apply "${recorded[@]}" no_release=1
 refuse "the kernel installation in platform is neither established nor absent" install-source "${recorded[@]}" no_release=1
+# At a commit that approves a kernel image repair apply refuses first.
+echo "pins_sha256: \"$(printf '%064d' 1)\"" > src/deploy/kernel-repair.yaml
+refuse "pins_sha256 is set in deploy/kernel-repair.yaml, so apply is held" apply "${recorded[@]}"
+echo 'pins_sha256: ""' > src/deploy/kernel-repair.yaml
 # With no marker the source stays unbound. install-source reproduces diff's digest, and that job repairs and applies
 # nothing; the apply job refuses.
 marker=absent
