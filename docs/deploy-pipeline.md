@@ -281,9 +281,9 @@ Correcting a failed kernel image: it stops the operator (the Deployment `schemat
 digest, and starts the operator. A fleet that has no in-cluster operator yet is repaired the same way, and none is
 started.
 
-**Not usable yet.** It has never run on a cluster. The operator pinned here (`images/pins.yaml`) builds an
-installer with no `repair`, so the job refuses until that pin moves, and the deploy account lacks the rights
-[below](#the-rights-the-repair-needs).
+**Pending live verification.** The operator pinned in `images/pins.yaml` includes the installer's
+`repair` command. Before the first cluster rehearsal, verify the deploy account has the
+[three required read permissions](#the-rights-the-repair-needs).
 
 **The pins** are reviewed input. The job never takes them from the cluster.
 
