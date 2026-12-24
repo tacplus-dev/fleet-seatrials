@@ -39,7 +39,7 @@ cp "$here/diff.sh" "$here/diff-names.sh" "$here/namespaces.sh" "$here/uniconfig.
 cat > "$tree/images/build.sh" <<'EOF'
 #!/usr/bin/env bash
 [ "$*" = digests ] || { echo "unexpected images/build.sh $*" >&2; exit 3; }
-printf 'image_digests:\n  gateway: sha256:%064d\n' 7
+printf 'image_digests:\n  gateway: sha256:%064d\n  pigeonhost: sha256:%064d\n' 7 8
 EOF
 cat > "$work/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
@@ -91,6 +91,9 @@ case "$*" in
     crypto=$4 apple=${6#*=}
     echo "settings:"; sed 's/^/  /' "$dir/operator.yaml"
     echo "images:"; sed 's/^/  /' "$dir/images.yaml"
+    if [ -f "$dir/services/coop.yaml" ]; then
+      yq '.kinds[].image' "$dir/services/coop.yaml" | sed 's/^/kind image: /'
+    fi
     echo "secrets:"; echo "  crypto: ${!crypto}"; echo "  oauth_apple_signin_key_p8: ${!apple}"
     echo "  oauth_provider_client_secrets: $UNI_OAUTH_PROVIDER_CLIENT_SECRETS_JSON" ;;
   "validate -")
@@ -112,6 +115,13 @@ esac
 EOF
 chmod +x "$work/bin/"* "$tree/images/build.sh"
 mkdir -p "$conf/services"
+cat > "$conf/services/coop.yaml" <<'EOF'
+kinds:
+  - name: other
+    image: other:local
+  - name: echo.ping
+    image: schematic/pigeonhost:local
+EOF
 cp "$here/bootstrap/operator.yaml" "$conf/"
 cp "$here/bootstrap/services/oauth.yaml" "$conf/services/"
 cp -R "$here/bootstrap/tenants" "$conf/"
@@ -220,6 +230,9 @@ check "the same inputs assemble to the same digest" "$(recorded "$work/again.env
 
 document UNI_CONFIG_DIGEST="$first"
 check "document passes with the digest diff recorded" "$status" 0
+check "only echo.ping uses the fleet's pigeonhost pin" "$(sed -n 's/^kind image: //p' <<<"$out")" \
+  "$(printf 'other:local\n%s/schematic/pigeonhost@sha256:%064d' "$registry" 8)"
+check "local Coop source keeps its tag" "$(yq '.kinds[1].image' "$conf/services/coop.yaml")" schematic/pigeonhost:local
 printf '%s\n' "$out" | fake_apply
 check "the apply step gets the recorded public settings and all current secrets" "$(cat "$work/applied")" "$first 3"
 
@@ -258,6 +271,18 @@ printf '%s\n' "$out" | fake_apply
   ok "the same registry passes with the pinned digest, and the apply step is handed that document" ||
   fail "the same registry: status $status, applied [$(cat "$work/applied")], want [$pinned 2]"
 check "diff.sh recorded that digest for the pipeline's registry" "$first" "$pinned"
+
+mv "$conf/images.yaml" "$work/pins"
+for image in null malformed; do
+  echo "image_digests: {pigeonhost: $image}" > "$conf/images.yaml"
+  check "no protected digest with pigeonhost set to $image" "$(digestof)" ""
+done
+echo 'image_digests: {}' > "$conf/images.yaml"
+local_digest=$(digestof SCHEMATIC_LOCAL_IMAGES=)
+document SCHEMATIC_LOCAL_IMAGES= UNI_CONFIG_DIGEST="$local_digest"
+check "without fleet pins local mode keeps the tag" "$(sed -n 's/^kind image: //p' <<<"$out")" \
+  $'other:local\nschematic/pigeonhost:local'
+mv "$work/pins" "$conf/images.yaml"
 
 # No registry from the pipeline: operator.yaml's own local_images stands, and the config directory itself is assembled.
 kept="$work/kept config"

@@ -96,7 +96,7 @@ stage_routes() {
 }
 
 stage() {
-  local src input
+  local src input digest
   src=$(cd "$dir" && pwd) || return 1
   for input in images.yaml secret-versions.yaml service-secrets.yaml public-roots.pem; do
     [ ! -e "$src/$input" ] || ln -s "$src/$input" "$config/$input" || return 1
@@ -108,6 +108,16 @@ stage() {
   fi
   if [[ "$src" -ef "$here/deploy/bootstrap" ]]; then
     stage_routes "$src" || return 1
+    # Coop launches echo.ping as a Job, outside the operator's workload image rendering.
+    # Replace only the staged link so local runs keep the source tag.
+    if [ -n "${SCHEMATIC_LOCAL_IMAGES:-}" ] && [ -f "$config/services/coop.yaml" ]; then
+      digest=$(yq -e '.image_digests.pigeonhost' "$config/images.yaml") || return 1
+      [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+      unlink "$config/services/coop.yaml" || return 1
+      digest=$digest yq '(.kinds[] | select(.name == "echo.ping") | .image) =
+        (strenv(SCHEMATIC_LOCAL_IMAGES) + "/schematic/pigeonhost@" + strenv(digest))' \
+        "$src/services/coop.yaml" > "$config/services/coop.yaml" || return 1
+    fi
   else
     for input in services tenants; do
       [ ! -e "$src/$input" ] || ln -s "$src/$input" "$config/$input" || return 1
