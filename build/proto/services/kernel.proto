@@ -376,6 +376,11 @@ message Config {
   // Independent installation receipt for a bound kernel volume (kernel#134).
   // A bound deployment requires this receipt and the mounted installer marker.
   KernelInstallation installation = 50;
+
+  // Set by the fleet-only installer from the fleet deployment name. Kernel
+  // requests tenant namespaces only for this bound deployment. Empty leaves
+  // namespace management with Operator.
+  string tenant_namespace_deployment = 51 [(spec.assert_max_size) = 16];
 }
 
 // TraceRoles says who holds the trace roles. A role is held by a service, by
@@ -426,6 +431,15 @@ message BootstrapTenant {
   // services is the tenant's selection when its type selects by subset, as on
   // CreateTenantRequest.
   repeated string services = 5 [(spec.assert_max_size) = 64];
+  // Fleet-rendered resources for this permanent tid. Bootstrap only.
+  // One service renders multiple objects. Allow up to one per 64 bytes
+  // of the installer's 1 MiB serialized bootstrap budget.
+  repeated BootstrapWorkload workloads = 6 [(spec.assert_max_size) = 16384];
+}
+
+// BootstrapWorkload carries a single rendered Kubernetes object.
+message BootstrapWorkload {
+  string manifest_yaml = 1 [(spec.assert_required) = true, (spec.assert_min_size) = 1, (spec.assert_max_size) = 262144, (spec.sensitive) = {}];
 }
 
 // Legacy wire format. Kernel no longer consumes overrides. Deploy fleet
