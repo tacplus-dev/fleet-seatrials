@@ -24,7 +24,7 @@ releases:
   - name: tenantecho
     commit: d2f5238e22fb9b78d7daa54daed0d42e3d0a5d0c
   - name: coop
-    commit: d94c26933bdea427d1ce11baa613b46ee4fcba2b
+    commit: 344392cfc3eaf8511f2fe9a8b9066c1c338258cf
   - name: pigeonhost
     commit: 341a6f0a14616294cd05e6309fa67c1de490b433
   - name: operator
