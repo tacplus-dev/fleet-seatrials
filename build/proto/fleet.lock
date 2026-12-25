@@ -140,11 +140,11 @@ services:
       fleet_built_by: images-source
     - name: coop
       id: 106
-      version: main-d94c26933bde
+      version: main-344392cfc3ea
       repo: https://github.com/tacplus-dev/coop.git
-      commit: d94c26933bdea427d1ce11baa613b46ee4fcba2b
+      commit: 344392cfc3eaf8511f2fe9a8b9066c1c338258cf
       contract: https://github.com/tacplus-dev/coop.git
-      contract_commit: d94c26933bdea427d1ce11baa613b46ee4fcba2b
+      contract_commit: 344392cfc3eaf8511f2fe9a8b9066c1c338258cf
       depends:
         - kernel
         - eventbus
